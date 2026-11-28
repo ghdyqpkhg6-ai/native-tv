@@ -1,7 +1,10 @@
 #include "daemon/home_video_player.hpp"
+#include "service/home_videos.hpp"
 #include <algorithm>
+#include <dirent.h>
 #include <random>
 #include <utility>
+#include <vector>
 
 namespace nativetv {
 namespace daemon {
@@ -52,6 +55,27 @@ double durationOf(const Json &sourceInfo) {
         longest = std::max(longest, program["duration"].number(0));
     return longest;
 }
+
+// Fork: the video after `path` in its folder, in name order and round again, or empty when it is
+// the folder's only one. A drive's folder holding several films plays them one after another.
+std::string nextInFolder(const std::string &path) {
+    const size_t slash = path.rfind('/');
+    if (slash == std::string::npos)
+        return "";
+    const std::string folder = path.substr(0, slash), current = path.substr(slash + 1);
+    std::vector<std::string> names;
+    if (DIR *directory = opendir(folder.c_str())) {
+        while (const dirent *entry = readdir(directory))
+            if (service::homeVideoName(entry->d_name))
+                names.push_back(entry->d_name);
+        closedir(directory);
+    }
+    std::sort(names.begin(), names.end());
+    if (names.size() < 2)
+        return "";
+    const auto at = std::upper_bound(names.begin(), names.end(), current);
+    return folder + "/" + (at == names.end() ? names.front() : *at);
+}
 } // namespace
 
 HomeVideoPlayer::HomeVideoPlayer(LunaClient &luna, Logger *logger) : luna_(luna), logger_(logger) {
@@ -86,6 +110,7 @@ Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId,
     if (path != state_->path || (!path.empty() && windowId != state_->windowId)) {
         stop(luna_, state_, lock);
         state_->path = path;
+        state_->playing = path;
         state_->windowId = windowId;
         state_->error.clear();
         if (!path.empty())
@@ -111,7 +136,7 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
     inner.set("option", option);
     Json payload = Json::object();
     std::string uri = "file://";
-    for (char c : state->path) // a USB drive's folder or file may have spaces in its name
+    for (char c : state->playing) // a USB drive's folder or file may have spaces in its name
         uri += c == ' ' ? std::string("%20") : std::string(1, c);
     payload.set("uri", Json::text(uri));
     payload.set("type", Json::text("media"));
@@ -141,7 +166,8 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                 return;
             }
             state->mediaId = mediaId;
-            // A loop: at its end the file starts again, a long one at a new place (shuffledStart).
+            // At its end the next video of the folder follows (the watcher loads it); a folder's
+            // only file starts again, a long one at a new place (shuffledStart).
             LunaSubscriptionHandlers handlers;
             handlers.message = [weak, generation, client, mediaId, logger](const Json &event) {
                 const bool loaded = event.has("sourceInfo"), ended = event.has("endOfStream");
@@ -157,7 +183,14 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                         return;
                     if (loaded)
                         state->durationMs = durationOf(event["sourceInfo"]);
-                    position = shuffledStart(state->durationMs);
+                    if (ended) {
+                        const std::string next = nextInFolder(state->playing);
+                        if (!next.empty()) {
+                            state->next = next;
+                            return;
+                        }
+                    }
+                    position = loaded && state->fromStart ? 0 : shuffledStart(state->durationMs);
                 }
                 if (loaded && position <= 0)
                     return; // short: it plays from its start
@@ -180,7 +213,7 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
             volume.set("volume", Json::numeric(state->sound ? 100 : 0));
             client->call("com.webos.media/setVolume", volume, ignore, kAppId);
             if (logger)
-                logger->info("home video: playing " + state->path);
+                logger->info("home video: playing " + state->playing);
         },
         kAppId, false, kCallTimeout);
     if (!queued) {
@@ -200,7 +233,23 @@ void HomeVideoPlayer::stop(LunaClient &luna, const std::shared_ptr<State> &state
     state->mediaId.clear();
     state->loading = false;
     state->path.clear();
+    state->playing.clear();
+    state->next.clear();
+    state->fromStart = false;
     state->windowId.clear();
+}
+
+// Fork: loads `file` in place of the one playing, for the same request and window.
+void HomeVideoPlayer::replace(LunaClient &luna, Logger *logger, const std::shared_ptr<State> &state,
+                              std::unique_lock<std::mutex> &lock, const std::string &file, bool fromStart) {
+    // Copied first: `file` may be state->playing itself, which stop clears.
+    const std::string path = state->path, windowId = state->windowId, playing = file;
+    stop(luna, state, lock);
+    state->path = path;
+    state->windowId = windowId;
+    state->playing = playing;
+    state->fromStart = fromStart;
+    start(luna, logger, state, lock);
 }
 
 void HomeVideoPlayer::watch() {
@@ -210,6 +259,13 @@ void HomeVideoPlayer::watch() {
         if (stopping_)
             break;
         std::unique_lock<std::mutex> lock(state_->mutex);
+        if (!state_->next.empty() && !state_->path.empty()) {
+            const std::string next = state_->next;
+            if (logger_)
+                logger_->info("home video: the video ended; next in its folder");
+            replace(luna_, logger_, state_, lock, next, true);
+            continue;
+        }
         const auto quiet = std::chrono::steady_clock::now() - state_->lastWant;
         if (!state_->path.empty() && quiet > kUnanswered) {
             if (logger_)
@@ -261,11 +317,7 @@ void HomeVideoPlayer::watch() {
                            return;
                        if (logger)
                            logger->info("home video: the pipeline is gone; loading it again");
-                       const std::string path = state->path, windowId = state->windowId;
-                       stop(*client, state, lock);
-                       state->path = path;
-                       state->windowId = windowId;
-                       start(*client, logger, state, lock);
+                       replace(*client, logger, state, lock, state->playing, state->fromStart);
                    },
                    kAppId);
     }
