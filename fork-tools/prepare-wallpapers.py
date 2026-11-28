@@ -6,11 +6,19 @@ The originals are only read. For each picture it writes, into the output folder:
 
   gNN.jpg        Fill: 1920x1080, cropped around the faces it finds (OpenCV), or else around the
                  most detailed part of the picture, so the subject stays on screen.
-  gNN-fit.jpg    Fit: the whole picture within 1920x1080, its own aspect ratio kept.
-  gNN-blur.jpg   480x270, the picture blurred and darkened: the sides behind a portrait. The TV
-                 scales it up on the GPU, which costs nothing and stays smooth since it is blurred.
-  gNN-thumb.jpg  352x198, the picture as Automatic shows it (Fill for landscape, the blurred
-                 sides for portrait), for the gallery's tiles.
+  gNN-fit.jpg    Fit: the whole picture within 1920x1080, its own aspect ratio kept. A portrait or
+                 square picture (the ones Automatic shows over their blurred sides; landscapes it
+                 shows as Fill) becomes a 1920x1080 canvas instead: the picture, continued to the
+                 screen's edges by a blurred mirror of itself that darkens away from it, its inner
+                 edges fading into that. gallery.json then gives 1920x1080 as its size: the centred
+                 picture is the whole canvas. Like a Fill picture, the TV decodes it at 1600x900
+                 (application.cpp, resolvePictures).
+  gNN-blur.jpg   480x270, what Blur draws under the Fit picture: the picture blurred and darkened,
+                 or for a canvas the canvas itself, small, so what shows through the canvas at the
+                 wallpaper's opacity is the same picture in the same place. The TV scales it up on
+                 the GPU, which costs nothing and stays smooth since it is blurred.
+  gNN-thumb.jpg  352x198, the picture as Automatic shows it (Fill for landscape, the canvas for the
+                 rest), for the gallery's tiles.
   gallery.json   id, name, size, orientation and focus point of each, and a revision.
 
 Every file is a baseline JPEG of at most 1920x1080 and well under 5 MB, which is what the TV's
@@ -23,6 +31,7 @@ so the wallpaper chosen on the TV stays chosen when pictures are added.
 import hashlib
 import json
 import sys
+import zlib
 from pathlib import Path
 
 import cv2
@@ -132,6 +141,81 @@ def fitted(width, height, box):
     return max(1, round(width * scale)), max(1, round(height * scale))
 
 
+def smootherstep(edge0, edge1, x):
+    t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+    return t * t * t * (t * (t * 6 - 15) + 10)
+
+
+def faded(image, fit_size, seed):
+    """The whole picture centred on the screen, continued to the screen's edges by a blurred
+    mirror of itself, its inner edges fading into that. Mirroring outwards from the picture's own
+    edges (rather than blowing up its middle) is what makes the join disappear: the colours on
+    both sides of it are the same, so the picture just turns softer and then darker."""
+    width, height = SCREEN
+    fit_w, fit_h = fit_size
+    left, top = (width - fit_w) // 2, (height - fit_h) // 2
+
+    # Backdrop, at quarter size (smooth, and fast): the picture mirrored out to the screen's
+    # edges, blurred until the mirroring can't be seen.
+    quarter = 4
+    small_w, small_h = max(1, round(fit_w / quarter)), max(1, round(fit_h / quarter))
+    small = np.asarray(image.resize((small_w, small_h), Image.LANCZOS), dtype=np.float32)
+    pad_left, pad_top = round(left / quarter), round(top / quarter)
+    pad_right = max(0, width // quarter - small_w - pad_left)
+    pad_bottom = max(0, height // quarter - small_h - pad_top)
+    # Only a thin strip is mirrored (64 px at full size); past it the edge colours carry on. A deep
+    # mirror would bring the picture's subject into the sides (a planet on black gets ghost planets).
+    strip = 16
+    sides = [(pad_top, pad_bottom), (pad_left, pad_right)]
+    mirror = [(min(a, strip), min(b, strip)) for a, b in sides]
+    mirrored = np.pad(small, (*mirror, (0, 0)), mode='symmetric')
+    rest = [(a - ma, b - mb) for (a, b), (ma, mb) in zip(sides, mirror)]
+    mirrored = np.pad(mirrored, (*rest, (0, 0)), mode='edge')
+    # Blurred more the further from the picture: beside it a soft continuation of it, towards the
+    # screen's edges smooth light, without the streaks that carrying edge colours outwards leaves.
+    extended = Image.fromarray(np.clip(mirrored, 0, 255).astype(np.uint8))
+    near = np.asarray(extended.filter(ImageFilter.GaussianBlur(8)), dtype=np.float32)
+    far = np.asarray(extended.filter(ImageFilter.GaussianBlur(26)), dtype=np.float32)
+    qy, qx = np.mgrid[0:near.shape[0], 0:near.shape[1]].astype(np.float32)
+    qdx = np.maximum(np.maximum(pad_left - qx, qx - (pad_left + small_w - 1)), 0)
+    qdy = np.maximum(np.maximum(pad_top - qy, qy - (pad_top + small_h - 1)), 0)
+    spread = smootherstep(0, 0.2 * near.shape[1], np.sqrt(qdx * qdx + qdy * qdy))[..., None]
+    blended = near + (far - near) * spread
+    backdrop = Image.fromarray(np.clip(blended + 0.5, 0, 255).astype(np.uint8))
+    backdrop = backdrop.resize(SCREEN, Image.BICUBIC).filter(ImageFilter.GaussianBlur(3))
+    back = np.asarray(backdrop, dtype=np.float32)
+
+    # Away from the picture the backdrop darkens and loses some colour, so the eye stays on the
+    # picture; at the join it is as bright as the picture itself. The corners darken a little more.
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
+    dx = np.maximum(np.maximum(left - xs, xs - (left + fit_w - 1)), 0)
+    dy = np.maximum(np.maximum(top - ys, ys - (top + fit_h - 1)), 0)
+    away = smootherstep(0, 0.36 * width, np.sqrt(dx * dx + dy * dy))
+    grey = back.mean(axis=2, keepdims=True)
+    back = grey + (back - grey) * (1 - 0.35 * away)[..., None]
+    corner = ((xs - width / 2) / (width / 2)) ** 2 * 0.55 + ((ys - height / 2) / (height / 2)) ** 2 * 0.45
+    light = (1 - 0.5 * away) * (1 - 0.18 * np.clip(corner, 0, 1))
+    back *= light[..., None]
+    # A trace of grain, so the long dark gradients don't band once saved as JPEG.
+    back += np.random.default_rng(seed).normal(0, 0.9, back.shape)
+
+    # The picture, fading over its edges that lie inside the screen (about a sixth of its size,
+    # 56 to 180 px, and never more than half of it) on a curve that starts and ends gently.
+    picture = np.asarray(image.resize(fit_size, Image.LANCZOS), dtype=np.float32)
+    alpha = np.ones((fit_h, fit_w), dtype=np.float32)
+    if left > 0:
+        band = min(float(np.clip(0.16 * fit_w, 56, 180)), fit_w / 2)
+        ramp = smootherstep(0, band, np.arange(fit_w, dtype=np.float32) + 0.5)
+        alpha *= np.minimum(ramp, ramp[::-1])[None, :]
+    if top > 0:
+        band = min(float(np.clip(0.16 * fit_h, 56, 180)), fit_h / 2)
+        ramp = smootherstep(0, band, np.arange(fit_h, dtype=np.float32) + 0.5)
+        alpha *= np.minimum(ramp, ramp[::-1])[:, None]
+    region = back[top:top + fit_h, left:left + fit_w]
+    back[top:top + fit_h, left:left + fit_w] = region + (picture - region) * alpha[..., None]
+    return Image.fromarray(np.clip(back + 0.5, 0, 255).astype(np.uint8))
+
+
 def save(image, path, quality):
     image.save(path, 'JPEG', quality=quality, optimize=True, progressive=False, subsampling=0
                if quality >= 92 else 2)
@@ -162,23 +246,34 @@ def build(source, out):
 
         fill = image.crop(crop_box(width, height, SCREEN[0] / SCREEN[1], fx, fy))
         fill = fill.resize(SCREEN, Image.LANCZOS)
-        save(fill, out / (identifier + '.jpg'), 90)
+        # 92 keeps full colour resolution (4:4:4, see save): at 90 the chroma is halved, which
+        # softens star points and fine coloured detail. A detailed 1080p picture stays under 1 MB.
+        save(fill, out / (identifier + '.jpg'), 92)
 
         fit_size = fitted(width, height, SCREEN)
-        fit = image.resize(fit_size, Image.LANCZOS)
-        save(fit, out / (identifier + '-fit.jpg'), 90)
+        # Only narrow pictures get the softened canvas: a portrait or square leaves most of the
+        # screen to its sides. A landscape (3:2, 16:10, 2:1...) only leaves thin bands, and stays
+        # as it is.
+        canvas = kind != 'landscape'
+        if canvas:
+            fit = faded(image, fit_size, zlib.crc32(path.name.encode('utf-8')))
+            fit_size = SCREEN
+        else:
+            fit = image.resize(fit_size, Image.LANCZOS)
+        save(fit, out / (identifier + '-fit.jpg'), 92)
 
-        backdrop = image.crop(crop_box(width, height, BLUR[0] / BLUR[1], 0.5, fy)).resize(BLUR, Image.LANCZOS)
-        backdrop = backdrop.filter(ImageFilter.GaussianBlur(14))
-        backdrop = Image.eval(backdrop, lambda v: int(v * 0.55))
+        if canvas:
+            # Blur draws this under the canvas at the wallpaper's opacity, so a little of it shows
+            # through: the canvas itself, small, so that is the same picture in the same place.
+            backdrop = fit.resize(BLUR, Image.LANCZOS).filter(ImageFilter.GaussianBlur(2))
+        else:
+            backdrop = image.crop(crop_box(width, height, BLUR[0] / BLUR[1], 0.5, fy)).resize(BLUR, Image.LANCZOS)
+            backdrop = backdrop.filter(ImageFilter.GaussianBlur(14))
+            backdrop = Image.eval(backdrop, lambda v: int(v * 0.55))
         save(backdrop, out / (identifier + '-blur.jpg'), 86)
 
-        if kind == 'landscape':
-            thumb = fill.resize(THUMB, Image.LANCZOS)
-        else:
-            thumb = backdrop.resize(THUMB, Image.LANCZOS)
-            inner = image.resize(fitted(width, height, THUMB), Image.LANCZOS)
-            thumb.paste(inner, ((THUMB[0] - inner.width) // 2, (THUMB[1] - inner.height) // 2))
+        # As Automatic shows it: Fill for a landscape, the canvas for the rest.
+        thumb = (fill if kind == 'landscape' else fit).resize(THUMB, Image.LANCZOS)
         save(thumb, out / (identifier + '-thumb.jpg'), 86)
 
         when, light, warmth = tone(fill)
