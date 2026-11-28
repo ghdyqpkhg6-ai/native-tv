@@ -25,13 +25,19 @@ Rect wallpaperFitRect(const WallpaperLook &look) {
     const float h = look.fitH > 0 ? look.fitH : kit::canvas::height;
     return {(kit::canvas::width - w) / 2, (kit::canvas::height - h) / 2, w, h};
 }
+// Fork: the centred picture fills the screen by itself, so "blur" has nothing to show behind it.
+bool wallpaperFitCovers(const WallpaperLook &look) {
+    const Rect fit = wallpaperFitRect(look);
+    return fit.w >= kit::canvas::width && fit.h >= kit::canvas::height;
+}
 namespace {
 constexpr uint32_t kCapsCoverMs = 2500;
 // The size resolvePictures asks a wallpaper layer's picture at, so that waiting for it here and
-// drawing it there share one decode.
+// drawing it there share one decode. Fork: a full-screen wallpaper at the canvas's own size; at
+// 1600x900, like other wide pictures, it was stretched by a fifth and lost its fine detail.
 bool wallpaperLoaded(Pictures &pictures, const std::string &asset, const WallpaperLook &look,
                      uint32_t now) {
-    int width = 1600, height = 900;
+    int width = static_cast<int>(kit::canvas::width), height = static_cast<int>(kit::canvas::height);
     if (look.mode == "fit" || look.mode == "blur") {
         const Rect fit = wallpaperFitRect(look);
         if (fit.w < 1800) {
@@ -41,7 +47,7 @@ bool wallpaperLoaded(Pictures &pictures, const std::string &asset, const Wallpap
     }
     if (pictures.view(asset, width, height, ImageFit::Cover, now).texture == 0)
         return false;
-    return look.mode != "blur" ||
+    return look.mode != "blur" || wallpaperFitCovers(look) ||
            pictures.view(wallpaperBackdrop(asset), 480, 270, ImageFit::Cover, now).texture != 0;
 }
 struct WallpaperChoice {
@@ -426,11 +432,19 @@ void Application::resolvePictures() {
             node.value.compare(0, 6, "local:") == 0 || node.value.compare(0, 3, "qr:") == 0)
             continue;
         bool wide = node.rect.w >= 1800;
+        const bool wallpaper = node.value.compare(0, 10, "wallpaper:") == 0;
         // A wallpaper's blurred sides are small on purpose: the GPU stretches them for nothing.
-        const bool backdrop = node.value.compare(0, 10, "wallpaper:") == 0 &&
-                              node.value.find("-blur") != std::string::npos;
-        int width = backdrop ? 480 : wide ? 1600 : pictureTexels(node.rect.w),
-            height = backdrop ? 270 : wide ? 900 : pictureTexels(node.rect.h);
+        const bool backdrop = wallpaper && node.value.find("-blur") != std::string::npos;
+        // Fork: a full-screen wallpaper at the canvas's own size, as wallpaperLoaded asks for it.
+        const bool screenWallpaper = wallpaper && wide && !backdrop;
+        int width = backdrop ? 480
+                    : screenWallpaper ? static_cast<int>(kit::canvas::width)
+                    : wide ? 1600
+                           : pictureTexels(node.rect.w),
+            height = backdrop ? 270
+                     : screenWallpaper ? static_cast<int>(kit::canvas::height)
+                     : wide ? 900
+                            : pictureTexels(node.rect.h);
         ImageView view = pictures_->view(node.value, width, height,
                                          node.contain ? ImageFit::Contain : ImageFit::Cover, now);
         node.value.clear();

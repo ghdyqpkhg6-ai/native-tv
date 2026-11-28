@@ -56,11 +56,12 @@ std::string initialOf(const ViewState &state) {
 }
 
 // Fork: one wallpaper layer as its look says. A centred picture keeps its own aspect ratio and is
-// never stretched; under "blur" its own blurred, darkened copy fills the screen behind it.
+// never stretched; under "blur" its own blurred, darkened copy fills the screen behind it, unless
+// the picture covers the screen by itself, where the copy would only show faintly through it.
 void wallLayer(Scene &scene, const std::string &asset, const WallpaperLook &look, float alpha) {
     const Rect stage = {0, 0, kit::canvas::width, kit::canvas::height};
     if (look.mode == "fit" || look.mode == "blur") {
-        if (look.mode == "blur")
+        if (look.mode == "blur" && !wallpaperFitCovers(look))
             scene.image(stage, wallpaperBackdrop(asset), 0, false, {1, 1, 1, alpha});
         scene.image(wallpaperFitRect(look), asset, 0, false, {1, 1, 1, alpha});
         return;

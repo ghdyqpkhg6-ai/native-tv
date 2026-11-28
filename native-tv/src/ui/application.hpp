@@ -46,7 +46,8 @@ struct HeroArt {
 // Fork: how a gallery wallpaper is drawn. Empty mode is a time-of-day picture, drawn as before.
 // "fill" covers the screen with the prepared crop; "fit" centres the whole picture on the ink;
 // "blur" centres it over its own blurred, darkened copy. fitW and fitH are the centred picture's
-// size at 1920x1080.
+// size at 1920x1080; a picture prepared as a whole softened screen (fork-tools/prepare-wallpapers.py)
+// gives 1920x1080 and covers it.
 struct WallpaperLook {
     std::string mode;
     float fitW = 0, fitH = 0;
@@ -59,6 +60,7 @@ struct WallpaperLook {
 };
 std::string wallpaperBackdrop(const std::string &asset);
 Rect wallpaperFitRect(const WallpaperLook &look);
+bool wallpaperFitCovers(const WallpaperLook &look);
 struct HomeState {
     size_t tab = 0, row = 0, column = 0, nav = 0;
     bool navigation = false;
