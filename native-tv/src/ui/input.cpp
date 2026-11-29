@@ -18,6 +18,13 @@ void Application::key(Key key) {
         back();
         return;
     }
+    // Fork: an app bar that faded away after its idle time (Ambient's dock among them) comes back
+    // with the next key, which only shows it: nothing moves or opens out of sight. wake() above has
+    // already reset the idle time that home_motion.cpp fades the bar by.
+    if (barHidden_ && state_.screen == Screen::Home && !isRecents()) {
+        dirty_ = true;
+        return;
+    }
     if (key != Key::Ok)
         confirmId_.clear();
     dirty_ = true;
@@ -70,6 +77,32 @@ void Application::key(Key key) {
                     key = Key::Right;
                 else if (key == Key::Left || key == Key::Right)
                     key = Key::PageUp; // unused on Home's rows
+            }
+            // Fork: Minimal Type's names run down the screen as the Vertical Stack's apps do.
+            const bool onStyledApps = home.row < home.rows.size() && home::isApps(home.rows[home.row]) &&
+                                      home.tabs[home.tab].key != "apps";
+            if (onStyledApps && home::style() == home::Style::Minimal) {
+                if (key == Key::Up && home.column)
+                    key = Key::Left;
+                else if (key == Key::Down)
+                    key = Key::Right;
+                else if (key == Key::Left || key == Key::Right)
+                    key = Key::PageUp; // unused on Home's rows
+            }
+            // Fork: Dashboard Tiles' arrows go to the nearest tile that way; Up from the top line
+            // reaches the top bar.
+            if (onStyledApps && home::style() == home::Style::Tiles &&
+                (key == Key::Up || key == Key::Down || key == Key::Left || key == Key::Right)) {
+                const int dx = key == Key::Left ? -1 : key == Key::Right ? 1 : 0;
+                const int dy = key == Key::Up ? -1 : key == Key::Down ? 1 : 0;
+                const size_t count = home.rows[home.row].cards.size();
+                const size_t next = home::tilesStep(home.column, count, dx, dy);
+                if (next < count)
+                    home.column = next;
+                else if (key == Key::Up)
+                    home.navigation = true;
+                homeKeyMoved(key);
+                return;
             }
             const size_t columnBefore = home.column, rowBefore = home.row;
             bool grid = home.grid;

@@ -113,7 +113,8 @@ std::string feedRowTitle(const std::string &key) {
     return msg("tv.quick.rowSubs", "Latest from your subscriptions");
 }
 // Fork: Home's styles as Home settings > Appearance lists them (home_layout.hpp).
-const char *const kStyles[] = {"google", "classic", "glass", "ribbon"};
+const char *const kStyles[] = {"google", "classic", "glass", "ribbon", "ambient",
+                               "spotlight", "rail", "tiles", "carousel", "minimal"};
 std::string styleTitle(const std::string &value) {
     if (value == "classic")
         return msg("tv.quick.styleClassic", "Classic");
@@ -121,6 +122,18 @@ std::string styleTitle(const std::string &value) {
         return msg("tv.quick.styleGlass", "Liquid Glass");
     if (value == "ribbon")
         return msg("tv.quick.styleRibbon", "Ribbon");
+    if (value == "ambient")
+        return msg("tv.quick.styleAmbient", "Ambient");
+    if (value == "spotlight")
+        return msg("tv.quick.styleSpotlight", "Spotlight");
+    if (value == "rail")
+        return msg("tv.quick.styleRail", "Side Rail");
+    if (value == "tiles")
+        return msg("tv.quick.styleTiles", "Dashboard Tiles");
+    if (value == "carousel")
+        return msg("tv.quick.styleCarousel", "Poster Carousel");
+    if (value == "minimal")
+        return msg("tv.quick.styleMinimal", "Minimal Type");
     return msg("tv.quick.styleGoogle", "Google TV");
 }
 std::string feedRowIcon(const std::string &key) {

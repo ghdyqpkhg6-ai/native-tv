@@ -437,14 +437,16 @@ void Application::resolvePictures() {
         const bool backdrop = wallpaper && node.value.find("-blur") != std::string::npos;
         // Fork: a full-screen wallpaper at the canvas's own size, as wallpaperLoaded asks for it.
         const bool screenWallpaper = wallpaper && wide && !backdrop;
+        // Fork: an app's icon at the largest focus scale of the layout on show (home_layout.hpp).
+        const float headroom = appIcon(node.value) ? home::iconHeadroom() : 1.1f;
         int width = backdrop ? 480
                     : screenWallpaper ? static_cast<int>(kit::canvas::width)
                     : wide ? 1600
-                           : pictureTexels(node.rect.w),
+                           : pictureTexels(node.rect.w, headroom),
             height = backdrop ? 270
                      : screenWallpaper ? static_cast<int>(kit::canvas::height)
                      : wide ? 900
-                            : pictureTexels(node.rect.h);
+                            : pictureTexels(node.rect.h, headroom);
         ImageView view = pictures_->view(node.value, width, height,
                                          node.contain ? ImageFit::Contain : ImageFit::Cover, now);
         node.value.clear();
@@ -543,7 +545,16 @@ void Application::buildFrame() {
         barLayout.set(key, Json::text(optimistic_.text(std::string("layout.") + key, shownLayout[key].string())));
     for (const char *key : {"barNames", "barFade"})
         barLayout.set(key, Json::flag(optimistic_.flag(std::string("layout.") + key, shownLayout[key].boolean(true))));
-    const home::BarConfig barConfig = home::barConfigOf(barLayout);
+    home::BarConfig barConfig = home::barConfigOf(barLayout);
+    // Fork: Ambient's dock is the app bar in the owner's style, Aurora Glass when none is chosen (the
+    // Glass Pill Tabs' categories need a row Ambient leaves out), and on "auto" it fades away after
+    // eight seconds without a key, leaving the wallpaper and the clock.
+    if (style == home::Style::Ambient) {
+        if (barConfig.design == home::Bar::Off || barConfig.design == home::Bar::Pills)
+            barConfig.design = home::Bar::Aurora;
+        if (barLayout["barHide"].string() == "auto" || barLayout["barHide"].string().empty())
+            barConfig.hideMs = 8000;
+    }
     const bool barChanged = barConfig != home::bar();
     if (barChanged)
         home::setBar(barConfig);

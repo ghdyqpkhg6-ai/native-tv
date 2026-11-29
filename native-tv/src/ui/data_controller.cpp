@@ -98,6 +98,11 @@ void Application::rebuildHome() {
         if (home::bar().design == home::Bar::Pills)
             pillTabs(home);
     }
+    // Fork: Ambient, Spotlight, Dashboard Tiles and Minimal Type show the apps alone.
+    if (home::appsOnly() && home.tabs[home.tab].key == "home")
+        home.rows.erase(std::remove_if(home.rows.begin(), home.rows.end(),
+                                       [](const CardRow &row) { return !home::isApps(row); }),
+                        home.rows.end());
     home.arranging = false; // the rows are the server's again
     home.grid = home.tabs[home.tab].key == "apps" &&
                 state_.catalogue["layout"]["sort"]["app"].string() != "kind";

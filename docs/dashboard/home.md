@@ -170,6 +170,21 @@ Over SSH, `tvwebctl restore-nativetv-home` does what **Use LG Home** does. Unins
 
 Earlier builds installed a separate Native Tv Home app and changed the TV's Home and start-up settings to it. The first start of a newer server puts back any of those settings that still name that app, gives the Home button back to LG's filters, and removes the app.
 
+## Layouts
+
+The TV app's Home settings, **Appearance**, choose how Home is laid out. **Google TV** is the layout described above, and stays the default. **Classic**, **Liquid Glass** and **Ribbon** draw the apps as tiles. Six more lay out the same rows differently; the remote, editing the apps and the Apps tab work the same in each, and each is drawn over the wallpaper or live wallpaper:
+
+| Layout | What it shows |
+| :-- | :-- |
+| **Ambient** | The wallpaper whole, with a large clock, the date and the picture's name. The apps are a dock in the chosen **App bar style** (Aurora Glass Bar when none is chosen), which fades away with the top bar after eight seconds without a key press; the next key only brings them back. The clock moves a few pixels each minute. |
+| **Spotlight** | The apps as one row of large tiles along the bottom. The screen behind them washes in the focused app's colour, with its name and description above. |
+| **Side Rail** | Home's rows beside a menu of their names, which follows the focused row. The focused title's art fills the screen behind them. |
+| **Dashboard Tiles** | The apps as a grid of tiles in their own colours, the first one two by two, beside a column with the clock and date, the picture mode and the wallpaper. The arrows go to the nearest tile in their direction. |
+| **Poster Carousel** | One row at a time across the middle of the screen, with the focused item at the centre and the row names along the top. Up and Down change row. |
+| **Minimal Type** | The apps' names as a large list on near-black, the focused one in white beside its icon. Up and Down move along the list. |
+
+Ambient, Spotlight, Dashboard Tiles and Minimal Type show the apps only; Side Rail and Poster Carousel keep every row.
+
 ## Arranging
 
 Apps and inputs come from the TV, so they are shown or hidden rather than added. Channels are the other way round: none is on Home until it is added, and one no longer wanted is removed. The Channels row on this tab lists those added, each with **Remove**, and below them **Add channels** finds the rest of the TV's channels by name or number. The TV app's Home section does the same with OK. A change made on either dashboard shows on Native Tv Home within a few seconds, while it is on screen.

@@ -122,6 +122,11 @@ struct Frame {
 void drawHome(kit::Paint paint, const Frame &frame);
 // Fork: Home's app bar in the design the layout chose (home_bar.cpp).
 void drawAppBar(kit::Paint paint, const Frame &frame);
+// Fork: Home in the layouts after Ribbon (home_layout.hpp), over the wallpaper drawHome lays.
+void drawStyledHome(kit::Paint paint, const Frame &frame);
+kit::Hero homeHeroOf(const Frame &frame);
+Color homeAppColor(const Card &card);
+std::string homeClockText(const ViewState &state);
 void drawTopBar(kit::Paint paint, const Frame &frame, int pageTab);
 void drawRecents(kit::Paint paint, const Frame &frame);
 void drawMenu(Scene &scene, const ViewState &state);

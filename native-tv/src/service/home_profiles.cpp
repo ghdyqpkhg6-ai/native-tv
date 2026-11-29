@@ -33,7 +33,8 @@ std::vector<std::string> feedKeys() {
 // and how often it changes. "auto" fills a landscape picture and blurs the sides of a portrait.
 const char *const kMotionLevels[] = {"off", "subtle", "full"};
 // Fork: Home's look, chosen in Home settings > Appearance: "google" is v0.118.0's.
-const char *const kStyles[] = {"google", "classic", "glass", "ribbon"};
+const char *const kStyles[] = {"google", "classic", "glass", "ribbon", "ambient",
+                               "spotlight", "rail", "tiles", "carousel", "minimal"};
 // Fork: Home's app bar and its options (ui/home_layout.hpp reads them; "auto" is the design's own).
 const char *const kAppBars[] = {"off", "aurora", "horizon", "cards", "neon", "circles", "vertical",
                                 "halo", "fade", "pills"};

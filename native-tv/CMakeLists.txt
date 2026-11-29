@@ -835,7 +835,7 @@ if(NATIVETV_BUILD_CLIENT)
     src/ui/kit/ambience.cpp
     src/ui/application.cpp src/ui/navigation.cpp src/ui/input.cpp
     src/ui/menu_controller.cpp src/ui/data_controller.cpp
-    src/ui/home_view.cpp src/ui/home_bar.cpp src/ui/menu_view.cpp
+    src/ui/home_view.cpp src/ui/home_bar.cpp src/ui/home_styles.cpp src/ui/menu_view.cpp
     src/ui/picture_controller.cpp src/ui/recents_controller.cpp src/ui/recents_view.cpp
     src/ui/home_motion.cpp src/ui/screen_registry.cpp src/ui/optimistic.cpp
     src/ui/kit/entry.cpp src/ui/keyboard_pad.cpp src/ui/qr_code.cpp src/ui/setup_screen.cpp

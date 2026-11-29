@@ -138,6 +138,17 @@ kit::PanelLook panelLook() {
 
 } // namespace
 
+// Fork: for home_styles.cpp, which draws the layouts after Ribbon from the same state.
+kit::Hero homeHeroOf(const Frame &frame) {
+    return heroOf(frame);
+}
+Color homeAppColor(const Card &card) {
+    return appColor(card);
+}
+std::string homeClockText(const ViewState &state) {
+    return clockText(state);
+}
+
 // pageTab: the bar's tab a registered screen belongs to; -1 keeps the pill off every tab. Home
 // passes its own selected tab.
 void drawTopBar(kit::Paint paint, const Frame &frame, int pageTab) {
@@ -428,8 +439,18 @@ void drawHome(kit::Paint paint, const Frame &frame) {
     // Fork: a live wallpaper plays on the TV's video plane under the window (home_layout.hpp,
     // daemon/home_video_player.hpp): the background is left see-through and no backdrop is drawn.
     const Json live = home::liveWallpaper(state.catalogue);
+    // Fork: the layouts home_styles.cpp draws lay their own light over the wallpaper; without one,
+    // Home's soft wall and aurora stand in for it.
+    const bool styledPage = home::styled() && !apps;
     if (live.valid()) {
         scene.background = {0, 0, 0, 0};
+    } else if (styledPage) {
+        wallpaper(scene, home, kit::wallpaperDrift(seconds, stack));
+        if (!hasWallpaper) {
+            kit::ambientWall(paint, 1, home.art.wallTint);
+            if (style != home::Style::Minimal)
+                kit::aurora(paint, seconds, 1, home.art.wallTint, stack);
+        }
     } else if (style == home::Style::Classic) {
         kit::classicWall(paint, home.art.wallTint);
     } else {
@@ -443,7 +464,14 @@ void drawHome(kit::Paint paint, const Frame &frame) {
             kit::aurora(paint, seconds, 1 - wall, home.art.wallTint, stack);
         kit::motes(paint, seconds, 1 - wall);
     }
-    if (!apps && (style == home::Style::Ribbon || home::barMode())) {
+    if (styledPage) {
+        drawStyledHome(paint, frame);
+        if (home.rows.empty())
+            paint.glyphs.text(scene, {kit::canvas::safeX, 800, 1600, kit::type::body.line},
+                              state.catalogue.valid() ? "No apps to show. Open Settings to arrange Home."
+                                                      : "Loading Home…",
+                              kit::type::body, kit::color::onSurface2);
+    } else if (!apps && (style == home::Style::Ribbon || home::barMode())) {
         // Fork: an app bar (home_bar.cpp), or the Ribbon style's strip.
         // The bar first: its shade lies under the videos above it too.
         if (home::barMode())
@@ -505,7 +533,16 @@ void drawHome(kit::Paint paint, const Frame &frame) {
         hide.focus = static_cast<float>(motion.value("f:eh"));
         kit::pillButton(paint, hide);
     }
-    drawTopBar(paint, frame, static_cast<int>(home.tab));
+    // Fork: Ambient's top bar fades away with its dock, leaving the wallpaper and the clock.
+    const float barShown = styledPage && style == home::Style::Ambient
+                               ? 1 - std::min(1.0f, std::max(0.0f, static_cast<float>(motion.value("bar:hide"))))
+                               : 1;
+    if (barShown < 1)
+        scene.pushOpacity(barShown);
+    if (barShown > .002f)
+        drawTopBar(paint, frame, static_cast<int>(home.tab));
+    if (barShown < 1)
+        scene.popOpacity();
     // The video's credit, which its artist's terms ask for, under the clock.
     if (live.valid() && !live["credit"].string().empty())
         paint.glyphs.text(scene, {960, 100, 960 - kit::canvas::safeX, kit::type::labelS.line},

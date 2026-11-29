@@ -1,4 +1,5 @@
 #include "ui/application.hpp"
+#include "ui/home_layout.hpp"
 #include <clocale>
 #include <cmath>
 #include <cstdio>
@@ -1211,6 +1212,146 @@ int main() {
         idle.update(1000);
         idle.update(1200);
         check(!idle.update(1300), "Idle UI does not request a continuous redraw");
+
+        // ---- Fork: the layouts after Ribbon (home_layout.hpp, home_styles.cpp) ------------------
+        {
+            auto styled = [](const char *style) {
+                return std::string(
+                           R"({"ok":true,"apps":[{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"},{"id":"d","title":"Delta"},{"id":"e","title":"Epsilon"},{"id":"f","title":"Zeta"},{"id":"g","title":"Eta"},{"id":"h","title":"Theta"}],"devices":[{"id":"hdmi1","name":"Console","port":1}],"channels":[],"order":{"app":["a","b","c","d","e","f","g","h"],"dev":["hdmi1"]},"layout":{"rows":["app","dev"],"hidden":{},"showInputs":true,"style":")") +
+                       style + R"("},"profiles":[{"id":"main","name":"Main","active":true}]})";
+            };
+            auto hitRect = [](const Scene &scene, const std::string &id, Rect &out) {
+                for (const auto &hit : scene.hits)
+                    if (hit.id == id) {
+                        out = hit.rect;
+                        return true;
+                    }
+                return false;
+            };
+            // The layout is read when a frame is built, as the TV builds one every frame.
+            // A feed of three rows, so that with the apps Home has more rows than the Side Rail shows.
+            const char *threeRows =
+                R"({"ok":true,"enabled":true,"titlesEnabled":true,"rows":[{"key":"trending","items":[{"id":1,"type":"movie","title":"One"},{"id":2,"type":"movie","title":"Two"},{"id":3,"type":"movie","title":"Three"}]},{"key":"movies","items":[{"id":9,"type":"movie","title":"Nine"},{"id":10,"type":"movie","title":"Ten"}]},{"key":"series","items":[{"id":11,"type":"tv","title":"Eleven"},{"id":12,"type":"tv","title":"Twelve"}]}]})";
+            auto open = [&](Application &app, const char *style) {
+                app.update(0);
+                reply(app, "catalogue", styled(style));
+                reply(app, "discover", std::string(style) == "rail" ? threeRows : fullFeed);
+                app.scene();
+                return run(app, 16, 1500);
+            };
+            {
+                FakeTransport transport;
+                Application app(transport);
+                uint32_t at = open(app, "minimal");
+                check(app.snapshot()["rows"].number() == 1 && app.snapshot()["row"].number() == 0,
+                      "Minimal Type shows the apps alone and opens on them");
+                app.key(Key::Down);
+                app.key(Key::Down);
+                check(app.snapshot()["column"].number() == 2, "Minimal Type: Down moves down the names");
+                app.key(Key::Right);
+                check(app.snapshot()["column"].number() == 2 && app.snapshot()["row"].number() == 0,
+                      "Minimal Type: Right does not move along them");
+                at = run(app, at, 900);
+                Rect first, third;
+                check(hitRect(app.scene(), "card:0:0", first) && hitRect(app.scene(), "card:0:2", third) &&
+                          std::fabs(third.y - first.y - 2 * home::kMinimalPitch) < .5f && first.x == home::kMinimalLeft,
+                      "Minimal Type lists the names down the screen");
+                for (int i = 0; i < 3; ++i)
+                    app.key(Key::Up);
+                check(app.snapshot()["navigation"].boolean(), "Minimal Type: Up from the first name reaches the bar");
+            }
+            {
+                FakeTransport transport;
+                Application app(transport);
+                uint32_t at = open(app, "tiles");
+                check(app.snapshot()["rows"].number() == 1, "Dashboard Tiles shows the apps alone");
+                app.key(Key::Right);
+                check(app.snapshot()["column"].number() == 1, "Dashboard Tiles: Right from the large tile reaches the one beside it");
+                app.key(Key::Down);
+                check(app.snapshot()["column"].number() == 3, "Dashboard Tiles: Down reaches the tile under it");
+                app.key(Key::Down);
+                check(app.snapshot()["column"].number() == 7, "Dashboard Tiles: Down passes under the large tile's lines");
+                app.key(Key::Left);
+                app.key(Key::Up);
+                check(app.snapshot()["column"].number() == 0, "Dashboard Tiles: Up from under the large tile reaches it");
+                app.key(Key::Up);
+                check(app.snapshot()["navigation"].boolean(), "Dashboard Tiles: Up from the top line reaches the bar");
+                at = run(app, at, 600);
+                Rect big;
+                check(hitRect(app.scene(), "card:0:0", big) && big.w > 2 * home::kTileW && big.h > 2 * home::kTileH,
+                      "Dashboard Tiles draws the first app two by two");
+            }
+            {
+                FakeTransport transport;
+                Application app(transport);
+                uint32_t at = open(app, "carousel");
+                Motion &motion = app.animation();
+                const size_t row = static_cast<size_t>(app.snapshot()["row"].number());
+                app.key(Key::Right);
+                app.key(Key::Right);
+                at = run(app, at, 1200);
+                // The apps are squares and the titles landscape: the pitch is the focused row's own.
+                const bool appsRow = app.snapshot()["rowHead"].string() == "a,b,c";
+                const float expected =
+                    -2 * ((appsRow ? home::kCarouselAppSide : home::kCarouselTitleW) + home::kCarouselGap);
+                check(std::fabs(motion.value(home::id("rx", row)) - expected) < .5f,
+                      "Poster Carousel keeps the focus at the centre");
+                check(std::fabs(motion.value("sy")) < .5f, "Poster Carousel's stack holds still");
+                Rect focused;
+                check(hitRect(app.scene(), home::hit(row, 2), focused) &&
+                          std::fabs(focused.x + focused.w / 2 - kit::canvas::width / 2) < 1,
+                      "Poster Carousel draws the focused title at the middle");
+            }
+            {
+                FakeTransport transport;
+                Application app(transport);
+                uint32_t at = open(app, "rail");
+                check(app.snapshot()["rows"].number() > home::kRailRowsShown, "Side Rail keeps Home's rows");
+                const size_t row = static_cast<size_t>(app.snapshot()["row"].number());
+                // The second card: the focused first one is drawn at its focus scale.
+                Rect first;
+                check(hitRect(app.scene(), home::hit(row, 1), first) &&
+                          first.x == home::kRailContent + home::itemWidth(CardRow()) + kit::layout::cardGap,
+                      "Side Rail starts its rows beside the menu");
+                const size_t rows = static_cast<size_t>(app.snapshot()["rows"].number());
+                for (size_t i = row; i + 1 < rows; ++i)
+                    app.key(Key::Down);
+                at = run(app, at, 1200);
+                float last = 0;
+                home::styledStack(rows - 1, rows, last);
+                check(last < 0 && std::fabs(app.animation().value("sy") - last) < .5f,
+                      "Side Rail's rows rise as focus goes down, until the last is in view");
+                check(hitRect(app.scene(), home::hit(rows - 1, 0), first) &&
+                          first.y + first.h <= kit::canvas::height,
+                      "Side Rail brings the last row into view");
+            }
+            {
+                FakeTransport transport;
+                Application app(transport);
+                uint32_t at = open(app, "spotlight");
+                check(app.snapshot()["rows"].number() == 1, "Spotlight shows the apps alone");
+                app.key(Key::Right);
+                at = run(app, at, 900);
+                Rect tile;
+                check(hitRect(app.scene(), "card:0:1", tile) && tile.w == home::kSpotSide && tile.y == home::kSpotTop,
+                      "Spotlight draws its large tiles along the foot");
+                check(app.snapshot()["heroTitle"].string() == "Beta", "Spotlight's lines follow the focused app");
+            }
+            {
+                FakeTransport transport;
+                Application app(transport);
+                uint32_t at = open(app, "ambient");
+                check(app.snapshot()["rows"].number() == 1, "Ambient shows the apps alone");
+                check(home::barMode() && home::bar().hideMs == 8000,
+                      "Ambient's dock is an app bar that fades away after eight idle seconds");
+                at = run(app, at, 9000);
+                check(app.animation().value("bar:hide") > .99, "Ambient's dock fades away when no key is pressed");
+                app.key(Key::Right);
+                at = run(app, at, 400);
+                check(app.animation().value("bar:hide") < .01 && app.snapshot()["column"].number() == 0,
+                      "The first key after it faded only brings the dock back");
+            }
+        }
         std::printf("%d native controller checks passed\n", checks);
         return 0;
     } catch (const std::exception &error) {
