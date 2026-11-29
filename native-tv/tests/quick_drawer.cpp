@@ -2,6 +2,7 @@
 // that every change shows at once and goes to the TV through the optimistic-update layer, with
 // replies that come late, out of order or not at all.
 #include "overlay_harness.hpp"
+#include "ui/home_layout.hpp"
 
 using namespace overlay_test;
 
@@ -490,6 +491,58 @@ void navigationChecks() {
           "The newest volume is sent although the drawer has gone");
 }
 
+// Fork: Appearance lists the styles in groups, focus passes over the groups' names, and focus on a
+// style lays Home out in it behind the panel until OK chooses it; Back leaves the chosen one.
+void appearanceChecks() {
+    Quick world;
+    world.focusRow(10);
+    world.press(Key::Ok);
+    world.settle(400);
+    check(world.screen() == "quick:layout", "Home settings opens");
+    world.press(Key::Ok);
+    world.settle(400);
+    check(world.screen() == "quick:appearance" && world.app.shows("Rows and artwork") &&
+              world.app.shows("Wallpaper first"),
+          "Appearance lists the styles in groups");
+    check(world.snapshot()["focus"].string() == "Google TV" && home::previewStyle() == "google",
+          "It opens on the style in force, and that style is what Home shows");
+    world.press(Key::Up);
+    check(world.snapshot()["focus"].string() == "Google TV", "Up does not stop on the first group's name");
+    for (int i = 0; i < 5; ++i)
+        world.press(Key::Down);
+    check(world.snapshot()["focus"].string() == "Ribbon" && home::previewStyle() == "ribbon",
+          "Down passes over a group's name, and Home previews the style in focus");
+    world.press(Key::Down);
+    world.settle(300);
+    check(home::previewStyle() == "ambient" && world.app.shows("Preview  ·  Ambient"),
+          "The preview says which style it shows");
+    check(world.on("w:layout.style").empty(), "Looking at a style saves nothing");
+    for (int i = 0; i < 3; ++i)
+        world.press(Key::Down);
+    world.settle(600);
+    check(world.snapshot()["focus"].string() == "Minimal Type" && world.app.shows("Grids and lists") &&
+              world.app.shows("App bar"),
+          "The list scrolls on to the last groups");
+    world.press(Key::Back);
+    world.settle(900);
+    check(home::previewStyle().empty() && world.on("w:layout.style").empty(),
+          "Leaving without OK ends the preview and keeps the style chosen");
+    Quick choosing;
+    choosing.focusRow(10);
+    choosing.press(Key::Ok);
+    choosing.settle(400);
+    choosing.press(Key::Ok);
+    choosing.settle(400);
+    for (int i = 0; i < 7; ++i)
+        choosing.press(Key::Down);
+    check(choosing.snapshot()["focus"].string() == "Spotlight", "The focus reaches Spotlight");
+    choosing.press(Key::Ok);
+    choosing.settle(900);
+    check(choosing.on("w:layout.style").size() == 1 &&
+              choosing.on("w:layout.style")[0].body["style"].string() == "spotlight" && home::previewStyle().empty(),
+          "OK chooses the style in focus, and the preview gives way to it");
+}
+
 int main() {
     try {
         loadingChecks();
@@ -504,6 +557,7 @@ int main() {
         switchChecks();
         actionChecks();
         navigationChecks();
+        appearanceChecks();
         std::printf("%d native quick-drawer checks passed\n", checkCount());
         return 0;
     } catch (const std::exception &error) {

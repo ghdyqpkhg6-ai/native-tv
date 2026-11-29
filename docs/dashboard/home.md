@@ -185,6 +185,8 @@ The TV app's Home settings, **Appearance**, choose how Home is laid out. **Googl
 
 Ambient, Spotlight, Dashboard Tiles and Minimal Type show the apps only; Side Rail and Poster Carousel keep every row.
 
+**Appearance** lists the layouts in three groups: **Rows and artwork** (Google TV, Classic, Liquid Glass, Side Rail, Poster Carousel), **Wallpaper first** (Ribbon, Ambient, Spotlight) and **Grids and lists** (Dashboard Tiles, Minimal Type), with **App bar** after them. The focus passes over the groups' names. With the focus on a layout, Home behind the panel is shown in it, under a lighter shade and a **Preview** label, with the TV's own apps, rows and wallpaper; nothing is saved until OK chooses it, and Back leaves the layout as it was.
+
 ## Arranging
 
 Apps and inputs come from the TV, so they are shown or hidden rather than added. Channels are the other way round: none is on Home until it is added, and one no longer wanted is removed. The Channels row on this tab lists those added, each with **Remove**, and below them **Add channels** finds the rest of the TV's channels by name or number. The TV app's Home section does the same with OK. A change made on either dashboard shows on Native Tv Home within a few seconds, while it is on screen.

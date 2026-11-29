@@ -84,6 +84,18 @@ inline Style styleOf(const std::string &name) {
            : name == "minimal"   ? Style::Minimal
                                  : Style::Google;
 }
+// Fork: a style shown for a look before it is chosen (Home settings > Appearance, where focus on a
+// style lays Home out in it behind the panel); empty when none is. Nothing is saved until OK.
+inline std::string &previewSlot() {
+    static std::string previewed;
+    return previewed;
+}
+inline const std::string &previewStyle() {
+    return previewSlot();
+}
+inline void setPreviewStyle(const std::string &name) {
+    previewSlot() = name;
+}
 // The layouts home_styles.cpp draws.
 inline bool styled() {
     return style() >= Style::Ambient;

@@ -556,8 +556,10 @@ void Application::homeVideoTick() {
 void Application::buildFrame() {
     // Fork: Home's style (Home settings > Appearance), a choice still being saved already counts.
     // Home's rows depend on it (Ribbon keeps only the apps), so a change rebuilds them.
-    const home::Style style =
-        home::styleOf(optimistic_.text("layout.style", state_.catalogue["layout"]["style"].string()));
+    // A style being previewed in Home settings > Appearance stands in for the chosen one.
+    const std::string previewed = home::previewStyle();
+    const home::Style style = home::styleOf(
+        previewed.empty() ? optimistic_.text("layout.style", state_.catalogue["layout"]["style"].string()) : previewed);
     // Fork: the app bar and its options (home_layout.hpp), likewise; a change lays Home out again.
     Json barLayout = Json::object();
     const Json shownLayout = state_.catalogue["layout"];

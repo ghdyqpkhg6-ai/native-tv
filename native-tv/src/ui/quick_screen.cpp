@@ -112,9 +112,16 @@ std::string feedRowTitle(const std::string &key) {
         return msg("tv.quick.rowYoutube", "Trending on YouTube");
     return msg("tv.quick.rowSubs", "Latest from your subscriptions");
 }
-// Fork: Home's styles as Home settings > Appearance lists them (home_layout.hpp).
-const char *const kStyles[] = {"google", "classic", "glass", "ribbon", "ambient",
-                               "spotlight", "rail", "tiles", "carousel", "minimal"};
+// Fork: Home's styles (home_layout.hpp) as Home settings > Appearance lists them: in three groups,
+// by what leads the screen. Each style is in one group; service/home_profiles.cpp accepts the same.
+struct StyleGroup {
+    const char *key, *titleKey, *title;
+    const char *styles[6];
+};
+const StyleGroup kStyleGroups[] = {
+    {"rows", "tv.quick.groupRows", "Rows and artwork", {"google", "classic", "glass", "rail", "carousel", nullptr}},
+    {"wallpaper", "tv.quick.groupWallpaper", "Wallpaper first", {"ribbon", "ambient", "spotlight", nullptr, nullptr, nullptr}},
+    {"grids", "tv.quick.groupGrids", "Grids and lists", {"tiles", "minimal", nullptr, nullptr, nullptr, nullptr}}};
 std::string styleTitle(const std::string &value) {
     if (value == "classic")
         return msg("tv.quick.styleClassic", "Classic");
@@ -279,7 +286,8 @@ bool readsStats(const std::string &id) {
 
 class QuickScreen final : public ScreenView {
     struct Row {
-        enum class Kind { Plain, Slider, Choice, Switch } kind = Kind::Plain;
+        // Heading: a fork, a group's name in a long list; focus passes over it.
+        enum class Kind { Plain, Slider, Choice, Switch, Heading } kind = Kind::Plain;
         std::string id, icon, title, raw, trail;
         bool go = false, dim = false, on = false;
     };
@@ -316,6 +324,7 @@ class QuickScreen final : public ScreenView {
         playEntrance(host);
     }
     void leave(ScreenHost &host) override {
+        home::setPreviewStyle(std::string()); // the style chosen, not the one looked at
         // Writes in flight are the layer's and finish without this page.
         for (const char *channel : {kStats, kNow})
             host.services().cancel(channel);
@@ -361,6 +370,15 @@ class QuickScreen final : public ScreenView {
                         (key == Key::PageUp || key == Key::PageDown ? 6 : 1);
             size_t last = rows_.empty() ? 0 : rows_.size() - 1;
             size_t next = static_cast<size_t>(clamp(static_cast<double>(focus_) + delta, 0, static_cast<double>(last)));
+            // Fork: a group's heading is passed over; at the list's end the focus stays.
+            const int step = delta < 0 ? -1 : 1;
+            while (next < rows_.size() && rows_[next].kind == Row::Kind::Heading) {
+                if ((step < 0 && next == 0) || (step > 0 && next == last)) {
+                    next = focus_;
+                    break;
+                }
+                next = static_cast<size_t>(static_cast<long>(next) + step);
+            }
             if (next != focus_) {
                 focus_ = next;
                 focusMoved(host, false);
@@ -454,11 +472,23 @@ class QuickScreen final : public ScreenView {
         float slide = static_cast<float>(motion.value("quick:x"));
         float open = kit::focus::clamp01(1 - slide / kPanelW);
         syncShown(host);
-        if (host.cameFrom() == "home" && !host.view().home.tabs.empty())
+        // Fork: while a style is looked at in Appearance, Home is laid out in it behind the panel and
+        // the scrim lifts, so the look is seen as it will be.
+        const bool previewing = !home::previewStyle().empty();
+        if ((host.cameFrom() == "home" || previewing) && !host.view().home.tabs.empty())
             drawHome(paint, Frame{host.view(), motion, host.nowMs()});
         else
             kit::ambientWall(paint, 1, host.view().home.art.wallTint);
-        kit::veil(paint, .62f * open); // the one dim scrim over the page
+        kit::veil(paint, (previewing ? .18f : .62f) * open); // the one dim scrim over the page
+        if (previewing && focus_ < rows_.size()) {
+            const std::string label = msg("tv.quick.preview", "Preview") + "  ·  " + rows_[focus_].title;
+            const kit::TypeStyle &type = kit::type::labelL;
+            const float width = paint.glyphs.measure(label, type) + 56;
+            Node &chip = scene.shape({kit::canvas::safeX, 980, width, 56}, kit::focus::withAlpha(kit::color::ink, .82f * open), 28);
+            chip.ring = {1, 0, kit::focus::withAlpha(kit::color::accent, .5f * open)};
+            paint.glyphs.text(scene, {kit::canvas::safeX, 980 + (56 - type.line) / 2, width, type.line}, label, type,
+                              kit::focus::withAlpha(kit::color::onSurface, open), Node::Align::Center);
+        }
         scene.hits.push_back({{0, 0, kPanelX, kit::canvas::height}, "quick:close"});
 
         scene.pushTransform(Transform::translate(slide, 0));
@@ -823,8 +853,14 @@ class QuickScreen final : public ScreenView {
             for (const char *value : kSleep)
                 add(Row::Kind::Choice, value, "timer", sleepLabel(value), value);
         } else if (level_ == Level::Appearance) {
-            for (const char *value : kStyles)
-                add(Row::Kind::Choice, value, "palette", styleTitle(value), value);
+            // Fork: the styles in groups by what leads the screen. Focus on one previews it on Home.
+            for (const StyleGroup &group : kStyleGroups) {
+                add(Row::Kind::Heading, std::string("group:") + group.key, "", msg(group.titleKey, group.title));
+                for (const char *value : group.styles)
+                    if (value)
+                        add(Row::Kind::Choice, value, "palette", styleTitle(value), value);
+            }
+            add(Row::Kind::Heading, "group:bar", "", msg("tv.quick.groupBar", "App bar"));
             add(Row::Kind::Plain, "appBarStyle", "apps", msg("tv.quick.appBar", "App bar style"), "", true);
             if (barValue(host) != "off")
                 add(Row::Kind::Plain, "barOptions", "settings", msg("tv.quick.barOptions", "App bar options"), "", true);
@@ -938,7 +974,15 @@ class QuickScreen final : public ScreenView {
             motion.set("quick:sy", target);
         else
             motion.spring("quick:sy", target, kit::springParams(kit::motion::spring::list));
+        updatePreview();
         host.invalidate();
+    }
+    // Fork: focus on a style in Appearance lays Home out in it behind the panel; anywhere else,
+    // Home shows the style chosen. Nothing is saved until OK.
+    void updatePreview() {
+        const bool style = level_ == Level::Appearance && !closing_ && focus_ < rows_.size() &&
+                           rows_[focus_].kind == Row::Kind::Choice;
+        home::setPreviewStyle(style ? rows_[focus_].raw : std::string());
     }
     void playEntrance(ScreenHost &host) {
         Timeline timeline;
@@ -955,6 +999,13 @@ class QuickScreen final : public ScreenView {
         Scene &scene = paint.scene;
         std::string number = std::to_string(index);
         double hidden = index < 14 ? motion.value("quick:e:" + number) : 0;
+        if (row.kind == Row::Kind::Heading) {
+            // A group's name, quiet and set low in its row, close to the rows it heads.
+            const kit::TypeStyle &type = kit::type::labelM;
+            paint.glyphs.text(scene, {rest.x + 8, rest.y + rest.h - type.line - 6 + static_cast<float>(20 * hidden), rest.w - 16, type.line},
+                              row.title, type, kit::focus::withAlpha(kit::color::accent, static_cast<float>(1 - hidden)));
+            return;
+        }
         bool dim = rowDim(row);
         bool waiting = !loaded_ && readsStats(row.id) && level_ == Level::Main;
         kit::SettingsRow item;
@@ -1040,6 +1091,7 @@ class QuickScreen final : public ScreenView {
             return;
         closing_ = true;
         destination_ = destination;
+        updatePreview(); // closing ends the look; a style chosen with OK is already the one shown
         host.motion().spring("quick:x", kPanelW, kit::springParams(kSlide));
         host.invalidate();
     }
@@ -1051,6 +1103,9 @@ class QuickScreen final : public ScreenView {
         for (size_t i = 0; i < rows_.size(); ++i)
             if (rows_[i].kind == Row::Kind::Choice && rowOn(host, rows_[i]))
                 focus_ = i;
+        // Never on a group's heading: the first row under it.
+        while (focus_ + 1 < rows_.size() && rows_[focus_].kind == Row::Kind::Heading)
+            ++focus_;
         host.motion().erasePrefix("quick:f:");
         focusMoved(host, true);
         playEntrance(host);
@@ -1181,7 +1236,7 @@ class QuickScreen final : public ScreenView {
         if (focus_ >= rows_.size())
             return;
         const Row &row = rows_[focus_];
-        if (rowDim(row) && !row.go)
+        if (row.kind == Row::Kind::Heading || (rowDim(row) && !row.go))
             return;
         if (level_ != Level::Main) {
             choose(host, row);
