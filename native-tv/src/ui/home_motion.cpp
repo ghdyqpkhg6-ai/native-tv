@@ -712,6 +712,7 @@ void Application::homeBeat(const Response *reply) {
     // Fork: the server's word that the live wallpaper screen saver is due (ui/saver_screen.cpp).
     if (data["saver"].boolean() && !(screen_ && screen_->name() == "saver"))
         route("saver");
+    saverOn_ = data["saverOn"].boolean();
     bool changed = false;
     if (state_.serverSilent) {
         state_.serverSilent = false;

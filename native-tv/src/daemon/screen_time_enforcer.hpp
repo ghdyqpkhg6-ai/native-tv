@@ -59,6 +59,7 @@ class ScreenTimeEnforcer {
     // nothing playing, on neither an HDMI input nor Live TV, the server opens Native Tv Home and its
     // heartbeat tells the TV app to show the saver, which plays the chosen video. Any thread may ask.
     bool saverShowing() const;
+    bool saverEnabled() const; // a saver time is set
     std::string saverVideo() const;
     // The TV app closed the saver (a key was pressed): the app that was open before it comes back.
     void closeSaver();
@@ -154,6 +155,7 @@ class ScreenTimeEnforcer {
     // Fork: the screen saver. `saverShowing_` and `saverVideo_` are read from the HTTP threads.
     EventLoop::TimerId saverTimer_ = 0;
     std::atomic<bool> saverShowing_{false};
+    std::atomic<bool> saverEnabled_{false};
     double saverStartedMs_ = 0;
     std::string saverPreviousApp_;
     mutable std::mutex saverMutex_;

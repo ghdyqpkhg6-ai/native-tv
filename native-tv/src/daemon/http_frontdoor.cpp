@@ -4134,6 +4134,8 @@ void HttpFrontDoor::sendHomeBeat(HttpExchange &exchange) const {
     response.set("layoutVersion", Json::text(std::to_string(layoutVersion)));
     // Fork: the live wallpaper screen saver is due; the TV app shows it (ui/saver_screen.cpp).
     response.set("saver", Json::flag(screenTimeEnforcer_ && screenTimeEnforcer_->saverShowing()));
+    // Whether a screen saver time is set: the TV app then leaves idle screens to the saver.
+    response.set("saverOn", Json::flag(screenTimeEnforcer_ && screenTimeEnforcer_->saverEnabled()));
     (void)exchange.respond(200,
                            {{"Content-Type", "application/json; charset=utf-8"},
                             {"Cache-Control", "no-store"},

@@ -268,6 +268,9 @@ void Application::idleUpdate() {
         flow_.lastKeyAt = now_;
         return;
     }
+    // Fork: with a screen saver time set, an idle screen is the saver's to take: no dimming first.
+    if (saverOn_)
+        return;
     const uint32_t idleAt = flow_.lastKeyAt + static_cast<uint32_t>(kit::motion::ms::idleAfter);
     if (!flow_.idle && static_cast<int32_t>(now_ - idleAt) >= 0) {
         flow_.idle = true;
@@ -577,6 +580,11 @@ void Application::buildFrame() {
             barConfig.design = home::Bar::Aurora;
         if (barLayout["barHide"].string() == "auto" || barLayout["barHide"].string().empty())
             barConfig.hideMs = 8000;
+    } else if (style >= home::Style::Spotlight) {
+        // The other layouts of home_styles.cpp lay the apps out themselves: an app bar chosen for
+        // the others (its geometry, the Glass Pill Tabs' row of categories) stays out of them.
+        barConfig.design = home::Bar::Off;
+        barConfig.hideMs = 0;
     }
     const bool barChanged = barConfig != home::bar();
     if (barChanged)

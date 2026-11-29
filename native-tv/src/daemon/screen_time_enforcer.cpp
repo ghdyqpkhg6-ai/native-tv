@@ -84,6 +84,7 @@ ScreenTimeEnforcer::ScreenTimeEnforcer(
     document.set("screenTime", settings);
     settings_ = service::screenTimeSettings(document, allowPower_, hasHomeApp_);
     saverVideo_ = settings_["saverVideo"].string();
+    saverEnabled_ = saverMinutes() > 0;
 
     const JsonFileResult saved = switchedOffFile_.load();
     if (!saved.error.empty() && logger_)
@@ -142,6 +143,7 @@ void ScreenTimeEnforcer::applyOnLoop(const Json &settings) {
         std::lock_guard<std::mutex> lock(saverMutex_);
         saverVideo_ = settings_["saverVideo"].string();
     }
+    saverEnabled_ = saverMinutes() > 0;
     if (saverTimer_) loop_.cancelTimer(saverTimer_);
     saverTimer_ = 0;
     if (checkTimer_)
@@ -529,6 +531,10 @@ bool ScreenTimeEnforcer::saverShowing() const {
     return saverShowing_.load();
 }
 
+bool ScreenTimeEnforcer::saverEnabled() const {
+    return saverEnabled_.load();
+}
+
 std::string ScreenTimeEnforcer::saverVideo() const {
     std::lock_guard<std::mutex> lock(saverMutex_);
     return saverVideo_;
@@ -571,7 +577,9 @@ void ScreenTimeEnforcer::saverDue() {
     const std::string mediaText = snapshot["media"]["snapshot"].string();
     const bool playing = !mediaText.empty() && Json::parse(mediaText)["state"].string() == "playing";
     const bool screenOn = snapshot["power"]["systemOn"].boolean() && snapshot["power"]["screenOn"].boolean();
-    const bool watching = playing || app == "livetv" || app.compare(0, 4, "hdmi") == 0;
+    // What plays while Native Tv's own Home is in front is its live wallpaper, not someone watching.
+    const bool ownHome = app == "home" || app.compare(0, 9, "com.tvweb") == 0;
+    const bool watching = (playing && !ownHome) || app == "livetv" || app.compare(0, 4, "hdmi") == 0;
     if (!allowControl_ || !screenOn || watching || isScreenSaver(snapshot) || acting_) {
         scheduleSaver(30000);
         return;

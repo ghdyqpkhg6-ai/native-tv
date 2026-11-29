@@ -233,6 +233,7 @@ class Application : private ScreenHost {
     void homeVideoTick();
     void pillTabs(HomeState &home); // fork: the Glass Pill Tabs' rows (data_controller.cpp)
     bool videoWanted_ = false, videoSound_ = false, videoSaver_ = false;
+    bool saverOn_ = false; // fork: the server has a screen saver time set (the beat's "saverOn")
     bool barHidden_ = false; // fork: the app bar faded away after its idle time ("bar:hide")
     uint32_t videoAskedAt_ = 0;
     void resolvePictures();

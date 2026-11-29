@@ -1352,7 +1352,38 @@ int main() {
                       "The first key after it faded only brings the dock back");
             }
         }
+        // Fork: an app bar chosen for the other styles stays out of the layouts that lay out the apps
+        // themselves: with the Glass Pill Tabs chosen, Side Rail has no bar and no row of categories.
+        {
+            FakeTransport transport;
+            Application app(transport);
+            app.update(0);
+            std::string pills = fullCatalogue;
+            pills.replace(pills.find("\"layout\":{"), 10, "\"layout\":{\"style\":\"rail\",\"appBar\":\"pills\",");
+            reply(app, "catalogue", pills);
+            reply(app, "discover", fullFeed);
+            app.scene();
+            run(app, 16, 1500);
+            bool categories = false;
+            for (const auto &hit : app.scene().hits)
+                categories = categories || hit.id.compare(0, 9, "card:tab:") == 0;
+            check(!home::barMode() && app.snapshot()["rowHead"].string() != "" && !categories,
+                  "Side Rail leaves the app bar and its categories out");
+            check(app.snapshot()["rows"].number() >= 3, "and shows Home's own rows");
+        }
         // ---- Fork: the live wallpaper screen saver (saver_screen.cpp) ---------------------------
+        {
+            // With a saver time set, an idle screen is left to the saver: no dimming first.
+            FakeTransport dimTransport;
+            Application undimmed(dimTransport);
+            undimmed.update(0);
+            reply(undimmed, "catalogue", fullCatalogue);
+            reply(undimmed, "discover", fullFeed);
+            uint32_t clock = run(undimmed, 16, 5600);
+            reply(undimmed, "beat", R"({"ok":true,"build":"one","layoutVersion":"1","saverOn":true})");
+            clock = run(undimmed, clock, 40000);
+            check(undimmed.animation().value("dim") < .01, "With the screen saver on, an idle Home does not dim");
+        }
         {
             FakeTransport transport;
             Application app(transport);
