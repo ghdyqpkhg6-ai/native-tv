@@ -2124,6 +2124,10 @@ bool HttpFrontDoor::collectNativeScreenTimeStatus(Json &response,
     for (int minutes : service::screenTimeIdleChoices())
         idleChoices.add(Json::numeric(minutes));
     response.set("idleChoices", idleChoices);
+    Json saverChoices = Json::array();
+    for (int minutes : service::screenTimeSaverChoices())
+        saverChoices.add(Json::numeric(minutes));
+    response.set("saverChoices", saverChoices);
     return true;
 }
 
@@ -4128,6 +4132,8 @@ void HttpFrontDoor::sendHomeBeat(HttpExchange &exchange) const {
     response.set("build", Json::text(displayVersion() + "@" + std::to_string(startedAtMs_)));
     response.set("wallpapers", service::homeWallpaperStatus(dataRoot_));
     response.set("layoutVersion", Json::text(std::to_string(layoutVersion)));
+    // Fork: the live wallpaper screen saver is due; the TV app shows it (ui/saver_screen.cpp).
+    response.set("saver", Json::flag(screenTimeEnforcer_ && screenTimeEnforcer_->saverShowing()));
     (void)exchange.respond(200,
                            {{"Content-Type", "application/json; charset=utf-8"},
                             {"Cache-Control", "no-store"},
@@ -11339,7 +11345,7 @@ bool HttpFrontDoor::createBackup(Json &backup, const Json *settingsContext) cons
         fill("ntp", "{\"port\":123,\"server\":\"\"}");
         fill("screenTime", "{\"action\":\"off\",\"appAction\":\"home\",\"apps\":{},"
                            "\"bedtimeEnd\":\"\",\"bedtimeStart\":\"\",\"dailyMinutes\":0,"
-                           "\"enabled\":false,\"idleMinutes\":0}");
+                           "\"enabled\":false,\"idleMinutes\":0,\"saverMinutes\":0,\"saverVideo\":\"\"}");
         fill("syslog", "{\"port\":514,\"redact\":true,\"server\":\"\","
                        "\"sources\":[\"system\",\"nativetv\"]}");
     }
@@ -17933,7 +17939,20 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         const Json body = Json::parse(text);
         std::string path;
         bool sound = false;
-        if (body["play"].boolean()) {
+        if (body["play"].boolean() && body["saver"].boolean()) {
+            // Fork: the screen saver's video, silent: the one chosen ("saverVideo"), else the first
+            // of the TV's own videos, so an unplugged drive never leaves the saver dark.
+            const std::string chosen = screenTimeEnforcer_ ? screenTimeEnforcer_->saverVideo() : std::string();
+            path = chosen.empty() ? std::string() : service::homeVideoPlayPath(dataRoot_, chosen);
+            if (path.empty())
+                for (const Json &video : service::homeVideoList(dataRoot_).items()) {
+                    const std::string id = video["id"].string();
+                    if (id.compare(0, 4, "usb/") != 0) {
+                        path = service::homeVideoPlayPath(dataRoot_, id);
+                        break;
+                    }
+                }
+        } else if (body["play"].boolean()) {
             std::lock_guard<std::mutex> lock(homeConfigMutex_);
             JsonFile file(dataFilePath(dataRoot_, "home.json"), 8 * 1024 * 1024);
             const JsonFileResult stored = file.load();
@@ -18437,9 +18456,18 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                     offered.add(Json::numeric(minutes));
                 idle.set("choices", offered);
                 idle.set("writable", Json::flag(config_.allowControl && config_.allowPower));
+                // Fork: the live wallpaper screen saver's idle time, beside the idle power-off.
+                Json saver = Json::object();
+                saver.set("minutes", service::screenTimeSettings(document, config_.allowPower, true)["saverMinutes"]);
+                Json saverOffered = Json::array();
+                for (int minutes : service::screenTimeSaverChoices())
+                    saverOffered.add(Json::numeric(minutes));
+                saver.set("choices", saverOffered);
+                saver.set("writable", Json::flag(config_.allowControl));
                 Json copy = Json::object();
                 for (const std::string &key : stats.keys()) copy.set(key, stats[key]);
                 copy.set("idlePowerOff", idle);
+                copy.set("saverIdle", saver);
                 stats = copy;
             }
             if (withSettings && stats["ok"].boolean()) {
@@ -18860,6 +18888,22 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
     }
     if (request.uri == "/api/home/beat" && request.method == "POST") {
         sendHomeBeat(exchange);
+        return;
+    }
+    // Fork: the TV app closed the live wallpaper screen saver; the app open before it comes back.
+    if (request.uri == "/api/home/saver" && request.method == "POST") {
+        if (rejectCrossSitePost(exchange))
+            return;
+        char buffer[256];
+        while (exchange.readBody(buffer, sizeof(buffer)) > 0) {
+        }
+        if (screenTimeEnforcer_)
+            screenTimeEnforcer_->closeSaver();
+        (void)exchange.respond(200,
+                               {{"Content-Type", "application/json; charset=utf-8"},
+                                {"Cache-Control", "no-store"},
+                                {"X-Content-Type-Options", "nosniff"}},
+                               "{\"ok\":true}");
         return;
     }
     if (request.uri == "/api/homescreen" && request.method == "POST") {

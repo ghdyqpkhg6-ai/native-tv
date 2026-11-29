@@ -40,6 +40,30 @@ int main() {
               service::screenTimeSettings(Json::parse("{\"screenTime\":{\"idleMinutes\":61}}"), true,
                                           true)["idleMinutes"].number() == 0,
           "idle power-off is off by default and a value that is not offered is ignored");
+    // Fork: the live wallpaper screen saver's idle time and its video.
+    for (int minutes : {0, 1, 2, 3, 5, 10, 15, 30})
+        check(service::validateScreenTimePatch(
+                  Json::parse("{\"saverMinutes\":" + std::to_string(minutes) + "}"), value, error) &&
+                  value["saverMinutes"].number() == minutes,
+              "screen saver time " + std::to_string(minutes) + " is accepted");
+    for (const char *invalid : {"4", "60", "-2", "2.5", "\"2\"", "true"})
+        check(!service::validateScreenTimePatch(Json::parse(std::string("{\"saverMinutes\":") + invalid + "}"),
+                                                value, error) &&
+                  error == "invalid saverMinutes",
+              std::string("screen saver time ") + invalid + " is rejected");
+    check(service::validateScreenTimePatch(Json::parse("{\"saverVideo\":\"black-hole.mp4\"}"), value, error) &&
+              value["saverVideo"].string() == "black-hole.mp4",
+          "a video of the TV's own is accepted for the screen saver");
+    for (const char *invalid : {"\"../config.json\"", "\"/etc/passwd\"", "\"a\\\\b.mp4\"", "3"})
+        check(!service::validateScreenTimePatch(Json::parse(std::string("{\"saverVideo\":") + invalid + "}"),
+                                                value, error) &&
+                  error == "invalid saverVideo",
+              std::string("screen saver video ") + invalid + " is rejected");
+    check(service::screenTimeSettings(Json::parse("{}"), true, true)["saverMinutes"].number() == 0 &&
+              service::screenTimeSettings(Json::parse("{}"), true, true)["saverVideo"].string().empty() &&
+              service::screenTimeSettings(Json::parse("{\"screenTime\":{\"saverMinutes\":2}}"), true,
+                                          true)["saverMinutes"].number() == 2,
+          "the screen saver is off by default and keeps a time that is offered");
     check(!service::validateScreenTimePatch(Json::parse("{\"dailyMinutes\":2000}"),
                                             value, error) &&
               error == "invalid dailyMinutes",

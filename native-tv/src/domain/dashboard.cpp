@@ -636,6 +636,38 @@ void options(Rows &rows, const Json &data, const Json &caps) {
                     say::msg("tv.settings.change", "Change"))
                     .choices = options;
         }
+        // Fork: the live wallpaper screen saver (daemon/screen_time_enforcer.cpp).
+        Json saver = data["saverIdle"];
+        if (saver.valid()) {
+            auto word = [](int minutes) {
+                Json n = vars({{"n", std::to_string(minutes)}});
+                return minutes == 0   ? say::msg("common.off", "Off")
+                       : minutes == 1 ? say::msg("adv.saver.minute", "1 minute")
+                                      : say::msg("adv.idle.minutes", "{n} minutes", n);
+            };
+            const bool saverWritable = saver["writable"].boolean();
+            const int now = static_cast<int>(saver["minutes"].number());
+            Choices options;
+            size_t at = 0;
+            for (const auto &choice : saver["choices"].items()) {
+                int minutes = static_cast<int>(choice.number());
+                if (minutes == now)
+                    at = options.size();
+                options.push_back({word(minutes), saverWritable ? post(Operation::SetScreenTime,
+                                                                        fields({{"saverMinutes", choice}}))
+                                                                 : Command()});
+            }
+            if (!options.empty())
+                row(rows, say::msg("adv.saver", "Live wallpaper screen saver"), word(now),
+                    saverWritable ? options[(at + 1) % options.size()].second : Command(),
+                    say::msg("tv.options.saver.hint",
+                             "Plays one of the TV's live wallpapers when no key has been pressed "
+                             "and no app, input or volume has changed for this long, and nothing is "
+                             "playing. Never over an HDMI input or Live TV. Any key closes it, and "
+                             "the app that was open comes back."),
+                    say::msg("tv.settings.change", "Change"))
+                    .choices = options;
+        }
         for (const auto &key : {"on", "off"}) {
             Json timer = timers[key];
             if (!timer.valid())

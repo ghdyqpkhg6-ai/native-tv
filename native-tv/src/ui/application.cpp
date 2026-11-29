@@ -199,12 +199,19 @@ void Application::active(bool value) {
     active_ = value;
     if (value) {
         capsAt_ = std::min(capsAt_, now_ + 300);
+        // Fork: brought to the front, the app beats at once, so a screen saver the server opened it
+        // for shows within a frame or two rather than after the next five-second beat.
+        flow_.beatAt = std::min(flow_.beatAt, now_ + 200);
         if (state_.screen != Screen::Splash) {
             syncWallpaper();
             refresh();
         }
     } else {
         clearPicture();
+        // Fork: the screen saver ends when the app leaves the front (Home or another app on the
+        // remote): it is not shown again over nothing when the app comes back.
+        if (screen_ && screen_->name() == "saver")
+            route("home");
     }
     dirty_ = true;
 }
@@ -230,10 +237,12 @@ bool Application::update(uint32_t now) {
     // The layer sends what is due and takes back what timed out; a pending write keeps frames coming.
     bool changedByWrites = optimistic_.tick();
     bool screenBusy = optimistic_.active() || changedByWrites;
-    if (state_.screen == Screen::Home || isRecents()) {
+    if (state_.screen == Screen::Home || isRecents())
         homeUpdate();
+    // Fork: the beat runs over every page but first-run setup, so the screen saver it carries comes
+    // over the TV app's other pages too.
+    if (state_.screen != Screen::Setup)
         homeBeat(nullptr);
-    }
     homeVideoTick();
     if (screen_)
         screenBusy = screen_->update(*this);
@@ -253,6 +262,12 @@ bool Application::update(uint32_t now) {
 // without a key or click every screen but the splash falls to two thirds black over ms::idleDim.
 // The first input afterwards only wakes it. Home's hero advance and the beat read `idle` too.
 void Application::idleUpdate() {
+    // Fork: the screen saver is itself what an idle screen shows: it never dims, and the first key
+    // closes it rather than only waking it.
+    if (screen_ && screen_->name() == "saver") {
+        flow_.lastKeyAt = now_;
+        return;
+    }
     const uint32_t idleAt = flow_.lastKeyAt + static_cast<uint32_t>(kit::motion::ms::idleAfter);
     if (!flow_.idle && static_cast<int32_t>(now_ - idleAt) >= 0) {
         flow_.idle = true;
@@ -516,16 +531,22 @@ void Application::homeVideoTick() {
     // system screens is over the app, and stops it for another app (daemon/home_video_player.cpp).
     if (!active_)
         return;
-    const bool wanted = state_.screen != Screen::Splash && state_.screen != Screen::Setup &&
-                        home::liveWallpaper(state_.catalogue).valid();
+    // Fork: the screen saver plays its own video, silent, whatever Home's live wallpaper is.
+    const bool saver = screen_ && screen_->name() == "saver";
+    const bool wanted = saver || (state_.screen != Screen::Splash && state_.screen != Screen::Setup &&
+                                  home::liveWallpaper(state_.catalogue).valid());
     // Asked again every 5 s: the server unloads a video nobody has asked for in 20 s. A change of
-    // the sound switch is passed on at once.
-    const bool sound = state_.catalogue["layout"]["liveSound"].boolean();
-    if (wanted == videoWanted_ && (!wanted || (sound == videoSound_ && static_cast<int32_t>(now_ - videoAskedAt_) < 5000)))
+    // the sound switch, or between Home's video and the saver's, is passed on at once.
+    const bool sound = !saver && state_.catalogue["layout"]["liveSound"].boolean();
+    if (wanted == videoWanted_ && saver == videoSaver_ &&
+        (!wanted || (sound == videoSound_ && static_cast<int32_t>(now_ - videoAskedAt_) < 5000)))
         return;
     videoSound_ = sound;
+    videoSaver_ = saver;
     Json body = Json::object();
     body.set("play", Json::flag(wanted));
+    if (saver)
+        body.set("saver", Json::flag(true));
     if (wanted)
         body.set("windowId", Json::text(exportedVideoWindow()));
     services_.write("homevideo", Operation::HomeVideo, body);

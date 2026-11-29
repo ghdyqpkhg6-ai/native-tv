@@ -127,6 +127,7 @@ void drawStyledHome(kit::Paint paint, const Frame &frame);
 kit::Hero homeHeroOf(const Frame &frame);
 Color homeAppColor(const Card &card);
 std::string homeClockText(const ViewState &state);
+std::string homeDateText(const ViewState &state); // "Sunday 30 November" (home_styles.cpp)
 void drawTopBar(kit::Paint paint, const Frame &frame, int pageTab);
 void drawRecents(kit::Paint paint, const Frame &frame);
 void drawMenu(Scene &scene, const ViewState &state);
@@ -231,7 +232,7 @@ class Application : private ScreenHost {
     // stop it when Home leaves (daemon/home_video_player.hpp).
     void homeVideoTick();
     void pillTabs(HomeState &home); // fork: the Glass Pill Tabs' rows (data_controller.cpp)
-    bool videoWanted_ = false, videoSound_ = false;
+    bool videoWanted_ = false, videoSound_ = false, videoSaver_ = false;
     bool barHidden_ = false; // fork: the app bar faded away after its idle time ("bar:hide")
     uint32_t videoAskedAt_ = 0;
     void resolvePictures();

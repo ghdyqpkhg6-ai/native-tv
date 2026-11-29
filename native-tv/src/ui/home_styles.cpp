@@ -564,6 +564,10 @@ void drawMinimal(kit::Paint paint, const Frame &frame) {
 }
 } // namespace
 
+std::string homeDateText(const ViewState &state) {
+    return dateText(state);
+}
+
 void drawStyledHome(kit::Paint paint, const Frame &frame) {
     switch (home::style()) {
     case home::Style::Ambient:

@@ -1352,6 +1352,42 @@ int main() {
                       "The first key after it faded only brings the dock back");
             }
         }
+        // ---- Fork: the live wallpaper screen saver (saver_screen.cpp) ---------------------------
+        {
+            FakeTransport transport;
+            Application app(transport);
+            app.update(0);
+            reply(app, "catalogue", fullCatalogue);
+            reply(app, "discover", fullFeed);
+            uint32_t at = run(app, 16, 5600);
+            check(app.screenName() == "home", "Home shows before any screen saver");
+            reply(app, "beat", R"({"ok":true,"build":"one","layoutVersion":"1","saver":true})");
+            at = run(app, at, 300);
+            check(app.screenName() == "saver", "The beat's word opens the screen saver");
+            bool saverVideo = false;
+            for (const auto &request : transport.requests)
+                saverVideo = saverVideo || (request.operation == Operation::HomeVideo &&
+                                            request.body["play"].boolean() && request.body["saver"].boolean() &&
+                                            !request.body["sound"].boolean());
+            check(saverVideo, "The screen saver asks for its own video");
+            Scene saver = app.scene();
+            check(saver.background.a == 0 && hasHit(saver, "saver:close"),
+                  "The screen saver leaves the window see-through for the video and closes on a click");
+            at = run(app, at, 200000);
+            check(app.screenName() == "saver" && app.animation().value("dim") < .01,
+                  "The screen saver never dims, however long it shows");
+            app.key(Key::Down);
+            bool told = false;
+            for (const auto &request : transport.requests)
+                told = told || (request.channel == "saver" && request.operation == Operation::HomeSaver);
+            check(transport.count("saver") == 1 && told, "The first key closes the screen saver and tells the server");
+            at = run(app, at, 600);
+            check(app.screenName() == "home", "Closing the screen saver goes back to Home");
+            reply(app, "beat", R"({"ok":true,"build":"one","layoutVersion":"1","saver":true})");
+            at = run(app, at, 300);
+            app.active(false);
+            check(app.screenName() == "home", "The screen saver ends when the app leaves the front");
+        }
         std::printf("%d native controller checks passed\n", checks);
         return 0;
     } catch (const std::exception &error) {

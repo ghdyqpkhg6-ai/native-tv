@@ -22,5 +22,15 @@ A firmware update restores the LG default.
 
 On webOS 12 and later they are experimental: the tab shows a switch above the list that turns them on, after a warning, and until then only LG's default can be chosen. See [Experimental features](../administration/experimental.md) for why.
 
+## Live wallpaper screen saver
+
+The TV app's **System** section, under **Timers**, has **Live wallpaper screen saver**: Off (the default), 1, 2, 3, 5, 10, 15 or 30 minutes. After the TV has sat idle that long, Native Tv Home comes to the front and plays one of the TV's own live wallpapers full screen on the TV's video decoder, silent, with the time and date small in a corner. The time and date move a few pixels each minute. Any key on the remote, or a click, closes it, and the app that was open before comes back; Home and other apps opened from the remote end it too.
+
+Idle means what it does for [Switch off when idle](advanced.md#switch-off-when-idle): no key pressed and no app, input or volume changed. It never starts while anything is playing, on an HDMI input or on Live TV, or over LG's own screen saver; a film paused for good gets it within half a minute of the time. It needs Native Tv Home and `allowControl`. The saver's own video does not keep the TV on: Switch off when idle still switches it off.
+
+The video is `screenTime.saverVideo` in `config.json`, the name of one of the videos in the live wallpaper list (for example `black-hole.mp4`); without one, or when it is missing, the first of the TV's own videos plays, never one from a USB drive. The time is `screenTime.saverMinutes`.
+
+## Starting it from the dashboard
+
 **Start screen saver** asks the TV for its screen saver. Some TVs accept the request and then refuse it; a G3 on webOS 9.2.2 refused every one, its own idle screen saver included. There the dashboard opens the screen saver itself, unless something is playing full screen or playback cannot be checked. Any key on the remote, including Home and the coloured buttons, or a second press of the button closes it. A failed close leaves it tracked so another press can retry. The TV does not know about a screen saver opened this way: its power state stays On, in the dashboards and in Home Assistant, and watch time counts the app beneath it. The Screen Saver sensor does show it.
 

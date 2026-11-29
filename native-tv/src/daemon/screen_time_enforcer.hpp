@@ -7,10 +7,12 @@
 #include "domain/live_state.hpp"
 #include "service/history_recorder.hpp"
 #include "service/screen_time.hpp"
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace nativetv {
@@ -53,6 +55,13 @@ class ScreenTimeEnforcer {
     void stop();
     // A key press or click was seen (called from any thread): the idle power-off starts counting again.
     void noteActivity();
+    // Fork: the live wallpaper screen saver ("saverMinutes", "saverVideo"). After that long idle with
+    // nothing playing, on neither an HDMI input nor Live TV, the server opens Native Tv Home and its
+    // heartbeat tells the TV app to show the saver, which plays the chosen video. Any thread may ask.
+    bool saverShowing() const;
+    std::string saverVideo() const;
+    // The TV app closed the saver (a key was pressed): the app that was open before it comes back.
+    void closeSaver();
 
   private:
     struct Assessment {
@@ -79,6 +88,11 @@ class ScreenTimeEnforcer {
     void powerOff();
     void checkIdle();
     void cancelIdle();
+    int saverMinutes() const;
+    void scheduleSaver(double delayMs = -1);
+    void saverDue();
+    void startSaver(const std::string &previousApp);
+    void launchApp(const std::string &appId, const std::string &action);
     void activityOnLoop();
     double idleNow() const;
     int idleMinutes() const;
@@ -137,6 +151,13 @@ class ScreenTimeEnforcer {
     EventLoop::TimerId keyTimer_ = 0;
     EventLoop::TimerId idleTimer_ = 0;
     double lastActivityMs_ = 0;
+    // Fork: the screen saver. `saverShowing_` and `saverVideo_` are read from the HTTP threads.
+    EventLoop::TimerId saverTimer_ = 0;
+    std::atomic<bool> saverShowing_{false};
+    double saverStartedMs_ = 0;
+    std::string saverPreviousApp_;
+    mutable std::mutex saverMutex_;
+    std::string saverVideo_;
     int keyFd_ = -1;
     unsigned keyCode_ = 0;
     std::function<void(bool)> keyCallback_;

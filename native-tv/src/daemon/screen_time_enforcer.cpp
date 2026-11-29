@@ -83,6 +83,7 @@ ScreenTimeEnforcer::ScreenTimeEnforcer(
     Json document = Json::object();
     document.set("screenTime", settings);
     settings_ = service::screenTimeSettings(document, allowPower_, hasHomeApp_);
+    saverVideo_ = settings_["saverVideo"].string();
 
     const JsonFileResult saved = switchedOffFile_.load();
     if (!saved.error.empty() && logger_)
@@ -137,6 +138,12 @@ void ScreenTimeEnforcer::applyOnLoop(const Json &settings) {
     Json document = Json::object();
     document.set("screenTime", settings);
     settings_ = service::screenTimeSettings(document, allowPower_, hasHomeApp_);
+    {
+        std::lock_guard<std::mutex> lock(saverMutex_);
+        saverVideo_ = settings_["saverVideo"].string();
+    }
+    if (saverTimer_) loop_.cancelTimer(saverTimer_);
+    saverTimer_ = 0;
     if (checkTimer_)
         loop_.cancelTimer(checkTimer_);
     checkTimer_ = 0;
@@ -163,6 +170,8 @@ void ScreenTimeEnforcer::stop() {
     running_ = false;
     if (idleTimer_) loop_.cancelTimer(idleTimer_);
     idleTimer_ = 0;
+    if (saverTimer_) loop_.cancelTimer(saverTimer_);
+    saverTimer_ = 0;
     if (checkTimer_) loop_.cancelTimer(checkTimer_);
     checkTimer_ = 0;
     cancelPending();
@@ -184,7 +193,7 @@ void ScreenTimeEnforcer::stop() {
 }
 
 bool ScreenTimeEnforcer::startChecks() {
-    if (!settings_["enabled"].boolean() && !idleMinutes())
+    if (!settings_["enabled"].boolean() && !idleMinutes() && !saverMinutes())
         return true;
     running_ = true;
     lastActivityMs_ = idleNow();
@@ -200,6 +209,7 @@ bool ScreenTimeEnforcer::startChecks() {
             logger_->error("screentime: could not schedule policy checks");
         return false;
     }
+    scheduleSaver();
     check();
     if (logger_)
         logger_->info("screentime: limits on");
@@ -210,7 +220,13 @@ void ScreenTimeEnforcer::onStateChange(const state::Event &event) {
     if (!running_)
         return;
     // What a person does shows in the state: another app or input, the volume, the TV waking up.
-    if (!event.snapshot &&
+    // Fork: Native Tv Home coming to the front for the screen saver is the server's own doing.
+    const bool saverHome = saverShowing_ && event.group == "application" &&
+                           [this]() {
+                               const std::string app = state_.snapshot()["application"]["app"].string();
+                               return app == "home" || app.compare(0, 9, "com.tvweb") == 0;
+                           }();
+    if (!event.snapshot && !saverHome &&
         (event.group == "application" || event.group == "audio" ||
          (event.group == "power" && compactState(event.value.string()) == "active")))
         activityOnLoop();
@@ -492,11 +508,125 @@ void ScreenTimeEnforcer::noteActivity() {
 void ScreenTimeEnforcer::activityOnLoop() {
     lastActivityMs_ = idleNow();
     cancelIdle();
+    // Fork: anything a person does ends the screen saver; the heartbeat stops asking for it.
+    saverShowing_ = false;
+    scheduleSaver();
 }
 
 void ScreenTimeEnforcer::cancelIdle() {
     if (idleTimer_) loop_.cancelTimer(idleTimer_);
     idleTimer_ = 0;
+}
+
+// ---- Fork: the live wallpaper screen saver ------------------------------------------------------
+
+int ScreenTimeEnforcer::saverMinutes() const {
+    const Json minutes = settings_["saverMinutes"];
+    return minutes.isNumber() ? static_cast<int>(minutes.number()) : 0;
+}
+
+bool ScreenTimeEnforcer::saverShowing() const {
+    return saverShowing_.load();
+}
+
+std::string ScreenTimeEnforcer::saverVideo() const {
+    std::lock_guard<std::mutex> lock(saverMutex_);
+    return saverVideo_;
+}
+
+// The saver is due `saverMinutes` after the last activity: one timer to that moment, moved by every
+// activity, rather than the half-minute checks, so it comes on time. `delayMs` < 0 aims at it.
+void ScreenTimeEnforcer::scheduleSaver(double delayMs) {
+    if (saverTimer_) loop_.cancelTimer(saverTimer_);
+    saverTimer_ = 0;
+    const int minutes = saverMinutes();
+    if (!running_ || !minutes || saverShowing_)
+        return;
+    if (delayMs < 0)
+        delayMs = lastActivityMs_ + minutes * 60000.0 - idleNow();
+    const auto delay = EventLoop::Milliseconds(static_cast<EventLoop::Milliseconds::rep>(std::max(250.0, delayMs)));
+    saverTimer_ = loop_.scheduleAfter(delay, [this]() {
+        saverTimer_ = 0;
+        saverDue();
+    });
+    if (!saverTimer_ && logger_)
+        logger_->error("screentime: could not schedule the screen saver");
+}
+
+// Idle long enough: the saver starts unless someone is watching. Something playing, an HDMI input
+// (the TV cannot see a console or box) and Live TV count as watching; so does LG's own screen saver,
+// a screen that is off, or another screen-time action under way. Then it looks again in half a
+// minute, so a film paused for good still gets the saver.
+void ScreenTimeEnforcer::saverDue() {
+    const int minutes = saverMinutes();
+    if (!running_ || !minutes || saverShowing_)
+        return;
+    const double now = idleNow(), dueAt = lastActivityMs_ + minutes * 60000.0;
+    if (now + 250 < dueAt) {
+        scheduleSaver(dueAt - now);
+        return;
+    }
+    const Json snapshot = state_.snapshot();
+    const std::string app = snapshot["application"]["app"].string();
+    const std::string mediaText = snapshot["media"]["snapshot"].string();
+    const bool playing = !mediaText.empty() && Json::parse(mediaText)["state"].string() == "playing";
+    const bool screenOn = snapshot["power"]["systemOn"].boolean() && snapshot["power"]["screenOn"].boolean();
+    const bool watching = playing || app == "livetv" || app.compare(0, 4, "hdmi") == 0;
+    if (!allowControl_ || !screenOn || watching || isScreenSaver(snapshot) || acting_) {
+        scheduleSaver(30000);
+        return;
+    }
+    startSaver(app);
+}
+
+void ScreenTimeEnforcer::startSaver(const std::string &previousApp) {
+    {
+        std::lock_guard<std::mutex> lock(saverMutex_);
+        saverPreviousApp_ = previousApp;
+    }
+    saverStartedMs_ = idleNow();
+    saverShowing_ = true;
+    if (logger_)
+        logger_->info("screentime: idle for " + minutesText(saverMinutes() * 60.0) +
+                      ", showing the live wallpaper screen saver over " + (previousApp.empty() ? "nothing" : previousApp));
+    // Native Tv Home to the front (where it is already, nothing changes); its heartbeat shows the saver.
+    launchApp("com.webos.app.home", "screentime.saver");
+}
+
+void ScreenTimeEnforcer::closeSaver() {
+    const std::weak_ptr<int> lifetime = lifetime_;
+    (void)loop_.post([this, lifetime]() {
+        if (lifetime.expired())
+            return;
+        std::string previous;
+        {
+            std::lock_guard<std::mutex> lock(saverMutex_);
+            previous.swap(saverPreviousApp_);
+        }
+        activityOnLoop();
+        // Back where the person was: an app other than Home comes to the front again. The state names
+        // LG's own apps without "com.webos.app." (domain/names.cpp), so that is put back.
+        if (previous.empty() || previous == "home" || previous.compare(0, 9, "com.tvweb") == 0)
+            return;
+        launchApp(previous.find('.') == std::string::npos ? "com.webos.app." + previous : previous,
+                  "screentime.saver-return");
+    });
+}
+
+void ScreenTimeEnforcer::launchApp(const std::string &appId, const std::string &action) {
+    if (!allowControl_) {
+        logControl(action, false);
+        return;
+    }
+    Json request = Json::object();
+    request.set("id", Json::text(appId));
+    const std::weak_ptr<int> lifetime = lifetime_;
+    if (!command(action, "com.webos.applicationManager/launch", request, "application-manager", false,
+                 [this, lifetime, action](const LunaReply &reply) {
+                     if (!lifetime.expired())
+                         logControl(action, reply.response["returnValue"].boolean());
+                 }))
+        logControl(action, false);
 }
 
 // The idle power-off: the TV is on, nobody has pressed a key or changed an app, input or the volume, and
@@ -512,7 +642,8 @@ void ScreenTimeEnforcer::checkIdle() {
     // The media state is kept as one scalar of JSON text (see state/mediaValue).
     const std::string mediaText = snapshot["media"]["snapshot"].string();
     const bool playing = !mediaText.empty() && Json::parse(mediaText)["state"].string() == "playing";
-    const bool busy = app.compare(0, 4, "hdmi") == 0 || playing;
+    // Fork: the screen saver's own video is not someone watching: the TV still switches off.
+    const bool busy = !saverShowing_ && (app.compare(0, 4, "hdmi") == 0 || playing);
     if (!minutes || !on || !allowControl_ || !allowPower_ || busy) {
         lastActivityMs_ = now;
         cancelIdle();
