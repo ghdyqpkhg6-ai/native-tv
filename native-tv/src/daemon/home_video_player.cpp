@@ -193,7 +193,10 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                     if (tick) {
                         // A looping file is sought back while it still plays, so its picture runs on
                         // with no stop and reload; with a next video to follow, the end is awaited.
-                        const double now = event["currentTime"].number(-1);
+                        // The media server nests it ({"currentTime": {"currentTime": ms, "mediaId": ..}});
+                        // a bare number is taken too.
+                        const Json at = event["currentTime"];
+                        const double now = at.isObject() ? at["currentTime"].number(-1) : at.number(-1);
                         if (now < 0 || state->durationMs <= kLoopLeadMs * 2 || !next.empty())
                             return;
                         if (now < state->durationMs / 2) {
@@ -218,6 +221,8 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                     logger->info("home video: starting at " + std::to_string(static_cast<long long>(position / 1000)) + " s");
                 if (tick && logger)
                     logger->info("home video: looping before the end");
+                if (ended && logger)
+                    logger->info("home video: looping at the end");
                 Json seek = withMedia(mediaId);
                 seek.set("position", Json::numeric(position));
                 client->call("com.webos.media/seek", seek, [client, mediaId](const LunaReply &) {
