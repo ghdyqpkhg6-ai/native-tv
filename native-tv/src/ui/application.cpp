@@ -289,10 +289,25 @@ kit::MotionLevel Application::motionLevel() const {
 // ambient tween keeps the loop at its half rate while they are on screen. Nothing runs while the
 // client is hidden (update() returns before this), once the screen has dimmed for idleness, with
 // the level Off, or under the splash and setup.
+// Fork: whether anything on screen moves with the frame clock. A live wallpaper replaces Home's aurora, motes and
+// drift (home_view.cpp draws none of them over the video), so Home then needs frames only for the Apps page's aurora
+// floor or the Neon bar's breathing edge; anything else redraws when it changes, and the TV's GPU rests.
+bool Application::atmosphereVisible() const {
+    if (screen_)
+        return !screen_->paintsWall();
+    if (state_.screen != Screen::Home)
+        return true;
+    const HomeState &home = state_.home;
+    if (home.tab < home.tabs.size() && home.tabs[home.tab].key == "apps")
+        return true;
+    if (!home::liveWallpaper(state_.catalogue).valid())
+        return true;
+    return home::bar().design == home::Bar::Neon;
+}
 void Application::keepAtmosphere() {
     const bool wanted = motionLevel() != kit::MotionLevel::Off && !flow_.idle &&
                         state_.screen != Screen::Splash && state_.screen != Screen::Setup &&
-                        !coveredForCaps();
+                        !coveredForCaps() && atmosphereVisible();
     if (!wanted || motion_.moving("atmosphere"))
         return;
     motion_.ambient("atmosphere");

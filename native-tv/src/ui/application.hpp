@@ -254,6 +254,7 @@ class Application : private ScreenHost {
     // Fork: Home's animation level and what follows from it (application.cpp).
     kit::MotionLevel motionLevel() const;
     void keepAtmosphere();
+    bool atmosphereVisible() const;
     void playPageEnter();
     void drawPageEnter(kit::Paint &paint);
     void homeBeat(const Response *reply);

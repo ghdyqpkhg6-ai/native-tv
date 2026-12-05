@@ -1357,6 +1357,35 @@ int main() {
                 return run(app, 16, 1500);
             };
             {
+                // Fork: a live wallpaper replaces the aurora, motes and drift, so an idle Home over it asks for no
+                // frames at all; without one the atmosphere keeps its half-rate ambient frames.
+                auto settled = [&](bool live) {
+                    FakeTransport transport;
+                    Application app(transport);
+                    app.update(0);
+                    std::string catalogue = styled("spotlight");
+                    const std::string extra = live ? R"("liveWallpaper":"black-hole.mp4","motion":"full",)" : R"("motion":"full",)";
+                    catalogue.replace(catalogue.find("\"layout\":{") + 10, 0, extra);
+                    if (live)
+                        catalogue.replace(catalogue.rfind('}'), 0, R"(,"videos":[{"id":"black-hole.mp4","title":"black hole","credit":""}])");
+                    reply(app, "catalogue", catalogue);
+                    reply(app, "discover", fullFeed);
+                    app.scene();
+                    uint32_t at = run(app, 16, 9000);
+                    bool anyFrame = false, onlyAmbient = true;
+                    for (int i = 1; i <= 5; ++i) {
+                        const bool frame = app.update(at + 16u * static_cast<uint32_t>(i));
+                        anyFrame = anyFrame || frame;
+                        onlyAmbient = onlyAmbient && (!frame || app.ambientOnly());
+                    }
+                    return std::make_pair(anyFrame, onlyAmbient);
+                };
+                const auto overVideo = settled(true);
+                check(!overVideo.first, "An idle Home over a live wallpaper asks for no frames");
+                const auto overWall = settled(false);
+                check(overWall.first && overWall.second, "Without a live wallpaper the atmosphere keeps only ambient frames");
+            }
+            {
                 FakeTransport transport;
                 Application app(transport);
                 uint32_t at = open(app, "minimal");
