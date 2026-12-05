@@ -24,6 +24,9 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 import unittest
 
+# The version the daemon is built with, so a release bump does not touch the tests.
+BUILT_VERSION = (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
+
 
 def unused_port_pair(excluded=()):
     excluded = set(excluded)
@@ -58,7 +61,7 @@ def without_country_learning(calls):
                     call.get("payload", {}).get("keys", []))]
 
 
-def app_install_ipk():
+def app_install_ipk(app_id="com.example.app", version="1.2.3", with_service=True):
     def tar_gzip(entries):
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
@@ -72,12 +75,11 @@ def app_install_ipk():
                     archive.addfile(info, io.BytesIO(contents))
         return buffer.getvalue()
 
-    app_id = "com.example.app"
-    control = tar_gzip([("./control", b"Package: com.example.app\nVersion: 1.2.3\nArchitecture: all\n")])
+    control = tar_gzip([("./control", ("Package: %s\nVersion: %s\nArchitecture: all\n" % (app_id, version)).encode())])
     elf = bytearray(64)
     elf[:7] = b"\x7fELF\x01\x01\x01"
     elf[18:20] = struct.pack("<H", 40)
-    appinfo = json.dumps({"id": app_id, "title": "Example", "version": "1.2.3",
+    appinfo = json.dumps({"id": app_id, "title": "Example", "version": version,
                           "icon": "icon.png"}).encode("utf-8")
     data = tar_gzip([
         ("./usr/", None),
@@ -86,10 +88,11 @@ def app_install_ipk():
         ("./usr/palm/applications/%s/bin/" % app_id, None),
         ("./usr/palm/applications/%s/appinfo.json" % app_id, appinfo),
         ("./usr/palm/applications/%s/bin/run" % app_id, bytes(elf)),
+    ] + ([
         ("./usr/palm/services/", None),
         ("./usr/palm/services/%s.service/" % app_id, None),
         ("./usr/palm/services/%s.service/run" % app_id, bytes(elf)),
-    ])
+    ] if with_service else []))
 
     def ar_member(name, body):
         fields = [name + "/", "0", "0", "0", "100644", str(len(body))]
@@ -117,6 +120,20 @@ def probe_stand_in(folder, exit_code=0):
         "exit $(cat \"%s\")\n" % (folder / "probe-calls", exit_file))
     client.chmod(0o755)
     return client
+
+
+def stage_client_stand_in(folder):
+    """The dashboard app as a package stages it: the shipped manifest, installer and icons, with
+    stand-ins for the client and a library, font and licence, as runtime_payload.py adds them."""
+    folder = Path(folder)
+    shutil.copytree(Path(__file__).resolve().parent.parent / "assets/dashboard-app", folder)
+    for name, text in (("nativetv-tv", "#!/bin/sh\nexit 0\n"), ("libcurl.so.4", "curl"),
+                       ("LICENSE-json-c.txt", "json-c"), ("runtime.json", "{}"),
+                       ("assets/fonts/GoogleSansFlex-Regular.ttf", "font")):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+    (folder / "nativetv-tv").chmod(0o644)  # a Homebrew package's copies come out without the bit
+    return folder
 
 
 class DaemonRuntimeTests(unittest.TestCase):
@@ -563,6 +580,7 @@ class DaemonRuntimeTests(unittest.TestCase):
             assets = root / "assets"
             assets.mkdir()
             details = root / "luna-details.jsonl"
+            noSleepAgent = root / "no-sleep-agent"
             config.write_text(json.dumps({
                 "host": "127.0.0.1", "port": publicPort, "token": token,
                 "allowControl": True
@@ -573,6 +591,7 @@ class DaemonRuntimeTests(unittest.TestCase):
             environment["TVWEB_PROXY_SECRET"] = secret
             environment["NATIVETV_FAKE_LUNA_MODE"] = "quick-access"
             environment["NATIVETV_FAKE_LUNA_DETAILS"] = str(details)
+            environment["NATIVETV_FAKE_NO_SLEEP_AGENT"] = str(noSleepAgent)
             process = subprocess.Popen(
                 [str(binary), "--config", str(config), "--heartbeat", str(heartbeat),
                  "--workers", "4", "--listen", "--node-port", str(nodePort),
@@ -1176,10 +1195,33 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual(status, 200, body.decode("utf-8", "replace"))
                 self.assertEqual(json.loads(body), {"ok": True})
                 calls = [json.loads(line) for line in details.read_text().splitlines()]
+                sleepAgent = "com.webos.service.tvReservationAgent/timer/sleep/add"
+                self.assertEqual([call["payload"] for call in calls[before:]
+                                  if call["uri"] == sleepAgent], [{"sleepTimeMinute": 30}],
+                                 "the sleep timer starts LG's countdown")
+                self.assertFalse(any(
+                    call["uri"] == "com.webos.service.settings/setSystemSettings"
+                    for call in calls[before:]),
+                    "the setting is not written where the countdown started")
+
+                before = len(calls)
+                status, body = postControl('{"action":"sleepTimer","value":"off"}')
+                self.assertEqual(json.loads(body), {"ok": True})
+                calls = [json.loads(line) for line in details.read_text().splitlines()]
+                self.assertEqual([call["payload"] for call in calls[before:]
+                                  if call["uri"] == sleepAgent], [{"sleepTimeMinute": 0}])
+
+                noSleepAgent.write_text("")
+                before = len(calls)
+                status, body = postControl('{"action":"sleepTimer","value":60}')
+                self.assertEqual(json.loads(body), {"ok": True})
+                calls = [json.loads(line) for line in details.read_text().splitlines()]
                 sleepWrite = [call for call in calls[before:]
                               if call["uri"] == "com.webos.service.settings/setSystemSettings"]
                 self.assertEqual(sleepWrite[-1]["payload"], {
-                    "category": "time", "settings": {"sleepTimer": "30"}})
+                    "category": "time", "settings": {"sleepTimer": "60"}},
+                    "without the agent's method the setting is written instead")
+                noSleepAgent.unlink()
 
                 before = len(calls)
                 status, body = postControl('{"action":"sleepTimer","value":15}')
@@ -1189,7 +1231,7 @@ class DaemonRuntimeTests(unittest.TestCase):
                     "error": "sleep timer must be one of off, 10, 30, 60, 90, 120"})
                 calls = [json.loads(line) for line in details.read_text().splitlines()]
                 self.assertFalse(any(
-                    call["uri"] == "com.webos.service.settings/setSystemSettings"
+                    call["uri"] in ("com.webos.service.settings/setSystemSettings", sleepAgent)
                     for call in calls[before:]),
                     "an unsupported sleep-timer value must not call Luna")
 
@@ -2315,13 +2357,16 @@ class DaemonRuntimeTests(unittest.TestCase):
                         process.kill()
                         process.communicate(timeout=3)
 
-            def request(port, path, method="GET", payload=None, requestToken=None):
+            def request(port, path, method="GET", payload=None, requestToken=None, host=None):
                 data = None if payload is None else json.dumps(payload).encode("utf-8")
                 headers = {}
                 if requestToken:
                     headers["Authorization"] = "Bearer " + requestToken
                 if data is not None:
                     headers["Content-Type"] = "application/json"
+                if host is not None:
+                    headers["Host"] = "%s:%d" % (host, port)
+                    headers["Origin"] = "http://%s:%d" % (host, port)
                 req = Request("http://127.0.0.1:%d%s" % (port, path),
                               data=data, method=method, headers=headers)
                 try:
@@ -2334,6 +2379,17 @@ class DaemonRuntimeTests(unittest.TestCase):
             try:
                 port = next_port()
                 process = start_server(port, True, token)
+                # A page in the TV's browser reached through a rebinding name connects from
+                # loopback: it gets neither the token nor a key change.
+                status, body = request(port, "/api/caps", host="rebind.example")
+                self.assertEqual(status, 401, body.decode("utf-8", "replace"))
+                status, body = request(port, "/api/caps", host="localhost")
+                self.assertEqual(json.loads(body).get("key"), token)
+                for host in (None, "localhost", "rebind.example"):
+                    status, body = request(port, "/api/ssh", "POST",
+                                           {"action": "add", "key": ec}, host=host)
+                    self.assertEqual(status, 401, (host, body.decode("utf-8", "replace")))
+                self.assertNotIn("ec@test", keyFile.read_text())
                 status, body = request(port, "/api/ssh", requestToken=token)
                 self.assertEqual(status, 200, body.decode("utf-8", "replace"))
                 result = json.loads(body)
@@ -5157,13 +5213,13 @@ class DaemonRuntimeTests(unittest.TestCase):
                     except HTTPError as error:
                         return error.code, error.read()
 
-                def postPublicClear(origin=None):
-                    headers = {"Authorization": "Bearer " + token}
+                def postPublicClear(origin=None, contentType="application/json"):
+                    headers = {"Authorization": "Bearer " + token, "Content-Type": contentType}
                     if origin is not None:
                         headers["Origin"] = origin
                     request = Request(
                         "http://127.0.0.1:%d/api/backup/apps/clear" % publicPort,
-                        data=b"ignored", method="POST", headers=headers)
+                        data=b"{}", method="POST", headers=headers)
                     try:
                         with urlopen(request, timeout=8) as response:
                             return response.status, response.read()
@@ -5201,6 +5257,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                     "nativetv": (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()})
                 self.assertEqual(backup["lg"]["homePromotion"], False)
                 self.assertEqual(backup["lg"]["soundMode"], "movie")
+                self.assertEqual(backup["lg"]["lgLogo"], True,
+                                 "the Control tab's LG logo switch is part of a backup")
                 # Settings no module was given are saved at their defaults.
                 self.assertEqual(backup["nativetv"], {
                     "history": {"enabled": False},
@@ -5211,7 +5269,11 @@ class DaemonRuntimeTests(unittest.TestCase):
                     "backup": {"daily": False},
                     "screenTime": {"action": "off", "appAction": "home", "apps": {},
                                    "bedtimeEnd": "", "bedtimeStart": "",
-                                   "enabled": True, "dailyMinutes": 90, "idleMinutes": 0},
+                                   "enabled": True, "dailyMinutes": 90, "idleMinutes": 0,
+                                   # Fork: the live wallpaper screen saver.
+                                   "saverMinutes": 0, "saverVideo": ""},
+                    "volumeCeiling": {"enabled": False, "maxVolume": 100, "nightMaxVolume": 100,
+                                      "nightStart": "", "nightEnd": "", "startupVolume": -1},
                     "update": {"check": False}
                 })
                 # The Home layout is the daemon's own reading of home.json now.
@@ -5348,7 +5410,14 @@ class DaemonRuntimeTests(unittest.TestCase):
                         "ok": True,
                         "apps": [{"id": "com.example.missing", "title": "Missing app"}]
                     })
+                # A cross-site form can neither send JSON nor pass the Origin check.
+                status, response = postPublicClear(
+                    contentType="application/x-www-form-urlencoded")
+                self.assertEqual(status, 415, response.decode("utf-8", "replace"))
                 status, response = postPublicClear(origin="https://other.example")
+                self.assertEqual(status, 403, response.decode("utf-8", "replace"))
+                self.assertTrue(pendingPath.exists())
+                status, response = postPublicClear(origin="http://127.0.0.1:%d" % publicPort)
                 self.assertEqual(status, 200, response.decode("utf-8", "replace"))
                 self.assertEqual(json.loads(response.decode("utf-8")),
                                  {"ok": True, "apps": []})
@@ -5806,7 +5875,8 @@ class DaemonRuntimeTests(unittest.TestCase):
 
                 backup = {
                     "format": "nativetv-backup", "version": 1,
-                    "lg": {"homePromotion": True, "soundMode": "movie", "bogus": 1},
+                    "lg": {"homePromotion": True, "soundMode": "movie", "bogus": 1,
+                           "lgLogo": False},
                     "apps": [{"id": "com.example.alpha", "title": "Alpha"},
                              {"id": "com.example.zed", "title": "Zed"}],
                     "home": {"rows": ["ch", "app", "dev"], "picture": False},
@@ -5817,7 +5887,7 @@ class DaemonRuntimeTests(unittest.TestCase):
                 status, body = post(backup)
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body["lg"], {
-                    "applied": ["homePromotion"], "unchanged": 1,
+                    "applied": ["homePromotion", "lgLogo"], "unchanged": 1,
                     "skipped": [{"id": "bogus", "reason": "absent"}], "failed": []})
                 self.assertEqual(sorted(body["nativetv"]), ["backup.daily", "ntp.server"])
                 self.assertTrue(body["restart"])
@@ -5841,8 +5911,10 @@ class DaemonRuntimeTests(unittest.TestCase):
                 calls = [json.loads(line) for line in details.read_text().splitlines()]
                 written = [call for call in calls if call["uri"] ==
                            "com.webos.service.settings/setSystemSettings"]
-                self.assertEqual(len(written), 1, written)
-                self.assertEqual(written[0]["payload"]["settings"], {"homePromotion": "on"})
+                self.assertEqual([(call["payload"]["category"], call["payload"]["settings"])
+                                  for call in written],
+                                 [("general", {"homePromotion": "on"}),
+                                  ("other", {"lgLogoDisplay": "off"})], written)
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline and not restarted.exists():
                     time.sleep(0.05)
@@ -5855,8 +5927,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body["nativetv"], [])
                 self.assertFalse(body["restart"])
-                # The stand-in TV keeps homePromotion off, so it is written again.
-                self.assertEqual(body["lg"]["applied"], ["homePromotion"])
+                # The stand-in TV keeps homePromotion off and the logo on, so both are written again.
+                self.assertEqual(body["lg"]["applied"], ["homePromotion", "lgLogo"])
                 self.assertEqual(body["lg"]["unchanged"], 1)
                 time.sleep(1)
                 self.assertFalse(restarted.exists())
@@ -6057,11 +6129,14 @@ class DaemonRuntimeTests(unittest.TestCase):
             upstreamPort = unused_port_pair((port, port + 1))
             capture = root / "luna-call.json"
             fakeLuna = root / "fake-luna-send"
+            # The ad blocker reads the country code about a second after the daemon starts;
+            # that is not a setup action, and on a busy host it can land before the assertion.
             fakeLuna.write_text(
                 "#!/usr/bin/env python3\n"
                 "import json, os, sys\n"
-                "with open(os.environ['TVWEB_LUNA_CAPTURE'], 'w') as output:\n"
-                "    json.dump(sys.argv[1:], output)\n"
+                "if 'smartServiceCountryCode2' not in ' '.join(sys.argv):\n"
+                "    with open(os.environ['TVWEB_LUNA_CAPTURE'], 'w') as output:\n"
+                "        json.dump(sys.argv[1:], output)\n"
                 "print('{\"returnValue\":true}')\n")
             fakeLuna.chmod(0o700)
             config.write_text(json.dumps({"host": "127.0.0.1", "port": port,
@@ -6218,6 +6293,9 @@ class DaemonRuntimeTests(unittest.TestCase):
                                       ("/api/control", {"action": "reboot"}),
                                       ("/api/control", {"action": "powerOff"}),
                                       ("/api/control", {"action": "setDashboardPort", "value": 8090}),
+                                      ("/api/control", {"action": "installRelease", "value": "99.0.0"}),
+                                      ("/api/control", {"action": "tvAppInstall"}),
+                                      ("/api/control", {"action": "tvAppRemove"}),
                                       ("/api/admin/pin", {"pin": "1111"})):
                     status, body, _ = request(path, "POST", payload)
                     self.assertTrue(needs_pin(status, body), (path, payload, status, body))
@@ -6262,6 +6340,16 @@ class DaemonRuntimeTests(unittest.TestCase):
                 status, body, _ = request("/api/admin/login", "POST", {"pin": "0000"}, auth=False)
                 self.assertEqual((status, body.get("defaultPin")), (403, True))
                 self.assertNotIn("token", body)
+                # The default unlocks only for a client that already has the token or is the TV:
+                # a rebinding name from loopback is neither.
+                rebind = Request("http://127.0.0.1:%d/api/admin/unlock" % port,
+                                 data=b'{"pin":"0000"}', method="POST",
+                                 headers={"Content-Type": "application/json",
+                                          "Host": "rebind.example:%d" % port,
+                                          "Origin": "http://rebind.example:%d" % port})
+                with self.assertRaises(HTTPError) as refused:
+                    urlopen(rebind, timeout=12)
+                self.assertEqual(refused.exception.code, 401)
                 status, body, _ = request("/api/admin/unlock", "POST", {"pin": "0000"})
                 self.assertEqual(status, 200, body)
                 opened = body["session"]
@@ -6431,6 +6519,7 @@ class DaemonRuntimeTests(unittest.TestCase):
             }))
             assetsRoot = root / "assets"
             shutil.copytree(str(sourceAssets), str(assetsRoot))
+            shutil.copytree(str(sourceAssets.parent / "assets" / "pwa"), str(assetsRoot / "pwa"))
             outside = root / "outside.js"
             outside.write_text("must not be served through an assets symlink")
             (assetsRoot / "ui" / "escape.js").symlink_to(outside)
@@ -6549,7 +6638,7 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual(caps["allowControl"], False)
                 self.assertEqual(caps["allowPower"], True)
                 self.assertIsNone(caps["origin"], "loopback-only config must not publish a LAN origin")
-                self.assertEqual(caps["version"], "0.118.0")
+                self.assertEqual(caps["version"], BUILT_VERSION)
                 self.assertTrue(caps["fromHomebrewChannel"])
                 self.assertTrue(caps["setupNeeded"])
                 self.assertEqual(caps["key"], "front-door-token",
@@ -6878,12 +6967,33 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual(response.read(), b"")
                 self.assertGreater(int(response.headers.get("Content-Length", "0")), 0)
 
+                # The installable app: the manifest is not kept for a day, and the service worker,
+                # which sits under /assets/pwa/, may control the dashboard at /.
+                response = urlopen("http://127.0.0.1:%d/assets/pwa/manifest.webmanifest" % port, timeout=3)
+                manifest = json.loads(response.read().decode("utf-8"))
+                self.assertEqual(response.headers.get("Content-Type"),
+                                 "application/manifest+json; charset=utf-8")
+                self.assertEqual(response.headers.get("Cache-Control"), "no-cache")
+                self.assertEqual(manifest["start_url"], "/")
+                for icon in manifest["icons"]:
+                    response = urlopen("http://127.0.0.1:%d%s" % (port, icon["src"]), timeout=3)
+                    self.assertEqual(response.headers.get("Content-Type"), "image/png")
+                    self.assertTrue(response.read().startswith(b"\x89PNG"), icon["src"])
+                response = urlopen("http://127.0.0.1:%d/assets/pwa/sw.js" % port, timeout=3)
+                self.assertEqual(response.headers.get("Service-Worker-Allowed"), "/")
+                self.assertEqual(response.headers.get("Content-Type"), "application/javascript")
+                self.assertIn("addEventListener('fetch'", response.read().decode("utf-8"))
+                response = urlopen("http://127.0.0.1:%d/assets/ui/core.js" % port, timeout=3)
+                response.read()
+                self.assertIsNone(response.headers.get("Service-Worker-Allowed"),
+                                  "only the service worker may widen its scope")
+
                 connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-                connection.request("GET", "/assets/dashboard.html?tab=apps")
+                connection.request("GET", "/assets/setup.html?demo=1")
                 response = connection.getresponse()
                 self.assertEqual(response.status, 302)
                 self.assertEqual(response.getheader("Location"),
-                                 "/assets/google-tv/pages/dashboard/index.html?tab=apps")
+                                 "/assets/google-tv/pages/setup/index.html?demo=1")
                 response.read()
                 connection.close()
 
@@ -7010,7 +7120,7 @@ class DaemonRuntimeTests(unittest.TestCase):
                                  "text/plain; version=0.0.4; charset=utf-8")
                 self.assertIn("# HELP nativetv_info", prometheus)
                 self.assertIn('nativetv_info{model="Test TV"', prometheus)
-                self.assertIn('version="0.118.0"', prometheus)
+                self.assertIn('version="%s"' % BUILT_VERSION, prometheus)
                 self.assertEqual(observed[-1]["path"], "/_internal/native-stats")
                 self.assertEqual(observed[-1]["peer"], "")
                 self.assertEqual(observed[-1]["secret"], secret)
@@ -8556,8 +8666,8 @@ class DaemonRuntimeTests(unittest.TestCase):
         world.system = root / "system"
         world.proc = root / "proc"
         world.proc.mkdir()
-        # The stub that ships, staged by the daemon over LG's Home.
-        shutil.copytree(Path(__file__).resolve().parent.parent / "assets/home-app", world.assets / "home-app")
+        # The dashboard app's payload as a package stages it, which the daemon stages over LG's Home.
+        stage_client_stand_in(world.assets / "dashboard-app")
         systemBin = world.system / "bin"
         systemBin.mkdir(parents=True)
         (systemBin / "sh").symlink_to("/bin/sh")
@@ -8634,6 +8744,7 @@ class DaemonRuntimeTests(unittest.TestCase):
             "NATIVETV_FAKE_LUNA_MODE": mode,
             "NATIVETV_FAKE_HOME_TAKEOVER_TYPE": str(world.samType),
             "NATIVETV_FAKE_HOME_TAKEOVER_MOUNTED": str(world.mounted),
+            "NATIVETV_FAKE_HOME_TAKEOVER_APPINFO": str(world.appDirectory / "appinfo.json"),
             "NATIVETV_FAKE_HOME_TAKEOVER_REFUSE": str(root / "sam-refuse"),
             "NATIVETV_FAKE_LUNA_DETAILS": str(world.details),
             "NATIVETV_FAKE_LUNA_FOREGROUND_FILE": str(world.foreground),
@@ -8809,12 +8920,11 @@ class DaemonRuntimeTests(unittest.TestCase):
             self.assertFalse(world.mounted.exists())
 
     def test_native_home_crash_breaker(self):
-        """A native client that keeps failing gives LG's Home back, and Home is not taken again until restart."""
+        """Native Tv Home that keeps failing gives LG's Home back, and Home is not taken again until restart."""
         publicPort = unused_port_pair()
         with tempfile.TemporaryDirectory(prefix="nativetv-home-breaker-") as folder:
             world = self._home_world(Path(folder), publicPort, "home-breaker-token",
-                                     "home-breaker-secret-0123456789abcdef", "home-breaker",
-                                     nativeClient={"stubGraceMs": 1500})
+                                     "home-breaker-secret-0123456789abcdef", "home-breaker")
             (world.data / "home.json").write_text(json.dumps({"enabled": True}))
             process = self._start_home_daemon(world, orchestrator=True)
 
@@ -8826,8 +8936,12 @@ class DaemonRuntimeTests(unittest.TestCase):
                 return [json.loads(line) for line in world.details.read_text().splitlines()] \
                     if world.details.exists() else []
 
+            def closed():
+                return [call for call in calls() if call["uri"] == "com.webos.applicationManager/closeByAppId"]
+
             def home():
                 return self._home_api(world, "/api/home")[1]
+            HOME = "com.webos.app.home"
             try:
                 # The start takes the place once the probe has passed.
                 self._wait_until(world.mounted.exists, 10, "the start did not take LG's Home's place")
@@ -8835,40 +8949,52 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual(len(world.mountLog.read_text().splitlines()), 1)
                 self.assertTrue(home()["nativeHome"]["watching"])
                 self.assertFalse(home()["nativeHome"]["halted"])
-                # The stub opens the Native Tv tile's app, the one sam is told of, and the watch follows that app.
-                stub = (world.data / "home-takeover/index.html").read_text()
-                self.assertIn("var APP_ID = 'com.tvweb.dashboard'", stub)
-                self.assertNotIn("com.tvweb.native", stub)
-                front("com.tvweb.native", [])                           # the retired developer client is not it
-                time.sleep(0.4)
-                front("com.webos.app.home", [])
-                time.sleep(0.6)
-                self.assertEqual(home()["nativeHome"]["crashes"]["recentExits"], 0)
-                front("com.webos.app.netflix", [])
 
-                # Neither the Home key nor opening an app is a failure.
+                # Neither an app nor an input opened from Home is a failure: sam still lists Home.
                 for _ in range(3):
-                    front("com.tvweb.dashboard", ["com.tvweb.dashboard"])
+                    front(HOME, [HOME])
                     time.sleep(0.4)
-                    front("com.webos.app.home", ["com.tvweb.dashboard"])   # the Home key: the client stays listed
-                    time.sleep(0.6)
-                front("com.tvweb.dashboard", ["com.tvweb.dashboard"])
-                time.sleep(0.6)
-                front("com.webos.app.netflix", [])                      # an app opened from Home
+                    front("com.webos.app.netflix", [HOME, "com.webos.app.netflix"])
+                    time.sleep(0.4)
+                    front(HOME, [HOME])
+                    time.sleep(0.4)
+                    front("com.webos.app.hdmi1", [HOME])
+                    time.sleep(0.4)
+                # Nor Home closed by sam behind an app it opened.
+                front(HOME, [HOME])
+                time.sleep(0.4)
+                front("com.webos.app.netflix", ["com.webos.app.netflix"])
                 time.sleep(1.0)
                 status = home()["nativeHome"]
                 self.assertFalse(status["halted"], status)
                 self.assertEqual(status["crashes"]["recentExits"], 0, status)
                 self.assertTrue(world.mounted.exists())
 
-                # The client dies while it is in front, three times: LG's Home comes back.
-                for attempt in range(3):
-                    front("com.tvweb.dashboard", ["com.tvweb.dashboard"])
+                # The Native Tv tile's own client is closed as Native Tv Home comes to the front: Home has its own.
+                self.assertTrue(closed(), "each return of Home asks sam to close the tile's client")
+                time.sleep(0.5)                       # the close for the last return of Home has landed
+                before = len(closed())
+                front("com.tvweb.dashboard", [HOME, "com.tvweb.dashboard"])
+                time.sleep(0.4)
+                self.assertEqual(len(closed()), before, "not while it is in front")
+                front(HOME, [HOME, "com.tvweb.dashboard"])
+                self._wait_until(lambda: len(closed()) > before, 8, "the tile's client was not closed")
+                self.assertEqual(closed()[-1]["payload"], {"id": "com.tvweb.dashboard"})
+
+                # Home dies while it is in front, three times: LG's Home comes back.
+                # A running list the stand-in answers too late (a loaded host) is not a crash, so a crash
+                # that was not counted is repeated, at most twice.
+                for attempt in range(5):
+                    counted = home()["nativeHome"]["crashes"]["recentExits"]
+                    front(HOME, [HOME])
                     time.sleep(0.5)
-                    front("com.webos.app.home", [])
-                    if attempt < 2:
-                        self._wait_until(lambda n=attempt + 1: home()["nativeHome"]["crashes"]["recentExits"] >= n,
-                                         8, "crash %d was not counted" % (attempt + 1))
+                    front("com.webos.app.livetv", [])   # sam puts the last input in front
+                    deadline = time.monotonic() + 6
+                    while time.monotonic() < deadline and not home()["nativeHome"]["halted"] and \
+                            home()["nativeHome"]["crashes"]["recentExits"] <= counted:
+                        time.sleep(0.1)
+                    if home()["nativeHome"]["halted"]:
+                        break
                 self._wait_until(lambda: not world.mounted.exists(), 12, "LG's Home was not given back")
                 self.assertEqual(world.appDirectory.resolve(), world.originalHome.resolve())
                 status = home()
@@ -8882,12 +9008,12 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self._wait_until(lambda: not remote.exists() or "starting" not in json.loads(remote.read_text()),
                                  8, "the Home key's starting notice was not cleared")
 
-                # Not taken again: the client coming and going, and the stub left in front, do nothing.
+                # Not taken again: Home coming and going does nothing.
                 released = len(world.mountLog.read_text().splitlines())
-                front("com.tvweb.dashboard", ["com.tvweb.dashboard"])
+                front(HOME, [HOME])
                 time.sleep(0.5)
-                front("com.webos.app.home", [])
-                time.sleep(4.0)
+                front("com.webos.app.livetv", [])
+                time.sleep(2.0)
                 self.assertEqual(len(world.mountLog.read_text().splitlines()), released)
                 self.assertFalse(world.mounted.exists())
                 self.assertTrue(home()["nativeHome"]["halted"])
@@ -8900,13 +9026,6 @@ class DaemonRuntimeTests(unittest.TestCase):
                 status = home()["nativeHome"]
                 self.assertFalse(status["halted"], status)
                 self.assertEqual(status["crashes"]["recentExits"], 0)
-
-                # A stub that stays in front with no client behind it is a failure too: the third gives LG's Home back.
-                front("com.webos.app.home", [])
-                self._wait_until(lambda: not world.mounted.exists(), 15, "a stub left in front was not given up")
-                status = home()["nativeHome"]
-                self.assertTrue(status["halted"], status)
-                self.assertEqual(status["cause"], "crashLoop")
             finally:
                 output = self._stop_daemon(process)
             self.assertIn("home: Native Tv's Home screen stopped 3 times within 120 seconds.", output)
@@ -8935,20 +9054,19 @@ class DaemonRuntimeTests(unittest.TestCase):
             finally:
                 self._stop_daemon(process)
 
-    def test_native_home_client_registration(self):
-        """Home needs the Native Tv tile's app known to sam: refused at switch-on, and given up at once if it goes."""
+    def test_native_home_needs_no_tile(self):
+        """Native Tv Home is staged from the client's files: the Native Tv tile need not be on the home screen."""
         publicPort = unused_port_pair()
-        with tempfile.TemporaryDirectory(prefix="nativetv-home-registered-") as folder:
-            world = self._home_world(Path(folder), publicPort, "home-registered-token",
-                                     "home-registered-secret-0123456789abcdef", "home-breaker",
-                                     nativeClient={"stubGraceMs": 30000})
+        with tempfile.TemporaryDirectory(prefix="nativetv-home-tileless-") as folder:
+            world = self._home_world(Path(folder), publicPort, "home-tileless-token",
+                                     "home-tileless-secret-0123456789abcdef", "home-breaker")
             # The developer client an earlier release staged goes at start; the tile's app stays.
             apps = world.system / "media/developer/apps/usr/palm"
             for name in ("applications/com.tvweb.native", "applications/com.tvweb.dashboard", "packages/com.tvweb.native"):
                 (apps / name).mkdir(parents=True)
             (apps / "applications/com.tvweb.native/nativetv-tv").write_text("old")
             (apps / "applications/com.tvweb.dashboard/nativetv-tv").write_text("tile")
-            world.unregistered.write_text("")
+            world.unregistered.write_text("")       # sam does not know com.tvweb.dashboard
             process = self._start_home_daemon(world)
             try:
                 self._wait_until(lambda: not (apps / "applications/com.tvweb.native").exists(), 10,
@@ -8956,90 +9074,35 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertFalse((apps / "packages/com.tvweb.native").exists())
                 self.assertTrue((apps / "applications/com.tvweb.dashboard/nativetv-tv").is_file())
 
-                # The tile is off the home screen: switching on is refused, saying how to put it back.
-                status, answer = self._home_api(world, "/api/home/enable", post=True)
-                self.assertFalse(answer["ok"], answer)
-                self.assertIn("home screen", answer["error"])
-                self.assertIn("Server tab", answer["error"])
-                self.assertFalse(world.mountLog.exists(), "nothing is mounted for a client sam will not open")
-                self.assertFalse(world.clientCalls.exists(), "and the probe is not opened for it")
-                status, answer = self._home_api(world, "/api/home")
-                self.assertEqual(answer["nativeClient"]["class"], "unregistered", answer)
-                self.assertFalse(answer["enabled"])
-
-                # Back on the home screen: the same switch works.
-                world.unregistered.unlink()
                 status, answer = self._home_api(world, "/api/home/enable", post=True)
                 self.assertEqual(answer, {"ok": True}, answer)
                 self.assertTrue(world.mounted.exists())
+                self.assertEqual(world.samType.read_text().strip(), "nativetv", "sam reads Native Tv Home's manifest")
                 status, answer = self._home_api(world, "/api/home/disable", post=True)
                 self.assertTrue(answer["ok"], answer)
                 self.assertFalse(world.mounted.exists())
-
-                # The boot hook's takeover asks sam too.
-                (world.data / "home.json").write_text(json.dumps({"enabled": True}))
-                world.unregistered.write_text("")
-                refused = subprocess.run(world.command("--takeover-home"), capture_output=True, text=True,
-                                         env=world.environment, timeout=30)
-                self.assertEqual(refused.returncode, 4, refused.stdout + refused.stderr)
-                self.assertFalse(world.mounted.exists())
-                world.unregistered.unlink()
-                allowed = subprocess.run(world.command("--takeover-home"), capture_output=True, text=True,
-                                         env=world.environment, timeout=30)
-                self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
-                self.assertTrue(world.mounted.exists())
-                released = subprocess.run(world.command("--release-home"), capture_output=True, text=True,
-                                          env=world.environment, timeout=30)
-                self.assertEqual(released.returncode, 0, released.stdout + released.stderr)
+                self.assertEqual(world.samType.read_text().strip(), "native", "and LG's again after")
             finally:
                 self._stop_daemon(process)
 
-            # Home is on and in place; the owner takes the tile off. The next time the stub comes to the front
-            # (the Home key from an input) LG's Home is given back at once, not after three graces.
+            # The boot hook's takeover does not ask for the tile either.
             (world.data / "home.json").write_text(json.dumps({"enabled": True}))
-            process = self._start_home_daemon(world, orchestrator=True)
+            allowed = subprocess.run(world.command("--takeover-home"), capture_output=True, text=True,
+                                     env=world.environment, timeout=30)
+            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+            self.assertTrue(world.mounted.exists())
+            released = subprocess.run(world.command("--release-home"), capture_output=True, text=True,
+                                      env=world.environment, timeout=30)
+            self.assertEqual(released.returncode, 0, released.stdout + released.stderr)
+            self.assertFalse(world.mounted.exists())
 
-            def front(appId, listed=()):
-                world.running.write_text(json.dumps({"running": [{"id": app} for app in listed]}))
-                world.foreground.write_text(json.dumps({"appId": appId}))
-
-            def home():
-                return self._home_api(world, "/api/home")[1]
-            try:
-                self._wait_until(world.mounted.exists, 10, "the start did not take LG's Home's place")
-                front("com.webos.app.hdmi1")
-                time.sleep(0.5)
-                world.unregistered.write_text("")
-                front("com.webos.app.home")                              # the Home key, from HDMI
-                started = time.monotonic()
-                self._wait_until(lambda: not world.mounted.exists(), 6, "LG's Home was not given back at once")
-                self.assertLess(time.monotonic() - started, 6)
-                status = home()
-                self.assertTrue(status["nativeHome"]["halted"], status)
-                self.assertEqual(status["nativeHome"]["cause"], "client")
-                self.assertIn("home screen", status["nativeHome"]["reason"])
-                self.assertEqual(status["nativeHome"]["crashes"]["recentExits"], 0,
-                                 "one refusal, not three exits, is what did it")
-                self.assertTrue(status["enabled"], "Home stays switched on")
-            finally:
-                output = self._stop_daemon(process)
-            self.assertIn("is not on this TV's home screen", output)
-
-            # A start that finds the tile gone does not take the place at all.
-            (world.data / "home.json").write_text(json.dumps({"enabled": True}))
-            process = self._start_home_daemon(world, orchestrator=True)
-            try:
-                self._wait_until(lambda: home()["nativeHome"]["halted"], 10, "the start did not give it up")
-                self.assertEqual(home()["nativeHome"]["cause"], "client")
-                self.assertFalse(world.mounted.exists())
-                # Put the tile back, switch Home on again: the watch starts over and the place is taken.
-                world.unregistered.unlink()
-                status, answer = self._home_api(world, "/api/home/enable", post=True)
-                self.assertEqual(answer, {"ok": True}, answer)
-                self.assertTrue(world.mounted.exists())
-                self.assertFalse(home()["nativeHome"]["halted"])
-            finally:
-                self._stop_daemon(process)
+            # Without the client's files there is nothing to stage: refused, not mounted.
+            (world.assets / "dashboard-app/nativetv-tv").unlink()
+            missing = subprocess.run(world.command("--takeover-home"), capture_output=True, text=True,
+                                     env=world.environment, timeout=30)
+            self.assertNotEqual(missing.returncode, 0, missing.stdout + missing.stderr)
+            self.assertIn("files are not on this TV", missing.stdout + missing.stderr)
+            self.assertFalse(world.mounted.exists())
 
     def test_native_home_startup_route(self):
         binary = Path(sys.argv[1]).resolve()
@@ -9537,8 +9600,10 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertFalse(held["switching"])
                 self.assertEqual(held["external"], {"active": False, "hook": True})
                 self.assertEqual([m["id"] for m in held["modes"]],
-                                 ["stock", "clock", "black", "starfield", "fireworks",
-                                  "bokeh", "harmonograph", "vitals"])
+                                 ["stock", "clock", "clock-date", "black", "starfield",
+                                  "fireworks", "bokeh", "harmonograph", "filament",
+                                  "currents", "veils", "incense", "murmuration", "vortex",
+                                  "neo", "tesseract", "vitals"])
                 available = {m["id"]: m["available"] for m in held["modes"]}
                 self.assertEqual([k for k, v in available.items() if v], ["stock"])
 
@@ -9584,6 +9649,146 @@ class DaemonRuntimeTests(unittest.TestCase):
                 available = {m["id"]: m["available"] for m in open_list["modes"]}
                 self.assertEqual(sorted(k for k, v in available.items() if v),
                                  ["clock", "stock"])
+            finally:
+                if process.poll() is None:
+                    process.send_signal(signal.SIGTERM)
+                    try:
+                        process.communicate(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+
+    def test_native_dashboard_language_header_translates_json(self):
+        # A dashboard in Spanish says so in X-Native-Tv-Lang, and the messages in the
+        # JSON it gets back come from assets/i18n/es.json; without the header, English.
+        binary = Path(sys.argv[1]).resolve()
+        fakeLuna = binary.parent / "native-fake-luna-send"
+        publicPort = unused_port_pair()
+        nodePort = unused_port_pair((publicPort, publicPort + 1))
+        token = "dashboard-language-token"
+        dictionaryPath = Path(__file__).resolve().parents[1] / "assets/i18n/es.json"
+        dictionary = json.loads(dictionaryPath.read_text(encoding="utf-8"))
+        # A language with a region has a file of its own, pt-br.json; pt.json is not copied.
+        brazilianPath = dictionaryPath.with_name("pt-br.json")
+        brazilian = json.loads(brazilianPath.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="nativetv-native-language-") as folder:
+            root = Path(folder)
+            config = root / "config.json"
+            assets = root / "assets"
+            systemRoot = root / "system"
+            appDirectory = systemRoot / "usr/palm/applications/com.webos.app.screensaver"
+            procRoot = root / "proc"
+            (assets / "screensavers").mkdir(parents=True)
+            (assets / "i18n").mkdir(parents=True)
+            appDirectory.mkdir(parents=True)
+            (procRoot / "net").mkdir(parents=True)
+            (systemRoot / "etc").mkdir(parents=True)
+            (systemRoot / "etc/issue").write_text("webOS 12.0.0\n")
+            (systemRoot / "var/lib/webosbrew/init.d").mkdir(parents=True)
+            (systemRoot / "var/lib/webosbrew/init.d/60-screensaver-hook").write_text("")
+            (appDirectory / "appinfo.json").write_text(json.dumps({
+                "id": "com.webos.app.screensaver", "type": "flutter", "main": "main"
+            }))
+            (assets / "screensavers/clock.qml").write_text("Text {}\n")
+            shutil.copyfile(dictionaryPath, assets / "i18n/es.json")
+            shutil.copyfile(brazilianPath, assets / "i18n/pt-br.json")
+            config.write_text(json.dumps({
+                "host": "127.0.0.1", "port": publicPort, "token": token,
+                "allowControl": True
+            }))
+            environment = os.environ.copy()
+            environment["TVWEB_LUNA_SEND"] = str(fakeLuna)
+            environment["TVWEB_DATA_DIR"] = str(root / "data")
+            environment["TVWEB_PROXY_SECRET"] = "dashboard-language-secret-0123456789abcdef"
+            process = subprocess.Popen(
+                [str(binary), "--config", str(config), "--heartbeat", str(root / "tvweb.beat"),
+                 "--workers", "4", "--listen", "--node-port", str(nodePort),
+                 "--assets-root", str(assets), "--proc-root", str(procRoot),
+                 "--system-root", str(systemRoot)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                env=environment)
+
+            def call(path, language=None, method="GET", body=None):
+                headers = {"Authorization": "Bearer " + token}
+                if language is not None:
+                    headers["X-Native-Tv-Lang"] = language
+                data = None
+                if body is not None:
+                    data = json.dumps(body).encode()
+                    headers["Content-Type"] = "application/json"
+                req = Request("http://127.0.0.1:%d%s" % (publicPort, path), data=data,
+                              method=method, headers=headers)
+                try:
+                    with urlopen(req, timeout=4) as response:
+                        return response.status, response.headers, response.read()
+                except HTTPError as error:
+                    return error.code, error.headers, error.read()
+
+            def clock(language):
+                status, _, body = call("/api/screensaver", language)
+                self.assertEqual(status, 200, body.decode("utf-8", "replace"))
+                document = json.loads(body)
+                return document, next(m for m in document["modes"] if m["id"] == "clock")
+
+            try:
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and process.poll() is None:
+                    try:
+                        if call("/api/caps")[0] == 200:
+                            break
+                    except (OSError, URLError):
+                        time.sleep(0.03)
+                self.assertIsNone(process.poll(), "daemon exited early")
+
+                english, mode = clock(None)
+                self.assertEqual(mode["label"], "Clock")
+                self.assertEqual(mode["description"],
+                                 dictionary["srv.saver.clock.desc"]["from"])
+
+                spanish, mode = clock("es")
+                self.assertEqual(mode["label"], "Reloj")
+                self.assertEqual(mode["description"], dictionary["srv.saver.clock.desc"]["text"])
+                self.assertNotEqual(mode["description"], dictionary["srv.saver.clock.desc"]["from"])
+                # Only the words change: ids, states and the shape of the answer do not.
+                self.assertEqual(spanish["current"], english["current"])
+                self.assertEqual([m["id"] for m in spanish["modes"]], [m["id"] for m in english["modes"]])
+                self.assertEqual(
+                    [m["available"] for m in spanish["modes"]], [m["available"] for m in english["modes"]])
+
+                # Another language, or one with no dictionary, is English.
+                for language in ("en", "de", "xx", "", "es-MX", "pt", "pt-xx", "pt_br", "../"):
+                    self.assertEqual(clock(language)[1]["label"], "Clock", language)
+
+                # An error banner is translated in the same way.
+                held = dictionary["srv.saver.held"]
+                status, headers, body = call("/api/control", "es", "POST",
+                                             {"action": "screensaverMode", "value": "clock"})
+                self.assertEqual(status, 200, body.decode("utf-8", "replace"))
+                self.assertEqual(headers.get("Content-Length"), str(len(body)))
+                failed = json.loads(body)
+                self.assertFalse(failed["ok"])
+                self.assertEqual(failed["error"], held["text"])
+                status, _, body = call("/api/control", None, "POST",
+                                       {"action": "screensaverMode", "value": "clock"})
+                self.assertEqual(json.loads(body)["error"], held["from"])
+
+                # A language with its region reads its own file, in either case.
+                brazilianHeld = brazilian["srv.saver.held"]
+                self.assertNotEqual(brazilianHeld["text"], held["text"])
+                for language in ("pt-br", "PT-BR"):
+                    status, headers, body = call("/api/control", language, "POST",
+                                                 {"action": "screensaverMode", "value": "clock"})
+                    self.assertEqual(json.loads(body)["error"], brazilianHeld["text"], language)
+                    self.assertEqual(headers.get("Content-Length"), str(len(body)))
+
+                # The dictionary itself is an asset, served as it is on disk.
+                status, headers, body = call("/assets/i18n/es.json", "es")
+                self.assertEqual(status, 200)
+                self.assertIn("application/json", headers.get("Content-Type"))
+                self.assertEqual(json.loads(body), dictionary)
+                status, headers, body = call("/assets/i18n/pt-br.json")
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body), brazilian)
             finally:
                 if process.poll() is None:
                     process.send_signal(signal.SIGTERM)
@@ -9663,6 +9868,9 @@ class DaemonRuntimeTests(unittest.TestCase):
                 setup = json.loads(body)
                 self.assertTrue(setup["needed"])
                 self.assertEqual(setup["homeAssistant"]["state"], "disabled")
+                # The TV's Settings section shows the version the dashboard's footer does.
+                self.assertEqual(setup["version"], Path(__file__).resolve().parent.parent
+                                 .joinpath("VERSION").read_text().strip())
 
                 status, body = request("/api/setup", "POST", {"action": "done"})
                 self.assertEqual(status, 200, body.decode("utf-8", "replace"))
@@ -10598,8 +10806,6 @@ class DaemonRuntimeTests(unittest.TestCase):
             assets = root / "assets"
             calls = root / "tvapp-calls"
             (assets / "dashboard-app").mkdir(parents=True)
-            (assets / "home-app").mkdir()
-            (assets / "home-app/appinfo.json").write_text("{}")
             (assets / "splash-app").mkdir()
             (assets / "splash-app/appinfo.json").write_text("{}")
             (assets / "dashboard-app/install-app.sh").write_text(
@@ -10714,6 +10920,431 @@ class DaemonRuntimeTests(unittest.TestCase):
                         process.kill()
                         process.wait(timeout=3)
 
+    def test_native_release_update_installs_only_a_verified_package(self):
+        # The Server tab's Install: the release's manifest and package come from a server on this
+        # computer standing in for GitHub, the TV's app installer is a stand-in luna-send that
+        # replaces the app's files, and the app's payload/install.sh is a stand-in that says how
+        # it went. Every way the update can fail leaves the TV as it was, with the reason shown.
+        binary = Path(sys.argv[1]).resolve()
+        fakeLuna = binary.parent / "native-fake-luna-send"
+        publicPort = unused_port_pair()
+        nodePort = unused_port_pair((publicPort, publicPort + 1))
+        releasePort = unused_port_pair((publicPort, publicPort + 1, nodePort, nodePort + 1))
+        token = "release-update-token"
+        appId = "io.github.ihtisham1211.nativetv"
+        version = "99.0.0"
+        ipkName = "%s_%s_all.ipk" % (appId, version)
+        package = app_install_ipk(appId, version, with_service=False)
+        packageSha = hashlib.sha256(package).hexdigest()
+
+        def manifest(sha=packageSha, ipk=ipkName, id=appId, newVersion=version):
+            return json.dumps({"id": id, "version": newVersion, "ipkUrl": ipk,
+                               "ipkHash": {"sha256": sha}}).encode()
+
+        # What the release server answers, changed between steps; every request it gets is kept.
+        release = {"latest": manifest(), "tag": manifest(), "ipk": package}
+        requested = []
+
+        class ReleaseHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requested.append(self.path)
+                base = "/releases/"
+                body = None
+                if self.path == base + "latest/download/%s.manifest.json" % appId:
+                    body = release["latest"]
+                elif self.path == base + "download/v%s/%s.manifest.json" % (version, appId):
+                    body = release["tag"]
+                elif self.path == base + "download/v%s/%s" % (version, ipkName):
+                    body = release["ipk"]
+                if body is None:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        releases = HTTPServer(("127.0.0.1", releasePort), ReleaseHandler)
+        threading.Thread(target=releases.serve_forever, daemon=True).start()
+
+        with tempfile.TemporaryDirectory(prefix="nativetv-release-update-") as folder:
+            root = Path(folder)
+            dataRoot = root / "data"
+            app = root / "apps" / appId
+            staging = root / "update-stage"
+            config = root / "config.json"
+            installLog = root / "dev-install.jsonl"
+            installerRuns = root / "installer-runs"
+            installMode = root / "install-mode"
+            installerMode = root / "installer-mode"
+            for directory in (dataRoot, app / "payload/tvweb", root / "assets", root / "system"):
+                directory.mkdir(parents=True)
+            (root / "proc/net").mkdir(parents=True)
+            (app / "payload/tvweb/VERSION").write_text("0.1.0\n")
+            # install.sh wrote this where it took the server over from the package.
+            (dataRoot / ".from-homebrew-channel").write_text(str(app) + "\n")
+            installer = app / "payload/install.sh"
+            installer.write_text(
+                "#!/bin/sh\n"
+                "echo \"$(cat \"$(dirname \"$0\")/tvweb/VERSION\") staged=$(ls \"$NATIVETV_TEST_STAGING\" | wc -l | tr -d ' ') arg=$1\""
+                " >> \"$NATIVETV_TEST_INSTALLER_RUNS\"\n"
+                "case \"$(cat \"$NATIVETV_TEST_INSTALLER_MODE\")\" in\n"
+                "  restart) printf '{\"ok\":true,\"action\":\"upgraded\"}\\n'; kill -TERM $PPID ;;\n"
+                "  slow) sleep 2; printf '{\"ok\":true,\"action\":\"upgraded\"}\\n' ;;\n"
+                "  room) printf '{\"ok\":false,\"error\":\"there is not enough room to keep the version being replaced\"}\\n' ;;\n"
+                "esac\n")
+            installMode.write_text("installed")
+            installerMode.write_text("restart")
+            installLuna = root / "install-luna-send"
+            installLuna.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys, time\n"
+                "args = sys.argv[1:]\n"
+                "uri = next((arg for arg in args if arg.startswith('luna://')), '')\n"
+                "if not uri.endswith('/dev/install'):\n"
+                "    fake = os.environ['NATIVETV_TEST_FAKE_LUNA']\n"
+                "    os.execv(fake, [fake] + args)\n"
+                "payload = json.loads(args[-1])\n"
+                "if payload['id'] != '" + appId + "':\n"
+                "    # Another app's install, kept going while its hold file is there.\n"
+                "    while os.path.exists(os.environ['NATIVETV_TEST_HOLD']):\n"
+                "        time.sleep(0.05)\n"
+                "    print(json.dumps({'returnValue': True, 'statusValue': 10}), flush=True)\n"
+                "    print(json.dumps({'statusValue': 30, 'details': {'packageId': payload['id']}}), flush=True)\n"
+                "    time.sleep(20)\n"
+                "    raise SystemExit\n"
+                "with open(os.environ['NATIVETV_TEST_INSTALL_LOG'], 'a') as output:\n"
+                "    output.write(json.dumps({'payload': payload, 'bytes': os.path.getsize(payload['ipkUrl'])}) + '\\n')\n"
+                "mode = open(os.environ['NATIVETV_TEST_INSTALL_MODE']).read().strip()\n"
+                "if mode == 'failed':\n"
+                "    print(json.dumps({'returnValue': False, 'errorText': 'denied'}), flush=True)\n"
+                "else:\n"
+                "    if mode == 'installed':\n"
+                "        open(os.environ['NATIVETV_TEST_APP_VERSION'], 'w').write('" + version + "\\n')\n"
+                "    print(json.dumps({'returnValue': True, 'statusValue': 10}), flush=True)\n"
+                "    print(json.dumps({'statusValue': 30, 'details': {'packageId': payload['id']}}), flush=True)\n"
+                "    time.sleep(20)\n")
+            installLuna.chmod(0o700)
+            config.write_text(json.dumps({"host": "127.0.0.1", "port": publicPort, "token": token,
+                                          "allowControl": True}))
+            hold = root / "hold-app-install"
+            appPackage = app_install_ipk(with_service=False)
+            # The staging folder starts as a link to a folder with a file in it that must survive.
+            victims = root / "victims"
+            victims.mkdir()
+            (victims / "keep-me").write_text("not the server's to delete")
+            staging.symlink_to(victims)
+            environment = os.environ.copy()
+            environment.update({
+                "TVWEB_NATIVE_INSTALL": "1", "TVWEB_INSTALL_STAGING": str(root / "install-stage"),
+                "NATIVETV_FAKE_LUNA_MODE": "app-install-recovery", "NATIVETV_TEST_HOLD": str(hold),
+                "TVWEB_LUNA_SEND": str(installLuna), "TVWEB_DATA_DIR": str(dataRoot),
+                "TVWEB_PROXY_SECRET": "release-update-secret-0123456789abcdef",
+                "TVWEB_RELEASE_BASE": "http://127.0.0.1:%d" % releasePort,
+                "TVWEB_UPDATE_STAGING": str(staging), "TVWEB_UPDATE_SETTLE_SECONDS": "1",
+                "NATIVETV_TEST_FAKE_LUNA": str(fakeLuna), "NATIVETV_TEST_INSTALL_LOG": str(installLog),
+                "NATIVETV_TEST_INSTALL_MODE": str(installMode), "NATIVETV_TEST_STAGING": str(staging),
+                "NATIVETV_TEST_APP_VERSION": str(app / "payload/tvweb/VERSION"),
+                "NATIVETV_TEST_INSTALLER_RUNS": str(installerRuns),
+                "NATIVETV_TEST_INSTALLER_MODE": str(installerMode)})
+            process = subprocess.Popen(
+                [str(binary), "--config", str(config), "--heartbeat", str(root / "tvweb.beat"),
+                 "--workers", "4", "--listen", "--node-port", str(nodePort),
+                 "--assets-root", str(root / "assets"), "--proc-root", str(root / "proc"),
+                 "--system-root", str(root / "system")],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=environment)
+
+            def get(path):
+                req = Request("http://127.0.0.1:%d%s" % (publicPort, path),
+                              headers={"Authorization": "Bearer " + token})
+                with urlopen(req, timeout=15) as response:
+                    return json.loads(response.read())
+
+            def control(action, value=None):
+                req = Request("http://127.0.0.1:%d/api/control" % publicPort,
+                              data=json.dumps({"action": action, "value": value}).encode(),
+                              method="POST",
+                              headers={"Authorization": "Bearer " + token,
+                                       "Content-Type": "application/json"})
+                with urlopen(req, timeout=15) as response:
+                    return json.loads(response.read())
+
+            def call(path, payload=None, data=None, contentType="application/json"):
+                req = Request("http://127.0.0.1:%d%s" % (publicPort, path),
+                              data=json.dumps(payload).encode() if payload is not None else data,
+                              method="POST" if payload is not None or data is not None else "GET",
+                              headers={"Authorization": "Bearer " + token, "Content-Type": contentType})
+                try:
+                    with urlopen(req, timeout=15) as response:
+                        return response.status, json.loads(response.read())
+                except HTTPError as error:
+                    return error.code, json.loads(error.read())
+
+            def app_install_in(states, seconds=10):
+                deadline = time.monotonic() + seconds
+                while time.monotonic() < deadline:
+                    code, snapshot = call("/api/apps/install/status")
+                    if snapshot.get("state") in states:
+                        return snapshot
+                    time.sleep(0.05)
+                self.fail("the app install stayed in %r, wanted %r" % (snapshot, states))
+
+            def update_state():
+                status = get("/api/update")
+                self.assertIsInstance(status.get("release"), dict, status)
+                return status["release"]["update"]
+
+            def finished(timeout=15):
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    state = update_state()
+                    if state["state"] in ("failed", "idle"):
+                        return state
+                    time.sleep(0.05)
+                self.fail("the update did not finish: %r" % update_state())
+
+            def attempt():
+                # A fresh check, as the dashboard has just made, then the confirmed install.
+                self.assertTrue(control("checkRelease")["release"]["available"])
+                request_count = len(requested)
+                result = control("installRelease", version)
+                return result, request_count
+
+            def nothing_changed():
+                self.assertFalse(installLog.exists(), "the TV's app installer was called")
+                self.assertFalse(installerRuns.exists(), "the app's installer was run")
+                self.assertEqual(list(staging.glob("*")) if staging.exists() else [], [],
+                                 "the downloaded package was left behind")
+                self.assertEqual((app / "payload/tvweb/VERSION").read_text().strip(), "0.1.0")
+
+            try:
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and process.poll() is None:
+                    try:
+                        urlopen(Request("http://127.0.0.1:%d/api/caps" % publicPort), timeout=2)
+                        break
+                    except (OSError, URLError):
+                        time.sleep(0.03)
+                self.assertIsNone(process.poll(), "daemon exited early")
+                # The release check is wired in a moment after the server first answers.
+                while time.monotonic() < deadline and not isinstance(get("/api/update").get("release"), dict):
+                    time.sleep(0.03)
+
+                # Nothing is checked yet: the install is refused, and GitHub is not asked for the package.
+                state = update_state()
+                self.assertEqual((state["state"], state["unavailable"]), ("idle", None))
+                refused = control("installRelease", version)
+                self.assertFalse(refused["ok"])
+                self.assertIn("check for updates again", refused["error"])
+                self.assertEqual(requested, [])
+
+                # The folder the package waits in has to be the server's own. A link there is not
+                # followed, to download into or to empty, and nor is a folder that others can write to.
+                self.assertTrue(control("checkRelease")["release"]["available"])
+                self.assertEqual([path.name for path in victims.iterdir()], ["keep-me"],
+                                 "the server emptied the folder a link led to")
+                for unsafe in ("link", "open"):
+                    if unsafe == "open":
+                        staging.unlink()
+                        staging.mkdir()
+                        staging.chmod(0o777)
+                    self.assertTrue(control("installRelease", version)["ok"])
+                    state = finished()
+                    self.assertEqual(state["state"], "failed", unsafe)
+                    self.assertIn("is a link, belongs to another user or can be written by others", state["error"])
+                    self.assertEqual([path.name for path in victims.iterdir()], ["keep-me"])
+                    if unsafe == "open":
+                        self.assertEqual(list(staging.glob("*")), [])
+                    self.assertTrue(all(path.endswith(".manifest.json") for path in requested), requested)
+                staging.chmod(0o700)
+                requested.clear()
+
+                # Only the version the owner confirmed, which is the latest found, is installed.
+                self.assertTrue(control("checkRelease")["release"]["available"])
+                for wrong in ("98.0.0", "99.0.1", "", None, 99):
+                    self.assertFalse(control("installRelease", wrong)["ok"], wrong)
+                self.assertTrue(all(path.endswith(".manifest.json") for path in requested), requested)
+                nothing_changed()
+
+                # A deploy.sh install has no app package to update from, and says how it is updated.
+                mark = dataRoot / ".from-homebrew-channel"
+                mark.rename(dataRoot / "mark-away")
+                state = update_state()
+                self.assertIn("by deploying it again", state["unavailable"])
+                refused = control("installRelease", version)
+                self.assertFalse(refused["ok"])
+                self.assertIn("by deploying it again", refused["error"])
+                (dataRoot / "mark-away").rename(mark)
+                self.assertIsNone(update_state()["unavailable"])
+
+                # An app install under way is not cut off by an update: it is refused until the
+                # install has finished.
+                hold.write_text("")
+                code, started = call("/api/apps/install/upload", data=appPackage,
+                                     contentType="application/octet-stream")
+                self.assertEqual(code, 200, started)
+                app_install_in(["awaiting-confirm"])
+                code, confirmed = call("/api/apps/install/confirm", {"jobId": started["install"]["jobId"]})
+                self.assertEqual(code, 200, confirmed)
+                app_install_in(["installing"])
+                self.assertTrue(control("checkRelease")["release"]["available"])
+                busy = control("installRelease", version)
+                self.assertFalse(busy["ok"], busy)
+                self.assertIn("app install is in progress", busy["error"])
+                self.assertIn(update_state()["state"], ("idle", "failed"), "the update started")
+                self.assertEqual([path for path in requested if not path.endswith(".manifest.json")], [])
+                hold.unlink()
+                app_install_in(["installed"])
+                self.assertFalse(installLog.exists(), "another app's install is not the update's")
+                requested.clear()
+
+                # The manifest differs from the one the check saw: nothing is downloaded.
+                release["tag"] = manifest(sha="b" * 64)
+                result, before = attempt()
+                self.assertTrue(result["ok"], result)
+                state = finished()
+                self.assertEqual(state["state"], "failed")
+                self.assertIn("manifest changed", state["error"])
+                self.assertEqual(len(requested), before + 1, "only the manifest was asked for")
+                nothing_changed()
+
+                # A manifest that names another file, another version or another app is not this release's.
+                for bad in (manifest(ipk="other_99.0.0_all.ipk"), manifest(ipk="https://evil.example/x.ipk"),
+                            manifest(newVersion="98.0.0"), manifest(id="org.example.other"), b"not json"):
+                    release["tag"] = bad
+                    result, before = attempt()
+                    self.assertTrue(result["ok"], result)
+                    state = finished()
+                    self.assertEqual(state["state"], "failed", bad)
+                    self.assertEqual(len(requested), before + 1, "the package was fetched for " + repr(bad))
+                    nothing_changed()
+                release["tag"] = manifest()
+
+                # No package at that address.
+                release["ipk"] = None
+                result, _ = attempt()
+                self.assertTrue(result["ok"], result)
+                state = finished()
+                self.assertEqual(state["state"], "failed")
+                self.assertIn("404", state["error"])
+                nothing_changed()
+
+                # A package that is not the one the manifest's checksum is for is never installed.
+                release["ipk"] = package + b"\0"
+                result, _ = attempt()
+                self.assertTrue(result["ok"], result)
+                state = finished()
+                self.assertEqual(state["state"], "failed")
+                self.assertIn("does not match the release", state["error"])
+                nothing_changed()
+                release["ipk"] = package
+
+                # The TV's app installer refuses: the staged package is removed and nothing is run.
+                installMode.write_text("failed")
+                result, _ = attempt()
+                self.assertTrue(result["ok"], result)
+                state = finished()
+                self.assertEqual(state["state"], "failed")
+                self.assertIn("app installer failed: denied", state["error"])
+                self.assertEqual(json.loads(installLog.read_text().splitlines()[0])["bytes"], len(package))
+                self.assertFalse(installerRuns.exists())
+                self.assertEqual(list(staging.glob("*")), [])
+                installLog.unlink()
+
+                # It says installed, but the app on disk is not the new one: the old app's installer is not run.
+                installMode.write_text("unchanged")
+                result, _ = attempt()
+                self.assertTrue(result["ok"], result)
+                state = finished()
+                self.assertEqual(state["state"], "failed")
+                self.assertIn("did not replace the app with version 99.0.0", state["error"])
+                self.assertFalse(installerRuns.exists())
+                self.assertEqual(json.loads(installLog.read_text().splitlines()[0])["payload"]["id"], appId)
+                installLog.unlink()
+
+                # The app's installer cannot start the swap: the reason it gives is shown, and the server stays up.
+                installMode.write_text("installed")
+                installerMode.write_text("room")
+                result, _ = attempt()
+                self.assertTrue(result["ok"], result)
+                state = finished()
+                self.assertEqual(state["state"], "failed")
+                self.assertIn("not enough room to keep the version being replaced", state["error"])
+                # It ran after the package was in and the download removed, and before nothing else.
+                self.assertEqual(installerRuns.read_text().split(), ["99.0.0", "staged=0", "arg=update"])
+                self.assertIsNone(process.poll())
+                installLog.unlink()
+                installerRuns.unlink()
+
+                # An installer that moved the files but left this server running is not a finished update.
+                # While it runs, the update is restarting, and neither a second update nor an app
+                # install may start.
+                installerMode.write_text("slow")
+                # An install that was waiting for its confirmation is not let through either.
+                code, waiting = call("/api/apps/install/upload", data=appPackage,
+                                     contentType="application/octet-stream")
+                self.assertEqual(code, 200, waiting)
+                app_install_in(["awaiting-confirm"])
+                result, _ = attempt()
+                self.assertTrue(result["ok"], result)
+                while update_state()["state"] != "restarting":
+                    time.sleep(0.02)
+                code, late = call("/api/apps/install/confirm", {"jobId": waiting["install"]["jobId"]})
+                self.assertEqual(code, 409, late)
+                self.assertIn("being updated", late["error"])
+                self.assertEqual(app_install_in(["awaiting-confirm"])["jobId"], waiting["install"]["jobId"])
+                self.assertIn("already running", control("installRelease", version)["error"])
+                code, cancelled = call("/api/apps/install/cancel", {"jobId": waiting["install"]["jobId"]})
+                self.assertEqual(code, 200, cancelled)
+                refused = Request("http://127.0.0.1:%d/api/apps/install/url" % publicPort,
+                                  data=json.dumps({"url": "http://127.0.0.1:9/x.ipk"}).encode(),
+                                  method="POST", headers={"Authorization": "Bearer " + token,
+                                                          "Content-Type": "application/json"})
+                with self.assertRaises(HTTPError) as blocked:
+                    urlopen(refused, timeout=10)
+                self.assertEqual(blocked.exception.code, 409)
+                self.assertIn("being updated", json.loads(blocked.exception.read())["error"])
+                state = finished()
+                self.assertIn("did not restart", state["error"])
+                self.assertIsNone(process.poll())
+                installLog.unlink()
+                installerRuns.unlink()
+                (app / "payload/tvweb/VERSION").write_text("0.1.0\n")
+
+                # An installer that restarts the server, as install.sh does through tvwebctl: the
+                # server goes away, with nothing left behind.
+                installerMode.write_text("restart")
+                result, _ = attempt()
+                self.assertTrue(result["ok"], result)
+                try:
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    self.fail("the app's installer restarted nothing: %r" % update_state())
+                # The staged package went before the installer ran, and the TV was given exactly
+                # the package that was checked.
+                self.assertEqual(installerRuns.read_text().split(), ["99.0.0", "staged=0", "arg=update"])
+                installed = [json.loads(line) for line in installLog.read_text().splitlines()]
+                self.assertEqual(len(installed), 1)
+                self.assertEqual(installed[0]["payload"]["id"], appId)
+                self.assertTrue(installed[0]["payload"]["ipkUrl"].startswith(str(staging)))
+                self.assertEqual(installed[0]["bytes"], len(package))
+                self.assertEqual(list(staging.glob("*")), [])
+                self.assertIn('"upgraded"', (dataRoot / "update.log").read_text())
+            finally:
+                releases.shutdown()
+                if process.poll() is None:
+                    process.send_signal(signal.SIGTERM)
+                    try:
+                        process.communicate(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate(timeout=3)
+
     def test_native_server_tab_controls(self):
         binary = Path(sys.argv[1]).resolve()
         fakeLuna = binary.parent / "native-fake-luna-send"
@@ -10822,6 +11453,31 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertFalse(release["available"])
                 self.assertFalse(control("setReleaseCheck", False)[1]["releaseCheck"])
                 self.assertEqual(saved()["update"], {"check": False})
+
+                # TV theme: the default until one is chosen; only a theme that exists is saved, and the
+                # client's first frame (caps) and its settings row (setup) name the saved one.
+                fresh = control("setReleaseCheck", False)[1]
+                self.assertEqual(fresh["tvTheme"], "n-google-tv")
+                self.assertEqual([theme["id"] for theme in fresh["tvThemes"]],
+                         ["n-google-tv", "n-oled-care", "n-apple-tv"])
+                self.assertEqual(fresh["tvThemes"][1]["name"], "OLED Care")
+                for bad in ("n-nope", "", 7, None):
+                    self.assertEqual(control("setTvTheme", bad)[1]["error"], "That theme does not exist")
+                self.assertNotIn("tvTheme", saved())
+                result = control("setTvTheme", "n-oled-care")[1]
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["tvTheme"], "n-oled-care")
+                self.assertEqual(saved()["tvTheme"], {"id": "n-oled-care", "suggested": True})  # choosing ends the one-time suggestion
+                self.assertEqual(saved()["mqtt"], {"host": "keep.example"})
+                with urlopen(Request("http://127.0.0.1:%d/api/caps" % publicPort), timeout=5) as reply:
+                    self.assertEqual(json.loads(reply.read())["tvTheme"], "n-oled-care")
+                # A name the file holds but no theme has falls back to the default, not to nothing.
+                broken = saved()
+                broken["tvTheme"]["id"] = "n-gone"
+                config.write_text(json.dumps(broken))
+                self.assertEqual(control("setReleaseCheck", False)[1]["tvTheme"], "n-google-tv")
+                self.assertEqual(control("setTvTheme", "n-google-tv")[1]["tvTheme"], "n-google-tv")
+                self.assertEqual(saved()["tvTheme"]["id"], "n-google-tv")
 
                 result = control("setBackupDaily", True)[1]
                 self.assertEqual(result["backupDaily"], {"enabled": True})
@@ -10935,6 +11591,119 @@ class DaemonRuntimeTests(unittest.TestCase):
                         if c["uri"] == "com.webos.service.preloadmanager/setPreloadPolicy"]
                 self.assertEqual(live[0]["payload"],
                                  {"application": {"id": "netflix", "isEnabled": False}})
+            finally:
+                if process.poll() is None:
+                    process.send_signal(signal.SIGTERM)
+                    try:
+                        process.communicate(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+
+    def test_native_log_uploads_are_held_off(self):
+        # LG's own start-up writes dbgLogUpload back on (a C5 on webOS 11.2, measured by
+        # upstream Glasshouse): an off chosen on the Privacy tab is recorded, and written
+        # again when a read finds it on.
+        binary = Path(sys.argv[1]).resolve()
+        fakeLuna = binary.parent / "native-fake-luna-send"
+        publicPort = unused_port_pair()
+        nodePort = unused_port_pair((publicPort, publicPort + 1))
+        token = "log-uploads-test-token"
+        with tempfile.TemporaryDirectory(prefix="nativetv-log-uploads-") as folder:
+            root = Path(folder)
+            config = root / "config.json"
+            details = root / "luna-details.jsonl"
+            option = root / "option-settings.json"
+            held = root / "data/lgsettings-held.json"
+            for name in ("assets", "system", "proc", "data"):
+                (root / name).mkdir()
+            # LG has switched the debug log upload on again; the owner had it off.
+            option.write_text(json.dumps({"dbgLogUpload": True, "faultLogUpload": False}))
+            held.write_text(json.dumps({"dbgLogUpload": False}))
+            config.write_text(json.dumps({
+                "host": "127.0.0.1", "port": publicPort, "token": token,
+                "allowControl": True}))
+            environment = os.environ.copy()
+            environment["TVWEB_LUNA_SEND"] = str(fakeLuna)
+            environment["TVWEB_DATA_DIR"] = str(root / "data")
+            environment["TVWEB_PROXY_SECRET"] = "log-uploads-secret-0123456789abcdef"
+            environment["TVWEB_HELD_SETTINGS_DELAY_MS"] = "300"
+            environment["NATIVETV_FAKE_LUNA_MODE"] = "log-uploads"
+            environment["NATIVETV_FAKE_LUNA_DETAILS"] = str(details)
+            environment["NATIVETV_FAKE_OPTION_SETTINGS_FILE"] = str(option)
+            process = subprocess.Popen(
+                [str(binary), "--config", str(config), "--heartbeat", str(root / "beat"),
+                 "--workers", "4", "--listen", "--node-port", str(nodePort),
+                 "--assets-root", str(root / "assets"), "--proc-root", str(root / "proc"),
+                 "--system-root", str(root / "system")],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                env=environment)
+
+            def request(path, payload=None):
+                data = None if payload is None else json.dumps(payload).encode("utf-8")
+                headers = {"Authorization": "Bearer " + token}
+                if data is not None:
+                    headers["Content-Type"] = "application/json"
+                req = Request("http://127.0.0.1:%d%s" % (publicPort, path), data=data,
+                              method="GET" if data is None else "POST", headers=headers)
+                try:
+                    with urlopen(req, timeout=12) as response:
+                        return response.status, json.loads(response.read())
+                except HTTPError as error:
+                    return error.code, json.loads(error.read())
+
+            def writes():
+                if not details.exists():
+                    return []
+                return [json.loads(line)["payload"] for line in details.read_text().splitlines()
+                        if json.loads(line)["uri"] == "com.webos.service.settings/setSystemSettings"
+                        and json.loads(line)["payload"].get("category") == "option"]
+
+            try:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and process.poll() is None and not writes():
+                    time.sleep(0.2)
+                self.assertIsNone(process.poll(), "daemon exited early")
+                self.assertEqual(writes(), [
+                    {"category": "option", "settings": {"dbgLogUpload": False}}],
+                    "the setting LG switched on again is written off, as the boolean LG stores, "
+                    "and the one that is off is left alone")
+
+                status, privacy = request("/api/privacy")
+                self.assertEqual(status, 200, privacy)
+                rows = {row["id"]: row for row in privacy["lgSettings"]}
+                self.assertEqual(rows["dbgLogUpload"]["section"], "uploads")
+                self.assertEqual(rows["dbgLogUpload"]["type"], "switch")
+                self.assertIs(rows["dbgLogUpload"]["on"], True)
+                self.assertIs(rows["faultLogUpload"]["on"], False)
+                reports = [area for area in privacy["simple"]["areas"] if area["id"] == "reports"][0]
+                self.assertEqual(
+                    [(item["label"], item["action"], item["value"]) for item in reports["items"]
+                     if item.get("action") == "lgSetting"],
+                    [("Debug log upload is on", "lgSetting", {"id": "dbgLogUpload", "on": False})],
+                    "the one-switch-off summary offers a log upload that is on")
+
+                # Off is recorded with the TV taking it; on gives the setting back to LG.
+                before = len(writes())
+                status, body = request("/api/control", {
+                    "action": "lgSetting", "value": {"id": "faultLogUpload", "on": False}})
+                self.assertEqual((status, body), (200, {"ok": True}))
+                self.assertEqual(writes()[before:], [
+                    {"category": "option", "settings": {"faultLogUpload": False}}])
+                self.assertEqual(json.loads(held.read_text()),
+                                 {"dbgLogUpload": False, "faultLogUpload": False})
+                status, body = request("/api/control", {
+                    "action": "lgSetting", "value": {"id": "dbgLogUpload", "on": True}})
+                self.assertEqual((status, body), (200, {"ok": True}))
+                self.assertEqual(writes()[before + 1:], [
+                    {"category": "option", "settings": {"dbgLogUpload": True}}])
+                self.assertEqual(json.loads(held.read_text()), {"faultLogUpload": False},
+                                 "switching it back on drops the record")
+                # An ad switch is "on" or "off", and holds nothing.
+                status, body = request("/api/control", {
+                    "action": "lgSetting", "value": {"id": "homePromotion", "on": False}})
+                self.assertEqual((status, body), (200, {"ok": True}))
+                self.assertEqual(json.loads(held.read_text()), {"faultLogUpload": False})
             finally:
                 if process.poll() is None:
                     process.send_signal(signal.SIGTERM)
@@ -11315,9 +12084,12 @@ class DaemonRuntimeTests(unittest.TestCase):
             hiddenAppInfo.parent.mkdir(parents=True)
             hiddenAppInfo.write_text(json.dumps({
                 "id": "org.example.hidden", "title": "Hidden Tile"}))
+            # MQTT on, which offers the keys Home Assistant receives a choice that does
+            # nothing on the TV; no broker is contacted without the native MQTT switches.
             config.write_text(json.dumps({
                 "host": "127.0.0.1", "port": publicPort, "token": token,
-                "allowControl": True, "allowTileHiding": True
+                "allowControl": True, "allowTileHiding": True,
+                "mqtt": {"enabled": True, "host": "broker.local"}
             }))
 
             context = {
@@ -11465,6 +12237,12 @@ class DaemonRuntimeTests(unittest.TestCase):
                               [choice["id"] for choice in result["remoteKeys"]["choices"]])
                 self.assertIn("Fixture HDMI 1",
                               [choice["title"] for choice in result["remoteKeys"]["choices"]])
+                # The server's switches are on here, so the key actions are offered.
+                actionChoices = {choice["id"]: choice for choice in result["remoteKeys"]["choices"]
+                                 if choice["kind"] == "action"}
+                self.assertEqual(sorted(actionChoices), ["action:powerOff", "action:screenOff"])
+                self.assertEqual(actionChoices["action:screenOff"]["title"], "Screen off")
+                self.assertEqual(actionChoices["action:powerOff"]["title"], "Power off")
                 self.assertEqual([app["id"] for app in result["installed"]], [
                     "org.example.store", "org.example.youtube"])
                 self.assertEqual(result["installed"][1]["size"], 42455683)
@@ -11543,6 +12321,39 @@ class DaemonRuntimeTests(unittest.TestCase):
                              if call["uri"] == "com.webos.service.config/setConfigs" and
                              "nativetv.remoteKeys" in call["payload"]["configs"]]
                 self.assertEqual(keyWrites[-1]["keys"]["alexa"], "org.example.youtube")
+
+                # Home Assistant: offered on the keys whose presses it receives (Netflix and
+                # Alexa here, not Hulu), and the key then does nothing on the TV.
+                status, body = getApps()
+                self.assertEqual(status, 200, body.decode("utf-8", "replace"))
+                remoteKeys = json.loads(body)["remoteKeys"]
+                homeAssistantChoice = [choice for choice in remoteKeys["choices"]
+                                       if choice["id"] == "action:homeAssistant"]
+                self.assertEqual(homeAssistantChoice, [{
+                    "id": "action:homeAssistant", "title": "Home Assistant", "kind": "ha"}])
+                self.assertEqual({key["key"]: key.get("homeAssistant", False)
+                                  for key in remoteKeys["keys"]},
+                                 {"netflix": True, "hulu": False, "alexa": True})
+                status, body = postRemoteKey("hulu", "open", "action:homeAssistant")
+                self.assertEqual(status, 400, body.decode("utf-8", "replace"))
+                self.assertIn("does not receive", json.loads(body)["error"])
+                self.assertNotEqual(json.loads((dataRoot / "remotekeys.json").read_text())[
+                    "keys"]["hulu"], "action:homeAssistant")
+                status, body = postRemoteKey("netflix", "open", "action:homeAssistant")
+                self.assertEqual(status, 200, body.decode("utf-8", "replace"))
+                self.assertEqual(json.loads((dataRoot / "remotekeys.json").read_text())[
+                    "keys"]["netflix"], "action:homeAssistant")
+                lunaCalls = [json.loads(line) for line in details.read_text().splitlines()]
+                keyWrites = [call["payload"]["configs"]["nativetv.remoteKeys"]
+                             for call in lunaCalls
+                             if call["uri"] == "com.webos.service.config/setConfigs" and
+                             "nativetv.remoteKeys" in call["payload"]["configs"]]
+                self.assertEqual(keyWrites[-1]["keys"]["netflix"], "action:homeAssistant")
+                status, body = getApps()
+                netflixRow = [key for key in json.loads(body)["remoteKeys"]["keys"]
+                              if key["key"] == "netflix"][0]
+                self.assertEqual((netflixRow["action"], netflixRow["id"], netflixRow["opens"]),
+                                 ("open", "action:homeAssistant", "Home Assistant"))
 
                 status, body = getCatalogWithHost("unlisted.example")
                 self.assertEqual(status, 403, body.decode("utf-8", "replace"))
@@ -12104,6 +12915,173 @@ class DaemonRuntimeTests(unittest.TestCase):
                 for call in restoreCalls),
                 "native-filter restore must not install or clear the JavaScript map")
 
+    def test_native_webos11_alexa_block_refusal_leaves_the_write_standing(self):
+        # A C3 on webOS 11.2.0 answers the block of amazon.alexa.view "exist in
+        # listLaunchPoint" (measured by Glasshouse): the rest of a remote-key write
+        # must stand, with a note, and the block is not asked for again.
+        binary = Path(sys.argv[1]).resolve()
+        fakeLuna = binary.parent / "native-fake-luna-send"
+        secret = "native-alexa-refusal-secret-0123456789abcdef"
+        token = "native-alexa-refusal-token"
+
+        def runDaemon(savedKeys, check):
+            publicPort = unused_port_pair()
+            nodePort = unused_port_pair((publicPort, publicPort + 1))
+            with tempfile.TemporaryDirectory(prefix="nativetv-alexa-refusal-") as folder:
+                root = Path(folder)
+                config = root / "config.json"
+                assets = root / "assets"
+                dataRoot = root / "data"
+                systemRoot = root / "system"
+                procRoot = root / "proc"
+                details = root / "luna-details.jsonl"
+                for directory in (assets, dataRoot, systemRoot / "bin", procRoot):
+                    directory.mkdir(parents=True)
+                (root / "messages").write_text("boot\n")
+                (dataRoot / "remotekeys.json").write_text(json.dumps({"keys": savedKeys}))
+                config.write_text(json.dumps({
+                    "host": "127.0.0.1", "port": publicPort, "token": token,
+                    "allowControl": True
+                }))
+
+                class NodeContextHandler(BaseHTTPRequestHandler):
+                    def do_POST(self):
+                        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                        payload = json.dumps({"ok": True, "remoteKeys": None}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(payload)))
+                        self.end_headers()
+                        self.wfile.write(payload)
+
+                    def log_message(self, format, *args):
+                        pass
+
+                nodeServer = HTTPServer(("127.0.0.1", nodePort), NodeContextHandler)
+                nodeThread = threading.Thread(target=nodeServer.serve_forever)
+                nodeThread.daemon = True
+                nodeThread.start()
+                environment = os.environ.copy()
+                environment["TVWEB_LUNA_SEND"] = str(fakeLuna)
+                environment["TVWEB_DATA_DIR"] = str(dataRoot)
+                environment["TVWEB_PROXY_SECRET"] = secret
+                environment["NATIVETV_FAKE_LUNA_MODE"] = "remote-keys-native"
+                environment["NATIVETV_FAKE_LUNA_ALEXA_BLOCK"] = "launch-point"
+                environment["NATIVETV_FAKE_LUNA_DETAILS"] = str(details)
+                environment["TVWEB_NATIVE_REMOTE_INPUT"] = "1"
+                environment["TVWEB_REMOTE_KEYS_LOG_PATH"] = str(root / "messages")
+                environment["TVWEB_REMOTE_INPUT_DIRECTORY"] = str(root / "no-input")
+                environment["TVWEB_REMOTE_INPUT_DEVICES"] = str(root / "no-input-devices")
+                environment["TVWEB_REMOTE_INPUT_LOG"] = str(root / "no-input-log")
+                process = subprocess.Popen(
+                    [str(binary), "--config", str(config), "--heartbeat",
+                     str(root / "tvweb.beat"), "--workers", "4", "--listen",
+                     "--node-port", str(nodePort), "--assets-root", str(assets),
+                     "--system-root", str(systemRoot), "--proc-root", str(procRoot)],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    env=environment)
+
+                def request(path, method="GET", body=None, headers=None):
+                    headers = dict(headers or {"Authorization": "Bearer " + token})
+                    if body is not None:
+                        headers["Content-Type"] = "application/json"
+                        body = json.dumps(body).encode("utf-8")
+                    req = Request("http://127.0.0.1:%d%s" % (publicPort, path),
+                                  data=body, method=method, headers=headers)
+                    try:
+                        with urlopen(req, timeout=20) as response:
+                            return response.status, json.loads(response.read() or b"null")
+                    except HTTPError as error:
+                        return error.code, json.loads(error.read() or b"null")
+
+                def lunaCalls(uri):
+                    if not details.exists():
+                        return []
+                    return [call for call in map(json.loads, details.read_text().splitlines())
+                            if call["uri"] == uri]
+
+                def alexaOffered():
+                    status, apps = request("/api/apps")
+                    self.assertEqual(status, 200, apps)
+                    return any(row["key"] == "alexa" for row in apps["remoteKeys"]["keys"])
+
+                try:
+                    deadline = time.monotonic() + 8
+                    while time.monotonic() < deadline and process.poll() is None:
+                        try:
+                            with urlopen(Request(
+                                "http://127.0.0.1:%d/api/caps" % publicPort,
+                                headers={"Authorization": "Bearer " + token}), timeout=2):
+                                break
+                        except (OSError, URLError):
+                            time.sleep(0.03)
+                    else:
+                        output, _ = process.communicate(timeout=6)
+                        self.fail("native daemon did not start:\n" + output[-4000:])
+                    check(request, lunaCalls, alexaOffered, dataRoot, publicPort, secret)
+                finally:
+                    if process.poll() is None:
+                        process.send_signal(signal.SIGTERM)
+                        try:
+                            process.communicate(timeout=6)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait(timeout=3)
+                    nodeServer.shutdown()
+                    nodeServer.server_close()
+
+        blockUri = "com.webos.applicationManager/blockSystemApp"
+        settingsUri = "com.webos.settingsservice/setSystemSettings"
+
+        def writeThroughTheDashboard(request, lunaCalls, alexaOffered, dataRoot,
+                                     publicPort, secret):
+            self.assertTrue(alexaOffered(), "Alexa is offered until the TV has refused")
+            status, answer = request("/api/remotekeys", "POST", {
+                "key": "alexa", "action": "nothing", "id": ""
+            })
+            self.assertEqual(status, 200, answer)
+            self.assertTrue(answer["ok"])
+            self.assertIn("Alexa button stays as LG has it", answer["note"])
+            self.assertEqual(len(lunaCalls(blockUri)), 1)
+            self.assertNotIn("alexa", json.loads(
+                (dataRoot / "remotekeys.json").read_text())["keys"],
+                "the refused key is taken back out of the saved map")
+            self.assertFalse((dataRoot / "remotekeys-lg.json").exists(),
+                             "no block is recorded as Native Tv's")
+            self.assertFalse(alexaOffered(), "Alexa is not offered once the TV has refused")
+            status, answer = request("/api/remotekeys", "POST", {
+                "key": "netflix", "action": "open", "id": "org.example.youtube"
+            })
+            self.assertEqual(status, 200, answer)
+            self.assertEqual(answer, {"ok": True}, "a later write has nothing to note")
+            self.assertEqual(len(lunaCalls(blockUri)), 1, "the refused block is not asked again")
+            self.assertEqual(json.loads((dataRoot / "remotekeys.json").read_text())["keys"],
+                             {"netflix": "org.example.youtube"})
+
+        def reconcileASavedKey(request, lunaCalls, alexaOffered, dataRoot,
+                               publicPort, secret):
+            status, applied = request("/_internal/remote-keys/apply", "POST", {},
+                                      {"X-NativeTv-Proxy-Secret": secret})
+            self.assertEqual(status, 200, applied)
+            self.assertTrue(applied["ok"], applied)
+            self.assertEqual(len(lunaCalls(blockUri)), 1)
+            mappingWrites = [call["payload"]["settings"]["mapping_info"]
+                             for call in lunaCalls(settingsUri)
+                             if "mapping_info" in call["payload"].get("settings", {})]
+            self.assertTrue(mappingWrites, "the other saved key is written all the same")
+            self.assertEqual(mappingWrites[-1][0]["netflix"]["app_id"], "org.example.youtube")
+            self.assertFalse((dataRoot / "remotekeys-lg.json").exists() and
+                             "amazon.alexa.view" in json.loads(
+                                 (dataRoot / "remotekeys-lg.json").read_text()).get("blocks", {}),
+                             "no block is recorded as Native Tv's")
+            self.assertFalse(alexaOffered())
+            status, applied = request("/_internal/remote-keys/apply", "POST", {},
+                                      {"X-NativeTv-Proxy-Secret": secret})
+            self.assertTrue(applied["ok"], applied)
+            self.assertEqual(len(lunaCalls(blockUri)), 1, "and not asked again")
+
+        runDaemon({}, writeThroughTheDashboard)
+        runDaemon({"alexa": "", "netflix": "org.example.youtube"}, reconcileASavedKey)
+
     def test_native_mqtt_shadow_publishes_retained_state_on_isolated_topics(self):
         binary = Path(sys.argv[1]).resolve()
         fakeLuna = binary.parent / "native-fake-luna-send"
@@ -12401,7 +13379,7 @@ class DaemonRuntimeTests(unittest.TestCase):
                                                   message[1] and '"time":' in message[1] and
                                                   message[2])
                     nativeTelemetry = json.loads(nativeTelemetryMessage[1])
-                    self.assertEqual(nativeTelemetry["tvwebVersion"], "0.118.0")
+                    self.assertEqual(nativeTelemetry["tvwebVersion"], BUILT_VERSION)
                     self.assertEqual(nativeTelemetry["device"]["name"],
                                      "Migration Fixture")
                     self.assertEqual(nativeTelemetry["app_id"],
@@ -14232,8 +15210,11 @@ class DaemonRuntimeTests(unittest.TestCase):
                     "com.webos.service.config/getConfigs",
                     "com.webos.service.config/setConfigs",
                     "com.webos.service.config/setConfigs",
+                    # A release first, which asks whether sam has one before anything is blocked.
+                    "com.webos.applicationManager/releaseBlockSystemApp",
                     "com.webos.applicationManager/blockSystemApp",
                     "com.webos.applicationManager/releaseBlockSystemApp"])
+                self.assertEqual(operationCalls[4]["payload"], {"id": "com.webos.app.home"})
                 self.assertEqual(operationCalls[2]["payload"]["configs"][
                     "profile.blockedAppList"][-1],
                     "io.github.ihtisham1211.nativetv.rescan")
@@ -14318,9 +15299,9 @@ class DaemonRuntimeTests(unittest.TestCase):
             assets = root / "assets"
             systemRoot = root / "system"
             procRoot = root / "proc"
-            source = assets / "home-app"
+            source = assets / "dashboard-app"
             sourceAssets = source / "assets"
-            sourceAssets.mkdir(parents=True)
+            (sourceAssets / "fonts").mkdir(parents=True)
             systemBin = systemRoot / "bin"
             systemBin.mkdir(parents=True, exist_ok=True)
             (systemBin / "sh").symlink_to("/bin/sh")
@@ -14341,12 +15322,17 @@ class DaemonRuntimeTests(unittest.TestCase):
                 "else\n"
                 "  rm -f \"" + str(earlyManifest) + "\"\n"
                 "fi\n")
-            (source / "index.html").write_text(
-                "<html><script>var PORT = 8080; // tvweb:port\n"
-                "var BASE = 'http://localhost:' + PORT;</script></html>\n")
+            # The dashboard app's payload: its own manifest, package manifest and installer are not
+            # Home's; the client, its libraries and assets are.
             (source / "appinfo.json").write_text('{"id":"must-not-be-staged"}\n')
+            (source / "packageinfo.json").write_text('{"id":"must-not-be-staged"}\n')
+            (source / "install-app.sh").write_text("exit 1\n")
+            (source / "nativetv-tv").write_text("client v1")
+            (source / "nativetv-tv").chmod(0o644)
+            (source / "libcurl.so.4").write_bytes(b"curl")
             (sourceAssets / "icon80.png").write_bytes(b"icon-80")
             (sourceAssets / "icon130.png").write_bytes(b"icon-130")
+            (sourceAssets / "fonts/GoogleSansFlex-Regular.ttf").write_bytes(b"font")
             originalHome = root / "lg-home"
             originalHome.mkdir()
             (originalHome / "appinfo.json").write_text('{"id":"com.webos.app.home","type":"native"}\n')
@@ -14407,7 +15393,10 @@ class DaemonRuntimeTests(unittest.TestCase):
             environment["NATIVETV_FAKE_LUNA_MODE"] = "home-takeover"
             environment["NATIVETV_FAKE_HOME_TAKEOVER_TYPE"] = str(samHomeType)
             environment["NATIVETV_FAKE_HOME_TAKEOVER_MOUNTED"] = str(mountedMarker)
+            environment["NATIVETV_FAKE_HOME_TAKEOVER_APPINFO"] = str(appDirectory / "appinfo.json")
             environment["NATIVETV_FAKE_HOME_TAKEOVER_REFUSE"] = str(samRefuse)
+            appInfoFailures = root / "sam-appinfo-failures"
+            environment["NATIVETV_FAKE_HOME_TAKEOVER_APPINFO_FAILS"] = str(appInfoFailures)
             environment["NATIVETV_FAKE_LUNA_DETAILS"] = str(root / "luna-details.jsonl")
             environment["TVWEB_DATA_DIR"] = str(dataRoot)
             environment["TVWEB_PROXY_SECRET"] = secret
@@ -14439,6 +15428,15 @@ class DaemonRuntimeTests(unittest.TestCase):
                 except HTTPError as error:
                     return error.code, error.read().decode("utf-8", "replace")
 
+            def lgHomePreload():
+                # What the preload manager was told about LG's Home, in order: its isEnabled.
+                details = root / "luna-details.jsonl"
+                calls = [json.loads(line) for line in details.read_text().splitlines()] \
+                    if details.exists() else []
+                return [call["payload"]["application"]["isEnabled"] for call in calls
+                        if call["uri"] == "com.webos.service.preloadmanager/setPreloadPolicy"
+                        and call["payload"]["application"]["id"] == "com.webos.app.home"]
+
             try:
                 deadline = time.monotonic() + 8
                 ready = False
@@ -14459,6 +15457,7 @@ class DaemonRuntimeTests(unittest.TestCase):
 
                 status, body = request(withSecret=False)
                 self.assertEqual(status, 403, body)
+                self.assertEqual(lgHomePreload(), [], "a refused request tells the preload manager nothing")
                 staged = root / "data/home-takeover"
                 self.assertFalse(staged.exists(), "unauthorized requests must not stage files")
                 self.assertFalse(mountLog.exists(), "unauthorized requests must not mount LG Home")
@@ -14471,7 +15470,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual(body["result"], {
                     "ok": True, "changed": True, "mounted": True, "already": False
                 })
-                self.assertEqual(samHomeType.read_text().strip(), "web")
+                self.assertEqual(samHomeType.read_text().strip(), "nativetv",
+                                 "sam reads the native manifest the takeover staged")
                 self.assertTrue(mountedMarker.exists())
                 samCalls = [json.loads(line) for line in
                             (root / "luna-details.jsonl").read_text().splitlines()]
@@ -14482,18 +15482,31 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertTrue(blockCalls, "native takeover must reread Home through SAM")
                 self.assertFalse(blockCalls[0]["payload"]["forceBlockSystemApp"])
                 self.assertTrue(releaseCalls, "native takeover must release Home after the SAM block")
+                self.assertEqual(lgHomePreload(), [False],
+                                 "on webOS 11 the takeover tells the preload manager not to keep LG's Home loaded")
                 status, body = request("stopLgHome")
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body["result"], {"ok": True, "stopped": True})
-                self.assertEqual((staged / "index.html").read_text(),
-                    "<html><script>var PORT = %d; // tvweb:port\n"
-                    "var BASE = 'http://localhost:' + PORT;</script></html>\n"
-                    % publicPort)
+                # Native Tv Home is the client itself: its files, a start script and a native manifest.
+                self.assertEqual(sorted(str(path.relative_to(staged)) for path in staged.rglob("*")
+                                        if path.is_file()),
+                                 ["appinfo.json", "assets/fonts/GoogleSansFlex-Regular.ttf",
+                                  "assets/icon130.png", "assets/icon80.png", "libcurl.so.4",
+                                  "nativetv-home", "nativetv-tv"])
+                self.assertEqual((staged / "nativetv-tv").read_text(), "client v1")
+                self.assertEqual((staged / "nativetv-tv").stat().st_mode & 0o777, 0o755)
+                self.assertEqual(int((staged / "nativetv-tv").stat().st_mtime),
+                                 int((source / "nativetv-tv").stat().st_mtime))
                 self.assertEqual((staged / "assets/icon80.png").read_bytes(), b"icon-80")
+                self.assertEqual((staged / "assets/icon80.png").stat().st_mode & 0o777, 0o644)
+                script = staged / "nativetv-home"
+                self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+                self.assertIn("export APPID=com.webos.app.home\n", script.read_text())
+                self.assertIn('exec "$(dirname "$0")/nativetv-tv" "$@"\n', script.read_text())
                 appInfo = json.loads((staged / "appinfo.json").read_text())
                 self.assertEqual(appInfo, {
                     "id": "com.webos.app.home", "version": "1.0.0",
-                    "vendor": "tvweb", "type": "web", "main": "index.html",
+                    "vendor": "tvweb", "type": "native", "main": "nativetv-home",
                     "title": "Home", "icon": "assets/icon80.png",
                     "largeIcon": "assets/icon130.png", "iconColor": "#000000",
                     "bgColor": "#000000", "resolution": "1920x1080",
@@ -14501,6 +15514,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                     "appCategory": ["home"]
                 })
                 self.assertEqual(appDirectory.resolve(), staged.resolve())
+                # The client staged with the source's time is not read again: a start does not copy 7 MB twice.
+                stagedClient = (staged / "nativetv-tv").stat().st_ino
 
                 status, body = request()
                 self.assertEqual(status, 200, body)
@@ -14509,18 +15524,23 @@ class DaemonRuntimeTests(unittest.TestCase):
                 })
                 self.assertEqual(len(mountLog.read_text().splitlines()), 1,
                                  "an existing takeover must not mount twice")
-                (source / "index.html").write_text(
-                    "<html><script>var PORT = 8080; // tvweb:port\n"
-                    "var BASE = 'http://localhost:' + PORT;</script><p>v2</p></html>\n")
+                self.assertEqual((staged / "nativetv-tv").stat().st_ino, stagedClient)
+                # A new release's client replaces the staged one by rename, and what the web stand-in
+                # of an earlier release left there goes.
+                (source / "nativetv-tv").write_text("client v2")
+                later = (source / "nativetv-tv").stat().st_mtime + 10
+                os.utime(source / "nativetv-tv", (later, later))
+                (staged / "index.html").write_text("<html></html>")
+                (staged / "home-snapshot.jpg").write_bytes(b"jpeg")
                 status, body = request()
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body["result"], {
                     "ok": True, "changed": True, "mounted": True, "already": True
                 })
-                self.assertEqual((staged / "index.html").read_text(),
-                    "<html><script>var PORT = %d; // tvweb:port\n"
-                    "var BASE = 'http://localhost:' + PORT;</script><p>v2</p></html>\n"
-                    % publicPort)
+                self.assertEqual((staged / "nativetv-tv").read_text(), "client v2")
+                self.assertNotEqual((staged / "nativetv-tv").stat().st_ino, stagedClient)
+                self.assertFalse((staged / "index.html").exists())
+                self.assertFalse((staged / "home-snapshot.jpg").exists())
 
                 keptLayout = root / "data/home-takeover-lg-layout"
                 keptLayout.mkdir()
@@ -14543,6 +15563,9 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertFalse(keptLayout.exists())
                 self.assertEqual(len(umountLog.read_text().splitlines()), 1,
                                  "the normal unmount should work first")
+                self.assertEqual(lgHomePreload()[-1], True,
+                                 "the release lets the preload manager keep LG's Home loaded again")
+                preloadTold = len(lgHomePreload())
                 status, body = request("setStartLayout", fields={"blank": True})
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body["result"], {
@@ -14561,11 +15584,14 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual((layoutDir / "home_layoutShelfView.xml").read_text(),
                                  originalLayout)
                 self.assertFalse(keptLayout.exists())
+                self.assertEqual(len(lgHomePreload()), preloadTold,
+                                 "the start layout does not touch the preload manager")
                 status, body = request("takeover")
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body["result"], {
                     "ok": True, "changed": False, "mounted": True, "already": False
                 })
+                self.assertEqual(lgHomePreload()[-1], False)
                 (root / "force-lazy-unmount").touch()
                 status, body = request("releaseTakeover")
                 self.assertEqual(status, 200, body)
@@ -14577,6 +15603,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual(len(umountCalls), 3,
                                  "a failed normal unmount should fall back to lazy unmount")
                 self.assertTrue(umountCalls[-1].startswith("-l "), umountCalls)
+                self.assertEqual(lgHomePreload()[-1], True)
+                preloadTold = len(lgHomePreload())
                 status, body = request("releaseTakeover")
                 self.assertEqual(status, 200, body)
                 self.assertEqual(body["result"], {
@@ -14584,6 +15612,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                 })
                 self.assertEqual(len(umountLog.read_text().splitlines()), 3,
                                  "a released takeover must not unmount twice")
+                self.assertEqual(len(lgHomePreload()), preloadTold,
+                                 "LG's Home that was not held is not let back")
 
                 (root / "force-lazy-unmount").unlink()
                 samRefuse.touch()
@@ -14597,6 +15627,47 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertEqual(len(mountLog.read_text().splitlines()), 3)
                 self.assertEqual(len(umountLog.read_text().splitlines()), 4,
                                  "a SAM refusal must roll back the native mount")
+                self.assertEqual(len(lgHomePreload()), preloadTold,
+                                 "a refused takeover does not hold LG's Home off")
+
+                # sam's app info failing after the unmount says nothing about the manifest sam
+                # holds, so the release still has sam read it again.
+                samRefuse.unlink()
+                status, body = request("takeover")
+                self.assertEqual(body["result"]["ok"], True, body)
+                self.assertEqual(samHomeType.read_text().strip(), "nativetv")
+                appInfoFailures.write_text("1")
+                status, body = request("releaseTakeover")
+                self.assertEqual(status, 200, body)
+                self.assertEqual(body["result"]["ok"], True, body)
+                self.assertEqual(float(appInfoFailures.read_text()), 0,
+                                 "the release asked sam for LG's Home's app info")
+                self.assertEqual(samHomeType.read_text().strip(), "native",
+                                 "an unanswered app info still has sam read LG's manifest again")
+                self.assertEqual(lgHomePreload()[-1], True)
+
+                # A release that unmounts but cannot have sam read LG's manifest fails, and
+                # keeps LG's Home held off; sent again it rereads and lets LG's Home back.
+                status, body = request("takeover")
+                self.assertEqual(body["result"]["ok"], True, body)
+                samRefuse.touch()
+                status, body = request("releaseTakeover")
+                self.assertEqual(status, 200, body)
+                self.assertEqual(body["result"]["ok"], False, body)
+                self.assertIn("sam did not take LG's Home back", body["result"]["error"])
+                self.assertFalse(mountedMarker.exists())
+                self.assertEqual(samHomeType.read_text().strip(), "nativetv")
+                self.assertEqual(lgHomePreload()[-1], False)
+                samRefuse.unlink()
+                status, body = request("releaseTakeover")
+                self.assertEqual(status, 200, body)
+                self.assertEqual(body["result"], {
+                    "ok": True, "changed": False, "mounted": False, "already": True
+                })
+                self.assertEqual(samHomeType.read_text().strip(), "native",
+                                 "a release sent again has sam read LG's manifest")
+                self.assertEqual(lgHomePreload()[-1], True,
+                                 "a release sent again lets LG's Home back after a failed reread")
 
                 (dataRoot / "home.json").write_text(json.dumps({
                     "enabled": False, "restorePending": False
@@ -14622,6 +15693,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertTrue(json.loads((dataRoot / "home.json").read_text())["enabled"])
                 self.assertTrue(mountedMarker.exists(),
                                 "native enable must complete the managed takeover")
+                self.assertEqual(lgHomePreload()[-1], False,
+                                 "switching Home on holds LG's Home off in the preload manager")
                 self.assertIn("starting", json.loads(
                     (dataRoot / "remotekeys.json").read_text()))
                 self.assertTrue(earlyHomeFlag.is_file())
@@ -14636,6 +15709,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                 self.assertFalse(disabledHome["restorePending"])
                 self.assertFalse(mountedMarker.exists(),
                                  "native disable must release LG Home")
+                self.assertEqual(lgHomePreload()[-1], True,
+                                 "switching Home off lets the preload manager keep LG's Home again")
                 self.assertEqual(appDirectory.resolve(), originalHome.resolve())
                 self.assertNotIn("starting", json.loads(
                     (dataRoot / "remotekeys.json").read_text()))
@@ -14677,18 +15752,22 @@ class DaemonRuntimeTests(unittest.TestCase):
                             "the boot entry point should use the native lifecycle")
             self.assertEqual(appDirectory.resolve(),
                              (dataRoot / "home-takeover").resolve())
-            self.assertEqual(samHomeType.read_text().strip(), "web")
+            self.assertEqual(samHomeType.read_text().strip(), "nativetv")
             webos11Layout = systemRoot / "mnt/lg/cmn_data/manifest/home_layoutShelfView.xml"
             self.assertEqual(
                 webos11Layout.read_text(), originalLayout,
                 "the webOS 11 takeover must leave LG's layout unchanged")
             self.assertNotIn("nativetv-home-starting", webos11Layout.read_text())
+            self.assertEqual(lgHomePreload()[-1], False,
+                             "the boot hook's takeover holds LG's Home off in the preload manager")
 
             release = run_home_operation("--release-home")
             self.assertEqual(release.returncode, 0, release.stdout + release.stderr)
             self.assertFalse(mountedMarker.exists())
             self.assertEqual(appDirectory.resolve(), originalHome.resolve())
             self.assertEqual(samHomeType.read_text().strip(), "native")
+            self.assertEqual(lgHomePreload()[-1], True,
+                             "tvwebctl's release lets the preload manager keep LG's Home again")
 
             config.write_text(json.dumps({
                 "host": "127.0.0.1", "port": publicPort, "token": token,
@@ -14707,6 +15786,7 @@ class DaemonRuntimeTests(unittest.TestCase):
             (dataRoot / "home.json").write_text(json.dumps({
                 "enabled": True, "hideLgHomeAtStart": True
             }))
+            preloadTold = len(lgHomePreload())
             takeover9 = run_home_operation("--takeover-home")
             self.assertEqual(takeover9.returncode, 0,
                              takeover9.stdout + takeover9.stderr)
@@ -14725,6 +15805,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                 (layoutDir / "home_layoutShelfView.xml").read_text(), originalLayout,
                 "webOS 9 must restore LG's original layout on release")
             self.assertFalse((dataRoot / "home-takeover-lg-layout").exists())
+            self.assertEqual(len(lgHomePreload()), preloadTold,
+                             "on webOS 9 the preload manager is left as it is")
 
             (dataRoot / "home.json").write_text(json.dumps({"enabled": False}))
             mountCount = len(mountLog.read_text().splitlines())
@@ -15493,6 +16575,365 @@ class DaemonRuntimeTests(unittest.TestCase):
                 if process is not None and process.poll() is None:
                     process.kill()
                     process.communicate(timeout=5)
+
+    def _volume_ceiling_daemon(self, root, volume_ceiling, allow_control=True,
+                               mode="state-groups"):
+        """The daemon with no Node, on the stand-in TV (whose volume is 22) with its call log.
+        The log's path is process.details, and the stand-in answers as `mode` says."""
+        binary = Path(sys.argv[1]).resolve()
+        fakeLuna = binary.parent / "native-fake-luna-send"
+        publicPort = unused_port_pair()
+        token = "volume-ceiling-token"
+        assets = root / "assets"
+        data = root / "data"
+        (assets / "screensavers").mkdir(parents=True)
+        (root / "proc/net").mkdir(parents=True)
+        (root / "system").mkdir()
+        data.mkdir()
+        details = root / "luna-details.jsonl"
+        config = root / "config.json"
+        document = {"host": "127.0.0.1", "port": publicPort, "token": token,
+                    "allowControl": allow_control}
+        if volume_ceiling is not None:
+            document["volumeCeiling"] = volume_ceiling
+        config.write_text(json.dumps(document))
+        environment = os.environ.copy()
+        environment.pop("TVWEB_PROXY_SECRET", None)
+        environment["TVWEB_NODE_FREE"] = "1"
+        environment["TVWEB_LUNA_SEND"] = str(fakeLuna)
+        environment["TVWEB_DATA_DIR"] = str(data)
+        environment["NATIVETV_FAKE_LUNA_MODE"] = mode
+        environment["NATIVETV_FAKE_LUNA_DETAILS"] = str(details)
+        process = subprocess.Popen(
+            [str(binary), "--config", str(config), "--heartbeat", str(root / "tvweb.beat"),
+             "--workers", "4", "--listen", "--assets-root", str(assets),
+             "--proc-root", str(root / "proc"), "--system-root", str(root / "system")],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=environment)
+        process.details = details
+
+        def request(path, method="GET", payload=None, headers=None, raw=None):
+            sent = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+            sent.update(headers or {})
+            body = raw if raw is not None else (None if payload is None else json.dumps(payload).encode())
+            req = Request("http://127.0.0.1:%d%s" % (publicPort, path), method=method,
+                          data=body, headers=sent)
+            try:
+                with urlopen(req, timeout=20) as response:
+                    return response.status, response.read()
+            except HTTPError as error:
+                with error:
+                    return error.code, error.read()
+
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and process.poll() is None:
+            try:
+                if request("/api/caps")[0] == 200:
+                    break
+            except (OSError, URLError):
+                time.sleep(0.03)
+        self.assertIsNone(process.poll(), "daemon exited early")
+
+        def volumes():
+            if not details.exists():
+                return []
+            calls = [json.loads(line) for line in details.read_text().splitlines() if line.strip()]
+            return [call["payload"]["volume"] for call in calls
+                    if call["uri"] == "com.webos.audio/setVolume"]
+
+        def stop():
+            if process.poll() is None:
+                process.send_signal(signal.SIGTERM)
+            try:
+                return process.communicate(timeout=8)[0]
+            except subprocess.TimeoutExpired:
+                process.kill()
+                return process.communicate(timeout=3)[0]
+
+        return process, request, volumes, stop, config
+
+    def test_native_volume_ceiling_holds_the_volume_and_serves_its_route(self):
+        with tempfile.TemporaryDirectory(prefix="nativetv-volume-ceiling-") as folder:
+            root = Path(folder)
+            process, request, volumes, stop, config = self._volume_ceiling_daemon(
+                root, {"enabled": True, "maxVolume": 10})
+            output = ""
+            try:
+                # The stand-in TV is at 22: over the ceiling the config holds at start.
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and not volumes():
+                    time.sleep(0.05)
+                self.assertEqual(volumes()[:1], [10], "a volume over the ceiling is set back at start")
+
+                status, body = request("/api/volumelimit")
+                self.assertEqual(status, 200, body)
+                reply = json.loads(body)
+                self.assertTrue(reply["ok"] and reply["writable"])
+                self.assertEqual(reply["settings"], {
+                    "enabled": True, "maxVolume": 10, "nightMaxVolume": 100,
+                    "nightStart": "", "nightEnd": "", "startupVolume": -1})
+
+                # A change is saved to the config's own section and applied at once.
+                before = len(volumes())
+                status, body = request("/api/volumelimit", "POST", {"maxVolume": 15})
+                self.assertEqual(status, 200, body)
+                self.assertEqual(json.loads(body)["settings"]["maxVolume"], 15)
+                self.assertTrue(json.loads(body)["settings"]["enabled"], "a partial patch keeps the rest")
+                saved = json.loads(config.read_text())
+                self.assertEqual(saved["volumeCeiling"]["maxVolume"], 15)
+                self.assertTrue(saved["volumeCeiling"]["enabled"])
+                self.assertEqual(saved["token"], "volume-ceiling-token", "the rest of the config is kept")
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and len(volumes()) == before:
+                    time.sleep(0.05)
+                self.assertEqual(volumes()[-1], 15, "the new ceiling is applied without a restart")
+
+                status, body = request("/api/volumelimit", "POST", {
+                    "nightMaxVolume": 5, "nightStart": "22:00", "nightEnd": "07:00", "startupVolume": 12})
+                self.assertEqual(status, 200, body)
+                night = json.loads(body)["settings"]
+                self.assertEqual((night["nightMaxVolume"], night["nightStart"], night["nightEnd"],
+                                  night["startupVolume"]), (5, "22:00", "07:00", 12))
+
+                # Switching it off stops it holding the volume.
+                status, body = request("/api/volumelimit", "POST", {"enabled": False})
+                self.assertEqual(status, 200, body)
+                # A correction sent just before it went off still lands, late on a busy machine
+                # (its luna-send starts late): wait until the count has held still for 0.6 s, then
+                # watch for more.
+                held, quiet_since = len(volumes()), time.monotonic()
+                settle_deadline = time.monotonic() + 8
+                while time.monotonic() - quiet_since < 0.6 and time.monotonic() < settle_deadline:
+                    time.sleep(0.05)
+                    now = len(volumes())
+                    if now != held:
+                        held, quiet_since = now, time.monotonic()
+                time.sleep(0.7)
+                self.assertEqual(len(volumes()), held, "a ceiling that is off sets nothing")
+
+                # What is refused, and what is not saved.
+                for payload, error in (({"maxVolume": 101}, "invalid maxVolume"),
+                                       ({"maxVolume": "loud"}, "invalid maxVolume"),
+                                       ({"nightStart": "25:00"}, "invalid nightStart"),
+                                       ({"startupVolume": -2}, "invalid startupVolume"),
+                                       ({"volume": 5}, "unknown setting: volume")):
+                    status, body = request("/api/volumelimit", "POST", payload)
+                    self.assertEqual(status, 400, (payload, body))
+                    self.assertEqual(json.loads(body), {"ok": False, "error": error})
+                status, body = request("/api/volumelimit", "POST", raw=b"not json")
+                self.assertEqual(status, 400, body)
+                status, body = request("/api/volumelimit", "POST", [1, 2])
+                self.assertEqual(status, 400, body)
+                status, body = request("/api/volumelimit", "POST", {"maxVolume": 20},
+                                       headers={"Content-Type": "text/plain"})
+                self.assertEqual(status, 415, body)
+                status, body = request("/api/volumelimit", "POST", {"maxVolume": 20},
+                                       headers={"Origin": "http://evil.example"})
+                self.assertEqual(status, 403, body)
+                status, body = request("/api/volumelimit", "POST", raw=b"{" + b" " * 300 + b"}")
+                self.assertEqual(status, 413, body)
+                self.assertEqual(json.loads(config.read_text())["volumeCeiling"]["maxVolume"], 15,
+                                 "a refused change is not saved")
+                self.assertEqual(request("/api/volumelimit", "HEAD")[0], 200)
+            finally:
+                output = stop()
+            self.assertEqual(process.returncode, 0, "shutdown was not clean:\n" + output)
+            self.assertIn("volumelimit: ceiling on", output)
+
+    def test_native_volume_ceiling_is_idle_until_set_and_refuses_with_controls_off(self):
+        # No section in the config: the defaults, and no call to set the volume.
+        with tempfile.TemporaryDirectory(prefix="nativetv-volume-ceiling-idle-") as folder:
+            root = Path(folder)
+            process, request, volumes, stop, config = self._volume_ceiling_daemon(root, None)
+            try:
+                status, body = request("/api/volumelimit")
+                self.assertEqual(status, 200, body)
+                self.assertFalse(json.loads(body)["settings"]["enabled"])
+                self.assertEqual(json.loads(body)["settings"]["maxVolume"], 100)
+                time.sleep(1.0)
+                self.assertEqual(volumes(), [], "nothing is set without a ceiling")
+                self.assertNotIn("volumeCeiling", json.loads(config.read_text()),
+                                 "reading the settings does not write them")
+            finally:
+                output = stop()
+            self.assertEqual(process.returncode, 0, output)
+        # Controls off in the config: the settings can be read, not changed or held.
+        with tempfile.TemporaryDirectory(prefix="nativetv-volume-ceiling-off-") as folder:
+            root = Path(folder)
+            process, request, volumes, stop, config = self._volume_ceiling_daemon(
+                root, {"enabled": True, "maxVolume": 10}, allow_control=False)
+            try:
+                status, body = request("/api/volumelimit")
+                self.assertEqual(status, 200, body)
+                reply = json.loads(body)
+                self.assertFalse(reply["writable"])
+                self.assertEqual(reply["settings"]["maxVolume"], 10)
+                status, body = request("/api/volumelimit", "POST", {"maxVolume": 50})
+                self.assertEqual(status, 403, body)
+                self.assertEqual(json.loads(config.read_text())["volumeCeiling"]["maxVolume"], 10)
+                time.sleep(1.0)
+                self.assertEqual(volumes(), [], "with controls off the volume is not set")
+            finally:
+                output = stop()
+            self.assertEqual(process.returncode, 0, output)
+            self.assertIn("controls are off", output)
+
+    @staticmethod
+    def _ime_calls(process):
+        if not process.details.exists():
+            return []
+        calls = [json.loads(line) for line in process.details.read_text().splitlines() if line.strip()]
+        return [(call["uri"].rsplit("/", 1)[-1], call["payload"]) for call in calls
+                if call["uri"].startswith("com.webos.service.ime/")]
+
+    def test_native_keyboard_types_into_the_tv_and_refuses_what_is_not_valid(self):
+        with tempfile.TemporaryDirectory(prefix="nativetv-keyboard-") as folder:
+            root = Path(folder)
+            process, request, _volumes, stop, _config = self._volume_ceiling_daemon(
+                root, None, mode="keyboard")
+            try:
+                def post(payload, **options):
+                    status, body = request("/api/keyboard", "POST", payload, **options)
+                    return status, json.loads(body) if body else None
+
+                status, reply = post({"action": "text", "text": "stranger things"})
+                self.assertEqual((status, reply), (200, {"ok": True}))
+                status, reply = post({"action": "text", "text": "caf\u00e9 \U0001F600", "replace": True})
+                self.assertEqual((status, reply), (200, {"ok": True}))
+                status, reply = post({"action": "delete", "count": 3})
+                self.assertEqual((status, reply), (200, {"ok": True}))
+                status, reply = post({"action": "delete"})
+                self.assertEqual((status, reply), (200, {"ok": True}))
+                status, reply = post({"action": "enter"})
+                self.assertEqual((status, reply), (200, {"ok": True}))
+                self.assertEqual(self._ime_calls(process), [
+                    ("insertText", {"text": "stranger things", "replace": False}),
+                    ("insertText", {"text": "caf\u00e9 \U0001F600", "replace": True}),
+                    ("deleteCharacters", {"count": 3}),
+                    ("deleteCharacters", {"count": 1}),
+                    ("sendEnterKey", {})])
+
+                sent = len(self._ime_calls(process))
+                for payload, error in (
+                        ({"action": "text", "text": ""}, "invalid text"),
+                        ({"action": "text", "text": "two\nlines"}, "invalid text"),
+                        ({"action": "text", "text": "x" * 257}, "invalid text"),
+                        ({"action": "text", "text": "x", "replace": 1}, "invalid replace"),
+                        ({"action": "delete", "count": 0}, "invalid count"),
+                        ({"action": "delete", "count": 101}, "invalid count"),
+                        ({"action": "type"}, "unknown action: type"),
+                        ({}, "no action")):
+                    status, reply = post(payload)
+                    self.assertEqual(status, 400, (payload, reply))
+                    self.assertEqual(reply, {"ok": False, "error": error})
+                status, body = request("/api/keyboard", "POST", raw=b"not json")
+                self.assertEqual(status, 400, body)
+                status, body = request("/api/keyboard", "POST", {"action": "enter"},
+                                       headers={"Content-Type": "text/plain"})
+                self.assertEqual(status, 415, body)
+                status, body = request("/api/keyboard", "POST", {"action": "enter"},
+                                       headers={"Origin": "http://evil.example"})
+                self.assertEqual(status, 403, body)
+                status, body = request("/api/keyboard", "POST",
+                                       {"action": "text", "text": "x", "pad": "y" * 5000})
+                self.assertEqual(status, 413, body)
+                status, body = request("/api/keyboard")
+                self.assertEqual(status, 405, body)
+                time.sleep(0.3)
+                self.assertEqual(len(self._ime_calls(process)), sent,
+                                 "nothing refused reaches the TV")
+            finally:
+                output = stop()
+            self.assertEqual(process.returncode, 0, "shutdown was not clean:\n" + output)
+
+    def test_native_keyboard_reports_what_the_tv_refuses_and_respects_controls_off(self):
+        with tempfile.TemporaryDirectory(prefix="nativetv-keyboard-refused-") as folder:
+            root = Path(folder)
+            process, request, _volumes, stop, _config = self._volume_ceiling_daemon(
+                root, None, mode="keyboard-refused")
+            try:
+                status, body = request("/api/keyboard", "POST", {"action": "text", "text": "hi"})
+                self.assertEqual(status, 200, body)
+                self.assertEqual(json.loads(body), {"ok": False, "error": "No text field is open"})
+                self.assertEqual(self._ime_calls(process), [("insertText", {"text": "hi", "replace": False})])
+            finally:
+                output = stop()
+            self.assertEqual(process.returncode, 0, output)
+        with tempfile.TemporaryDirectory(prefix="nativetv-keyboard-off-") as folder:
+            root = Path(folder)
+            process, request, _volumes, stop, _config = self._volume_ceiling_daemon(
+                root, None, allow_control=False, mode="keyboard")
+            try:
+                status, body = request("/api/keyboard", "POST", {"action": "text", "text": "hi"})
+                self.assertEqual(status, 403, body)
+                time.sleep(0.3)
+                self.assertEqual(self._ime_calls(process), [], "with controls off nothing is typed")
+            finally:
+                output = stop()
+            self.assertEqual(process.returncode, 0, output)
+
+    def test_native_block_list_export_downloads_what_the_ad_blocker_blocks(self):
+        with tempfile.TemporaryDirectory(prefix="nativetv-blocklist-export-") as folder:
+            root = Path(folder)
+            process, request, _volumes, stop, _config = self._volume_ceiling_daemon(root, None)
+            port = json.loads((root / "config.json").read_text())["port"]
+            try:
+                def download(query, method="GET"):
+                    req = Request("http://127.0.0.1:%d/api/adblock/export%s" % (port, query),
+                                  method=method, headers={"Authorization": "Bearer volume-ceiling-token"})
+                    try:
+                        with urlopen(req, timeout=20) as response:
+                            return response.status, dict(response.headers), response.read().decode()
+                    except HTTPError as error:
+                        with error:
+                            return error.code, dict(error.headers), error.read().decode()
+
+                # The ad blocker is off, so the ads level is what is exported.
+                status, headers, text = download("?format=hosts")
+                self.assertEqual(status, 200, text)
+                self.assertTrue(headers["Content-Type"].startswith("text/plain"), headers)
+                self.assertEqual(headers["Content-Disposition"],
+                                 'attachment; filename="nativetv-blocklist-hosts.txt"')
+                lines = text.splitlines()
+                names = [line[len("0.0.0.0 "):] for line in lines[1:]]
+                self.assertEqual(lines[0], "# Native Tv block list: %d names" % len(names))
+                self.assertTrue(all(line.startswith("0.0.0.0 ") for line in lines[1:]), text[:300])
+                self.assertEqual(len(set(names)), len(names), "no name twice")
+                self.assertIn("ad.doubleclick.net", names)
+                self.assertNotIn("lgtviot.com", names, "the ads level has no platform hosts")
+                self.assertNotIn("snu.lge.com", names, "updates are not blocked, so not exported")
+
+                status, _, text = download("?format=hosts&tier=full")
+                self.assertEqual(status, 200, text)
+                full = [line[len("0.0.0.0 "):] for line in text.splitlines()[1:]]
+                self.assertIn("lgtviot.com", full)
+                self.assertGreater(len(full), len(names))
+                self.assertLessEqual(set(names), set(full))
+
+                status, headers, text = download("?format=pihole")
+                self.assertEqual(status, 200, text)
+                self.assertEqual(headers["Content-Disposition"],
+                                 'attachment; filename="nativetv-blocklist-pihole.txt"')
+                self.assertEqual(text.splitlines()[1:], names)
+                status, _, text = download("?format=adguard")
+                self.assertEqual(status, 200, text)
+                self.assertTrue(text.startswith("! Native Tv block list: "), text[:80])
+                self.assertEqual(text.splitlines()[1:], ["||%s^" % name for name in names])
+
+                for query in ("?format=csv", "?format=", "", "?tier=full"):
+                    status, _, text = download(query)
+                    self.assertEqual(status, 400, (query, text))
+                    self.assertIn("format must be hosts, pihole or adguard", text)
+                status, _, text = download("?format=hosts&tier=nonsense")
+                self.assertEqual(status, 200, "an unknown tier means the current level")
+                self.assertEqual(len(text.splitlines()) - 1, len(names))
+                status, headers, text = download("?format=hosts", "HEAD")
+                self.assertEqual(status, 200)
+                self.assertEqual(text, "")
+                status, body = request("/api/adblock/export?format=hosts", "POST", {})
+                self.assertEqual(status, 405, body)
+            finally:
+                output = stop()
+            self.assertEqual(process.returncode, 0, "shutdown was not clean:\n" + output)
 
 
 if __name__ == "__main__":

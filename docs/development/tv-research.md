@@ -17,6 +17,24 @@ On the same TV, unplugged HDMI 1 and HDMI 3 returned `connected: true`, but
 sublists. Where present, `hdmiPlugIn` takes precedence over `connected` for
 plug detection. The device list does not report per-device power state.
 
+### Selecting and waking a source through a receiver (G3, webOS 9.2.2)
+
+Measured by [Glasshouse](https://github.com/rorygallagher2024/glasshouse), not repeated with
+Native Tv. LG's installed `InputPicker/Controllers/ConnectionsInterfaces/Interfaces.qml`
+passes a device's EIM `uniqueId` as HDMI launch parameters `{id: "uniqueId", value: "8"}`.
+`inputcommon`'s `DeepLinkHandler.qml` passes them to
+`ExternalDeviceControlInterfaces/SimplinkController.qml`, which calls
+`com.webos.service.eim/cec/setCECUniqueId`. Without the parameters, that controller uses the
+input's `lastUniqueId`, or its first SIMPLINK device. On HDMI 2 with no remembered source, this
+selected the STEREO 70s receiver (id 5), leaving the PS5 (id 8, physical address 2.4.0.0) asleep.
+
+With the PS5 confirmed in rest mode, switching through HDMI 4 and Home and then launching HDMI 2
+with its device id woke it. CEC history showed `Set Stream Path` to 2.4.0.0 and the PS5 replying
+`Report Power Status` with `On`. LG's service sent the CEC Power key itself, so no separate power
+key is needed. A DISPLAY capture showed the receiver's logo even while the PS5 reported On, so
+that picture alone does not establish console power state. The ids match CEC logical addresses
+(receiver 5, PS5 8): 0 is the TV, 15 broadcast, and EIM reports -1 for none.
+
 ## The picture of an input behind Home (G3, webOS 9.2.2)
 
 With a web app on screen, an HDMI input's receiver stays locked to its
@@ -402,6 +420,21 @@ and later have a Flutter one (its log lines come from `flutter-client`). The
 QML has code for LG's webOS 23 (`webOS23Test`, the `webOS23` app list style),
 so a webOS 8 TV may read the same layout file; that has not been tried.
 
+## The time service's sources (webOS 4.4.3, B8; webOS 9.2.2, C2)
+
+Measured by [Glasshouse](https://github.com/rorygallagher2024/glasshouse), not repeated with Native Tv.
+
+`com.webos.service.systemservice/clock/getTime` with `{ "source": name }`
+answers a source's time and priority: `manual` 0, `micom` 1, `broadcast` 2,
+`sdp` 4, with `system` the clock itself and `systemTimeSource` the source it
+follows; `ntp`, `rtc`, `local`, `network` and `user` are "not registered".
+The higher number wins: the B8, with an aerial and a `broadcast` time
+answering, followed `sdp`, as did the C2, which has no broadcast time.
+`clock/setTime` with `source: "sdp"` sets the clock on both. A reporter's TV
+answered every hourly `sdp` set and stayed about 6940 s out, the correction
+the same each hour bar a few seconds a day of drift; what it follows instead
+is not known yet.
+
 ## The clock since boot stops in suspend (webOS 4.4.3, B8)
 
 With Quick Start, the B8 suspends in standby, and `/proc/uptime` and `/proc/stat`'s `btime` leave the suspended time out: rebooted at 07:47 UTC and put in standby twice, it gave its boot as 18:18 the same day. Time since boot, and a boot time worked out from it, are wrong on such a TV after its first standby.
@@ -476,6 +509,15 @@ MAIN sink with `activation: true`). The same calls have run at every boot of an
 LG Home replacement on that C5 since 2026-10-11. A reboot between the two calls
 would leave the app blocked, so they stay together and the release is retried.
 
+Not every sam with the block has the release. A G3 (webOS 8.4.0, firmware 13.40.76) took
+`blockSystemApp` for `com.webos.app.home` and answered `releaseBlockSystemApp` with
+`Unknown method "releaseBlockSystemApp" for category "/"` (-1); LG's Home then answered a
+launch with -101 "not exist" until a reboot cleared the block. A C2 (webOS 9.2.2) answers the
+release the same way, though `/etc/palm/schemas/sam/applicationManager.blockSystemApp.schema`
+is there, so the schema does not say the release is. A release of an app that is not blocked
+changes nothing (a C5 answers `returnValue: true`), so it is asked first, and nothing is
+blocked where it is unknown. Measured by Glasshouse, not repeated with Native Tv.
+
 webOS 11 changes the block's parameters. On a G3 (OLED65G36LA, webOS 11.2.0,
 firmware 43.21.71) `/etc/palm/schemas/sam/applicationManager.blockSystemApp.schema`
 requires `forceBlockSystemApp` as well as `id` ("force blocking system app for
@@ -523,6 +565,29 @@ answer was taken as a failure: a second `powerOff` with reason `localKey` got
 "com.webos.service.tvpower/power is busy". From Power Off, switching on with
 the remote booted the TV from scratch (uptime 42 s), so the server started
 again.
+
+## Timers that switch the TV off (C6, webOS 11.2.0)
+
+The sleep timer counts down in `tv-reservation-agent`
+(`com.webos.service.tvReservationAgent`), which LG's quick settings, its
+Timers menu and the hot-key popup start with `timer/sleep/add`
+`{"sleepTimeMinute": N}`, 0 cancelling, and read with
+`timer/sleep/getRemainTime`: `{"sleepTimeMinute":9,"sleepTimeSecond":58}`
+while one runs (the seconds are what is left over from the minutes),
+`{"sleepTimeSecond":0}` when none does. Writing `sleepTimer` to the `time`
+settings category is stored and answered `returnValue: true`, but starts
+nothing (`getRemainTime` stayed at 0), and the setting stays `off` while a timer
+started through the agent runs. The Off Timer is different: the agent subscribes
+to `offTimerEnable`, `offTimerHour`, `offTimerMinute` and `offTimerWeekday` and
+picks a write up at once (`getCurrentResvOffTimerInfo` and its log line
+`_setOffTimerValue: Disable -> Enable, [4h-7min-0x0]`).
+
+On the same TV, with **Switch off when idle** at 60 minutes and the idle screen
+saver at 2 minutes, the server's log showed the idle warning's toast and, 2
+minutes after it, the idle screen saver started again, every hour for 13 hours
+overnight with no power-off. The screen saver had ended as the toast showed,
+and tvpower's Screen Saver to Active was then counted as activity, which called
+off the power-off the toast announced.
 
 ## The Magic Remote's battery (C4, webOS 10.3.1)
 
@@ -669,6 +734,42 @@ app in front. Remote Keys puts its own filter first.
   `/mnt/lg/cmn_data/var/preferences/configd_factory_db.json`, kept across
   reboots. There is no delete method, and setting `null` is ignored.
 
+## Remote button codes and the input device (C2, webOS 9.2.2)
+
+These measurements are from [Glasshouse](https://github.com/rorygallagher2024/glasshouse)'s testing; they have not been repeated with Native Tv.
+
+- **The input device still delivers a press the filter takes.** Read on
+  28 October 2026 with an MR22 Magic Remote: the microphone and Google Assistant
+  buttons arrive on the remote's own input device (`LGE M-RCU - Builtin [0]`) as
+  key codes 428 and 1117, LG's xkb codes 436 and 1125 less 8, while `lginput2`
+  logs `KEY_VOICE` and `KEY_GOOGLEVOICE`. A C9 (webOS 4.10.2) reports 428 for the
+  microphone too. With either set in Remote keys, the compositor's filter keeps
+  the press from LG and the device still delivers it. A key set to **Home
+  Assistant** relies on this: the filter does nothing for it, and the press reaches
+  Home Assistant from the device.
+- **The other buttons' codes.** The `IR_KEY_*` values in
+  `/usr/share/X11/xkb/keycodes/lg` less 8, captured on a C4 for the streaming
+  buttons: Netflix 1037 (IR 1045), Prime Video 1038, Disney+ 1042, LG Channels
+  1043, Rakuten TV 1044 and Alexa 1086. Movies (`IR_KEY_USP`) 1083 is read from
+  the table the same way. The Qt codes in LG's input log are 18874408, 18874409,
+  18874396, 18874397, 18874426 and 18874416 for the streaming buttons and Alexa,
+  and 18874413, 18874420 and 18874398 for Movies, the microphone and Google
+  Assistant, which are `Qt::Key_webOS_USP`, `_Voice` and `_GoogleVoice` as the xkb
+  table names them.
+- **The microphone can be set like any key.** On a CX (webOS 5.5) the microphone
+  button set to an app through the filter opened it on a press and on a hold
+  alike, and set back to LG's own it started voice control again.
+- **Regional buttons.** A 55QNED70A (webOS 10.3.1, Brazil) names
+  `Key_webOS_Globoplay` in its filter files, which opens `globoplaywebos`; an
+  OLED77B46LA (webOS 10.3.2, United Arab Emirates) names `Key_webOS_Shahid` (IR
+  1092, Qt 18874462), which opens `net.mbc.shahid-lgapp`. On a C3 (webOS 11) the
+  settings service's `other.mapping_info` lists Ivi, Okko, Kinopoisk and LG Shop
+  beside the other streaming buttons; their Qt key symbols on older firmware are
+  not known.
+- **OK from a filter.** Key code 28 (`KEY_ENTER`) sent through
+  `networkinput/test/sendKeyCode` acted as OK on a C2 (webOS 9.2.2), for a remote
+  whose own OK is the scroll wheel's press.
+
 ## Native key filters (C5, webOS 11.2.0)
 
 - **No JavaScript filters.** `surface-manager` runs on Weston
@@ -734,7 +835,10 @@ app in front. Remote Keys puts its own filter first.
   and nothing opened; `getAppInfo` on a blocked app returns `returnValue:
   false`, a second block `errorCode` 1 "already blocked: <id>", and a release
   of an app not blocked `returnValue: true`. The adapter launched the view up
-  to 13 s after a press.
+  to 13 s after a press. A C3 (webOS 11.2.0) refused the block outright,
+  `errorCode` 1 "exist in listLaunchPoint: amazon.alexa.view": the view has a
+  launch point there (`hidden: false`), and sam will not block an app that
+  has one. Measured by Glasshouse, not repeated with Native Tv.
 - **Toasts can be refused, not closed.** `notification/closeToast` with a
   toast's id returned true and the toast stayed its 5 s. After
   `notification/disable` (`exceptions` optional), `createToast` was answered
@@ -816,6 +920,77 @@ and others' work on webOS 10
   list was empty on HDMI 2. `com.webos.media/pause` with that `mediaId`
   answered `returnValue: false` and did not pause.
 
+## LG's device scans (webOS 9.2.2, C2)
+
+These measurements are from [Glasshouse](https://github.com/rorygallagher2024/glasshouse)'s testing
+(its TV research, "LG's device scans"); they have not been repeated with Native Tv.
+
+`iconnectivity` (UEI QuickSet) reverse-looks-up every address on the TV's
+/24. On a C2 with `other.ueiEnable` off, opening the Home Hub's page for
+connecting other devices sent 759 PTR queries in two minutes (three passes),
+and nothing periodic followed. A reporter's TV sent all 253 every 5 minutes
+(1.6 s each pass) alongside `www.ueiwsp.com`, and `discovery.meethue.com`
+every 1.5 to 3.5 minutes; the C2 asks for the latter too. Other C1 (webOS
+6.5.3) and C3 owners report the same with Auto device detection off.
+Its state is in `/mnt/lg/cmn_data/iconnectivity` (`environ.conf` holds
+`ueiEnable`; `qs_data/discovered_devices.db` is a SQLite table of the devices
+it found).
+
+- **A sweep is asked for.** One `luna://com.webos.service.ics/iot/getAllIoTDevices`
+  call, the Home Hub's, started a pass of all 253 addresses within 5 s, with
+  the stored device list intact, and nothing followed for 6.5 minutes. With
+  no such call, 12 minutes with the device list emptied and 12 minutes with
+  `ueiEnable` on each sent none; the emptied list refilled to 17 devices
+  from other discovery. A TV that sweeps every 5 minutes has something
+  asking every 5 minutes. `ls-monitor` shows the caller: the `TX call` lines
+  to `com.webos.service.ics` name the sender and the app it acts for.
+- **`/etc/hosts` does not answer them.** `/etc/nsswitch.conf` reads `hosts:
+  files mdns myhostname dns` and `iconnectivity` links glibc's `getnameinfo`
+  and c-ares, which suggested the hosts table would be read first. With the
+  table naming all 253 addresses as themselves, mounted where `iconnectivity`
+  sees it, and `gethostbyaddr` answering from it, a sweep still sent 252 PTR
+  queries. `iconnectivity` sends them to the DNS relay in `/etc/resolv.conf`
+  (`connmand`, at `127.0.0.1` and `::1`), one socket per query, without the
+  name service lookup that reads `/etc/hosts`, and `connmand` forwards them.
+  Native Tv's "Answer device scans on the TV" switch was built on the
+  opposite reading, did nothing, and was removed.
+- **The firewall cannot pick them out.** The C2's kernel offers only the
+  `icmp`, `udp`, `tcp` and similar matches, no `string`, `u32`, `owner` or
+  `bpf`, so a rule cannot tell a PTR query from any other DNS query, and
+  `iconnectivity` runs as root like the rest. Sending all DNS through a relay
+  on the TV would make every lookup depend on it.
+- **Its own controls.** `com.webos.service.ics/debug/setDebugCmd`
+  (`{ "debugCmd": "showTimerList" }` and others) answers `returnValue: true`
+  and logs nothing, even with the `ICS` log contexts at `debug`; its strings
+  name IP discovery methods (SubnetScan, Reverse DNS, mDNS, UPnP) and a device
+  polling interval, with no luna method found that switches one off.
+- **A stub holds it down.** `ls-hubd` starts it from
+  `/usr/share/dbus-1/system-services/com.webos.service.ics.service`
+  (`Type=dynamic`, `Exec=/usr/sbin/iconnectivity`) at each call, so killing
+  it lasts until the next one. With a script that exits at once bind-mounted
+  over `/usr/sbin/iconnectivity`, calls got no reply and nothing ran; the
+  mount reached the app jails' copies too, and one `umount` took them all
+  away, after which the next call started it again. `ps` and `pidof` do not
+  list it: its executable link in `/proc` does.
+- **What asks on webOS 11.** On an OLED65C2PUA (webOS 11.2.0, firmware
+  43.21.74), `com.webos.iotframework` called `/iot/getAllIoTDevices` every
+  300 s. It is started the same way (`Type=dynamic`,
+  `/usr/palm/services/com.webos.iotframework/com.webos.iotframework`). The
+  C2 on webOS 9.2.2 does not have it.
+- **An hourly sweep is left.** On an OLED65C34LA (webOS 11.2.0, firmware
+  43.21.71), with `iotframework` held down by a bind-mounted stub, the
+  5-minute sweeps stopped and a full one came an hour later, then none for
+  15 minutes. What asks for it, or whether `iconnectivity` keeps a timer of its
+  own, was not found. Holding `iconnectivity` down stops it as well.
+- **It is also universal control's IR blaster.** LG's settings and
+  connection apps ask `com.webos.service.ics/blaster/` (`getURLforUEIDevices`,
+  `deleteIPConnectionHistory`), and the input app reads a set-top box's set-up
+  from it. On the C2, `blaster/getURLforUEIDevices {}` answered at once with
+  QuickSet running (error 322, with no box set up) and not at all with it held
+  down. Two owners with it held down had a set-top box stop answering the
+  Magic Remote a few seconds after the TV started, and LG's Universal Remote
+  settings spin and fail, until it was back (an A1 on webOS 6.3.1, a C2).
+
 ## Boot and app state (webOS 9.2.2, C2)
 
 - The kernel command line has `snapshot resume=/dev/mmcblk0p51 criu_enabled`.
@@ -880,6 +1055,30 @@ about:blank`) in front.
   compositor's 120 s timer closes a Home window with nothing under it, sam
   launches the last app (`LAUNCH_LASTAPP on_foreground_null`). A Home that
   comes back that way closes the screen saver as it opens.
+
+## The screen saver timer and the native client (C6, webOS 11.2.0)
+
+Measured on 19 November 2026 on an OLED83C6HUP, Start after 3 minutes:
+
+- **screenmanager's idle time is a nopd timer.** nopd keeps
+  `[TIMER]ScreenSaver:180` (repeat, 180 s; the number is Start after in
+  seconds), and screenmanager restarts it with `com.webos.service.nop/
+  removeNopTimer` `{"timerId": "[TIMER]ScreenSaver:180", "option": "reset"}` at
+  every foreground app change (sam's `getForegroundAppInfo`) and every 30 s
+  while something plays full screen. `ls-monitor -f com.webos.service.nop`
+  shows the calls and their sender.
+- **screenmanager and nopd log to `/var/log/dbg-log`**, not to
+  `/var/log/messages`: the foreground app, video windows, media play states,
+  the multiview state and each `removeNopTimer` with its caller. The file
+  rotates every few minutes (`dbg-log.0.gz` to `.2.gz`).
+- **The native client does not hold it off.** LG's screen saver came 178.6 s
+  after the last Home press with `com.tvweb.dashboard` in front, opened by the
+  app under LG's Home's id, and 179 s after the last key over LG's own Home.
+  With the client in front and no key for 100 s, nothing called
+  `removeNopTimer`. LG's SDL (2.0.14) has a `ScreensaverTimer` thread that
+  sends the same reset (`resetScreensaverTimer`, next to the gamepad state
+  `ExistGamepadInput`), but the client, which starts only SDL's video, timer
+  and events, has no such thread.
 
 ## sam losing the screen saver app (webOS 9.2.2, C2)
 
@@ -1010,6 +1209,73 @@ The webOS 9 entries above describe the home app's CRIU checkpoint. On a CX:
   took ("sam had not caught up").
 - The TV has no `/etc/issue`. `/etc/starfish-release` has
   `Rockhopper release 10.3.1-3006`, and `/etc/os-release` `VERSION_ID=10.3.1`.
+
+## The Home key over Native Tv Home (C6, webOS 11.2.0)
+
+Measured on 19 November 2026 on an OLED83C6HUP with Native Tv Home in LG's
+Home's place, pressing Home by writing key 773 to `LGE RCU` (`event0`) and
+capturing the screen (`capture/executeOneShot`, `DISPLAY`, 320x180) every
+25 ms from the press. LG's Home's place was then held by a web page that
+opened the client as the Native Tv tile's app, `com.tvweb.dashboard`; the
+next section is the native client in that place.
+
+- **Every press hides the app in front, Native Tv Home too.** The key filter
+  launches `com.webos.app.home` (caller `com.webos.starfish.keyfilters`), the
+  client's window goes `visible: false` and the page under Home's id `visible:
+  true` in the same millisecond, and the client is back 105 to 115 ms later
+  (`NL_VSC`). On a black page that is a black blink, three or four captures
+  long, also with Native Tv Home already on screen.
+- **A transparent page does not show what it hid.** With `"transparent":
+  true` in the page's `appinfo.json`, which sam reported after a block and
+  release, and a transparent body, the captures were still black.
+- **A picture on the page does.** With a capture of Native Tv Home as the
+  page's background, zero to one capture of five was black, and none once the
+  picture was a good one: the page's own frame is shown, painted while it was
+  hidden.
+- **The page hears both events.** Shown again, it gets `visibilitychange` and
+  `webOSRelaunch`, so a page launching the client on each launched it twice
+  per press.
+
+## Native Tv Home as LG's Home (C6, webOS 11.2.0)
+
+Measured on the same OLED83C6HUP (firmware 43.21.98) with the native client
+itself staged under LG's Home's id: its files, a start script and an
+`appinfo.json` with `type` `native`, `main` the script and `appCategory`
+`["home"]`, bind-mounted over `/usr/palm/applications/com.webos.app.home`, the
+same key 773 and 25 ms captures.
+
+- **sam starts a native app under LG's Home's id as root.** No jailer, its
+  stderr to `/dev/null`, and no `APPID` in its environment. LG's libSDL2 names
+  the window from `APPID`; without it the window is never shown (no `NL_VSC`,
+  the foreground app ""). A start script that sets
+  `APPID=com.webos.app.home` and `exec`s the client is enough. The client
+  gets `{"nid":"com.webos.app.home",...,"launchType":"homeKey"}` as its
+  argument.
+- **The swap works as for the web page.** Files changed, then a block and
+  release of `com.webos.app.home` for sam to read them, then the old instance
+  stopped (`killApp` for a web page, a kill for a native process). sam then
+  reports `type` `native` and `main` the script.
+- **Home on Native Tv Home changes nothing.** No `NL_VSC` window event, no
+  black capture, the same process.
+- **Home from an input shows it at once.** From HDMI 3, HDMI was hidden and
+  Native Tv Home shown 3 ms apart, 390 ms after the press, with nothing in
+  between. With no client running, Home was on screen about 0.5 s after the
+  press.
+- **sam may close it in the background.** The client was once restarted
+  behind an app, most likely closed by sam as YouTube started.
+- **What keeps LG's Home resident is configuration under its id.**
+  `/etc/palm/sam-conf.json` lists `com.webos.app.home` in `NoJailApps` (why
+  it runs without the jailer), and `/etc/palm/sam-conf-tv.json` in
+  `BootTimeApps` (started at boot, before any hook mounts over it) and
+  `CRIUSupportApps` (restored from a checkpoint). The preload manager's
+  `/etc/palm/webos-preload-manager-conf.json` has it in `allowedApps`, which
+  Native Tv Home holds off on webOS 10 and later. Native Tv Home gets the
+  jail rule by its id, but it is mounted after the boot start and is not
+  preloaded, so it starts at the first press after the takeover and after
+  sam has closed it.
+- **The probe needs neither the jailer nor `APPID`.** `nativetv-tv --probe`
+  run as root with `XDG_RUNTIME_DIR=/tmp/xdg` exited 0 (Mali-G510, OpenGL ES
+  3.2) and its window was not shown over the app in front.
 
 ## What the TV opens as it starts (G5, webOS 10.3.1)
 
@@ -1185,7 +1451,7 @@ Measured on 21 October 2026, seconds after power-on, from bootd's "is foreground
   gave it inputcommon's process (`appType` `native_qml`, no `qml-runner`
   running): the screen was black and stayed so, as the QML app's own close
   after 100 s never ran.
-- **The relaunch 0.5 s after the input** (`lib/remotekeys.js`), not 1.5 s,
+- **The relaunch 0.5 s after the input**, not 1.5 s,
   left the input in front 0.05-0.18 s, and delayed WebAppMgr by 10 s: after
   `firstapp-launched` bootd waits up to 15 s for `banner-ready` before
   `SIGNAL_init-boot-done`, and `webapp-mgr.service` (wanted by
@@ -1391,6 +1657,83 @@ name.
   `videoacr` under `lgtvcommon.com`; `api`, `push` and `sports` under
   `lgtviot.com`; `ad`, `info` under `lgsmartad.com`.
 - No `lggalleryplus.com` in either.
+
+## LG's cloud and its uploads, measured by Glasshouse (OLED77C5PUA, webOS 11.2; C4, webOS 10.3.1)
+
+[Glasshouse](https://github.com/rorygallagher2024/glasshouse) measured this on its
+contributors' TVs, and it is written up from its research notes (0.156.0); Native Tv
+has not repeated it on a TV. It is why the blocker's lists and the Privacy tab's log
+upload switches are as they are.
+
+- **The service platform on webOS 11 is `tv.wiselg.com`.** sdx's server list,
+  `/mnt/lg/cmn_data/sdp/sdx/server_addr_version.conf`, has one block, `11.0.0`,
+  naming `tv.wiselg.com` for every service: the `default` services (`sdp_auth`,
+  `sdp_init`, `sdp_common`, `sdp_logging`, `sdp_home`) are reached as
+  `<country>.tv.wiselg.com`, the `ric` ones (`sdp_apps`, `sdp_search`, `sdp_nlp`,
+  `ibis_secure`, `ibis_stat_secure`, `rdx_secure` at `rdx/10.0.0/`,
+  `nudge_log_secure`, `cdpbeacon_secure`, `lgshoplog_secure`) as
+  `<region>.tv.wiselg.com`. `getServerUrl` answered `http://US.tv.wiselg.com`,
+  `getRdxServerUrl` `https://AIC.tv.wiselg.com/rdx/10.0.0/`, and
+  `appInstallService`'s `serverInfo` names `http://US.tv.wiselg.com`. `lgtvsdp.com`
+  and `nextlgsdp.com` are not in the list. `systemTimeSource` is `sdp`, so the clock
+  comes from these hosts: they are blocked only once it is valid.
+- **uploadd is started by the bus, not its unit.** Its service file is
+  `Type=dynamic`, so a call to it runs `/usr/sbin/uploadd -v` whatever
+  `uploadd.service` is masked to; PmLogDaemon, faultmanager, prosense, rdxd,
+  alwaysready, arccontroller, iot-proxy and remotediag name it. With its unit
+  masked it was found running 64 to 76 s after each of four boots. It names no
+  host: it asks sdx for `getRdxServerUrl`, `getServerUrl` and
+  `getHttpHeaderForServiceRequest`, and sends through `sdx/send`. It reads
+  `option.dbgLogUpload` (true from the factory) and `option.faultLogUpload`
+  (false); PmLogDaemon, prosense and remotediag read `faultLogUpload`.
+- **LG switches `dbgLogUpload` on at boot.** `/etc/palm/defaultSettings.json` has it
+  false, yet it was true again after every start, with `/var/luna/preferences/option`
+  rewritten at boot. PmLogDaemon's strings have the mechanism:
+  `dbgWhitelist_update` asks sdx's `rdxdev_secure` service (`fileInfo?version=`, on
+  `tv.wiselg.com`), downloads `dbgWhitelist.enc` into `/mnt/lg/cmn_data/whitelist/`
+  and writes `{"category":"option", "settings":{"dbgLogUpload": %s}}` from the
+  answer; "UserReport Off" writes `faultLogUpload` false. uploadd subscribes to both
+  keys and answers "isDbgLogUpload flag is false" while it is off. A write of false
+  held until the next boot only, and a C2 on webOS 9.2.2 kept both settings off.
+- **adlogservice.** `/mnt/lg/cmn_data/adlogservice/data/adlogservice.enc` is an
+  encrypted Python script, run by `com.webos.service.lsa`. Its configuration enables it
+  on `generalTermsAllowed` alone, and its bytecode names
+  `aic.api.adts.lgtvcommon.com/api/v2/advertisement`, `mac`, `app_id` and `channel`:
+  app and channel use with the TV's MAC address.
+- **remotediag** (`/usr/sbin/remotediag`) names `rone-aic.lge.com`, `rone-eic.lge.com`,
+  `rone-kic.lge.com`, `rone-saic.lge.com` and `rone-tv-*` siblings. Its unit has
+  `ConditionPathExists=/mnt/lg/cmn_data/remoteDebug/remoteDebug.sh`, absent there,
+  so it did not run.
+- **sdx uploads reports to `rdx2.nextlgsdp.com`** (C4, webOS 10.3.1):
+  `getRdxServerUrl` answered `https://US.rdx2.nextlgsdp.com/rdx/9.0.0/`, so the older
+  `rdx2.lgtvsdp.com` names no longer cover it. It is not `us.nextlgsdp.com`, which sdx
+  signs in to and the Content Store uses.
+- **The Content Store logs its requests to `elastic.lgwebostv.com`** (C4). Its frontend
+  (`com.webos.app.discovery`, loaded from LG's servers) posts to
+  `<first label of its API host>.elastic.lgwebostv.com/logs/<type>`, with the TV's wired
+  MAC address and a request id in each, and the device platform, language and SDK version
+  in the request logs. It is fire-and-forget: with it sinkholed the store still opens and
+  lists apps.
+- **AirPlay pairing needs the country's time server, or its key check skipped** (B4,
+  webOS 10.3.2, reported to Glasshouse). The first pairing after each power-on has the
+  daemon ask `com.webos.service.mfi` to check the TV's MFi key with LG through sdx's
+  `sdp_airplay` service on `<country>.nextlgsdp.com` (`AE.nextlgsdp.com` on a B4 set to
+  the UAE). With that blocked, `downloadKey` answers -5 and the daemon waits 10 s,
+  longer than the iPhone, which says "Unable to Connect". The daemon skips the check
+  while `/tmp/mfi_key_requested` exists, and a power-on deletes that file but not a
+  directory with something in it.
+- **Other names, not telemetry.** `lgtvonline.lge.com` is connman's online check;
+  `lgthinq.com`, `lgeapi.com` and `lgtviot.com` are the ThinQ account and IoT cloud
+  (accountmanager, iot-client, iot-proxy, the Matter service); the updater
+  (`/usr/sbin/update`) checks `https://snu.lge.com/` and downloads from
+  `http://nsu.lge.com:5100/`.
+- **Where the names in the lists come from.** The SmartAd, screen recognition,
+  performance reporting, Home, ThinQ, SDP and LG Channels names that Glasshouse added are
+  its classification against Life's Good Without Spying's domain lists (commit
+  `0057ce44`), and the Content Store's `app.lgwebostv.com` and
+  `lgrecommends.lgappstv.com` families, which that project reports as store errors 202 or
+  -102 when blocked. That is the classification of that project, not a capture: a name's
+  presence says what a list calls it, not that a TV was seen using it.
 
 ## ACR on a CX (webOS 5.6.2)
 
@@ -1687,3 +2030,86 @@ beside `seekable` and `trickable`. After `play`, `currentTime` (ms) follows abou
 every 200 ms. A subscription started after the load gets neither `sourceInfo`
 nor `currentTime`, only the subscribe reply, so the length has to be taken from
 the subscription opened at load.
+## The preload manager launching Home during playback (B4, webOS 10.3.2)
+
+Measured by upstream Glasshouse (its #1372), not by us: with Glasshouse Home (its
+equivalent of ours) in LG's Home's place on an OLED77B46LA, while Jellyfin played a 4K Dolby Vision file at
+94 Mbps with `MemAvailable` under 200 MB, `com.webos.service.preloadmanager`
+launched `com.webos.app.home` three times in 90 s (`preloadType` `periodic`,
+`preloadMode` `criu`). After the third, surface-manager hid Jellyfin's window
+and showed Home's, and under four minutes later Jellyfin was no longer running.
+With `setPreloadPolicy` `isEnabled: false` for `com.webos.app.home` the preload
+manager launched only HDMI 4 in nine minutes of the same file, and set back to
+`true` it launched Home 8 s later. The policy is the preload manager's own, not
+configd's, so a restart of the preload manager loses it. The same call was
+refused every time on a C5 (webOS 11.2.0). Our own notes above have it
+launching Home at 53 s (G3, webOS 9.2.2) and 67 s (G5, webOS 10.3.1) of a cold
+start, after the boot hook's mount.
+
+## Which cgroup the Homebrew Channel's start-up runs in (webOS 6 and 9)
+
+Measured by upstream Glasshouse (its #1355), not by us: processes started by
+the Homebrew Channel's start-up (`/var/lib/webosbrew/startup.sh` and the hooks
+it runs) inherit the systemd cgroup of the LG service that ran it. On a
+50NANO756PR (webOS 6) that was `webapp-mgr.service`, holding the server,
+dropbear and telnetd; changing some settings, background services and
+Promotions & tips among them, restarted it, which killed all three until the TV
+was unplugged. On a C2 (webOS 9.2.2) they are in `ls-hubd.service`, the Luna
+hub. `systemd-run --scope` (systemd 250 on the C2) moves a command into a
+transient scope of its own.
+
+## Homebrew Channel setup request (C6H, webOS 11.2.0)
+
+On an OLED83C6HUP with firmware 43.21.98 and Homebrew Channel 0.7.3,
+Native Tv 0.125.0 installed through webOS Dev Manager. On launch and retry,
+the app's request to Homebrew Channel received `Denied method call "exec" for
+category "/"`, even though Homebrew Channel reported root status OK. The
+launcher displayed the refusal before the server setup script ran. The
+service logged `LS_REQUIRES_SECURITY` ("Service security groups don't allow
+method call") for the client `io.github.ihtisham1211.nativetv-<WebAppMgr pid>`:
+the check is made in the called service's process, against the groups ls-hubd
+gives the caller.
+
+Homebrew Channel 0.7.3 maps its service to `org.webosbrew.hbchannel.service.group`
+and `ares.webos.cli` (`api-permissions.d/org.webosbrew.hbchannel.service.api.json`)
+and to `public` (`...api.public.json`, written by its `elevate-service`). A
+developer app gets the groups of `/usr/share/luna-service2/allowed_groups.json`'s
+`public` list, plus the `<service>.group` of a service in its own package, and
+none of these. webOS 11 no longer gives apps `public`; upstream's fix
+(webosbrew/webos-homebrew-channel PR 233, merged after 0.7.3, in throwaway96's
+0.8.0-rc1) maps the service to `lunabus.query` as well, which developer apps have.
+Upstream issue 255 has the same refusal from other apps on webOS 11.
+
+Measured on the C6H with a copy of `luna-send` given a role of its own in
+`/var/luna-service2-dev` (trust level `public`, `-m` naming it):
+
+- With the groups appinstalld wrote for Native Tv, the call to `exec` is
+  refused with the same text; with `org.webosbrew.hbchannel.service.group`
+  added, or as `luna-send-pub` (groups `ares.webos.cli` and `public`), it runs
+  as root.
+- A second manifest whose client-permissions file gives the app's name pattern
+  only that group takes effect after `ls-control scan-volatile-dirs`; ls-hubd
+  merges it with the app's own file.
+- Editing the app's own client-permissions file does not take:
+  `scan-volatile-dirs` logs `Skipping already loaded manifest` and keeps what it
+  loaded. Reinstalling the app rewrites that file and leaves a second
+  manifest in place.
+- `requiredACG` in `appinfo.json` naming `org.webosbrew.hbchannel.service.group`
+  gives a dev install an empty client-permissions list (the group is not in
+  `allowed_groups.json`), and `requiredPermissions` is ignored.
+
+With the second manifest in place (written by the package's `install.sh`, run
+once over SSH), the launcher's `exec` ran `install.sh` 4 s after the app was
+opened, with the server stopped, and the server started; the WebAppMgr process
+had been running since before the grant, and Homebrew Channel's service was not
+restarted.
+
+## Settings reads naming a key the TV lacks (C6, webOS 11.2.0)
+
+On 22 November 2026, `settings/getSystemSettings` with `category: other` and
+the keys `lgLogoDisplay`, `ueiEnable` and one that does not exist answered
+`returnValue: false`, the missing key in `errorKey`, and the two it has in
+`settings`; `category: general` with `alwaysOn`, `lifeOnScreenMode` and a
+missing key did the same. A `returnValue: false` from this service is
+therefore not an empty answer. Older webOS versions were not checked, so the
+stats read still asks for keys that may be missing on their own.

@@ -9,6 +9,12 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# GCC 15's -Wdangling-pointer reads the temporary header list handed to HttpExchange::respond
+# (tests/http_server.cpp, http_static_assets.cpp) as a pointer that outlives it; respond copies it, so
+# the code is right. The warning stays on and no longer fails the -Werror targets.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-error=dangling-pointer>)
+endif()
 option(NATIVETV_SANITIZE "Enable host address and undefined-behavior sanitizers" OFF)
 option(NATIVETV_BUILD_CLIENT "Build the SDL/OpenGL TV client" ON)
 option(NATIVETV_STATIC_JSON "Embed json-c in TV executables" ${CMAKE_CROSSCOMPILING})
@@ -38,7 +44,7 @@ add_library(nativetv_client_launch src/platform/client_launch.cpp)
 target_link_libraries(nativetv_client_launch PUBLIC nativetv_core)
 target_compile_options(nativetv_client_launch PRIVATE -Wall -Wextra -Werror)
 add_library(nativetv_say src/domain/say.cpp)
-target_link_libraries(nativetv_say PUBLIC nativetv_core)
+target_link_libraries(nativetv_say PUBLIC nativetv_core Threads::Threads)
 target_compile_options(nativetv_say PRIVATE -Wall -Wextra -Werror)
 add_library(nativetv_names src/domain/names.cpp)
 target_link_libraries(nativetv_names PUBLIC nativetv_core nativetv_say)
@@ -53,6 +59,7 @@ add_library(nativetv_daemon src/daemon/app_tile_manager.cpp
   src/daemon/app_elevation_store.cpp
   src/daemon/install_job_store.cpp
   src/daemon/install_jobs.cpp
+  src/daemon/release_update_steps.cpp
   src/daemon/child_process.cpp src/daemon/command_policy.cpp
   src/daemon/adblock_manager.cpp src/daemon/config.cpp src/daemon/devtools_firewall.cpp
   src/daemon/daily_backup_scheduler.cpp src/daemon/game_frame_rate.cpp
@@ -90,7 +97,8 @@ add_library(nativetv_daemon src/daemon/app_tile_manager.cpp
   src/daemon/remote_button_log_watcher.cpp
   src/daemon/remote_keys_reconciler.cpp
   src/daemon/state_subscriptions.cpp
-  src/daemon/screen_time_enforcer.cpp src/daemon/syslog_forwarder.cpp)
+  src/daemon/screen_time_enforcer.cpp src/daemon/volume_ceiling_enforcer.cpp
+  src/daemon/syslog_forwarder.cpp)
 target_link_libraries(nativetv_daemon PUBLIC nativetv_core nativetv_client_config nativetv_state
   Threads::Threads PkgConfig::CURL)
 target_link_libraries(nativetv_daemon PUBLIC nativetv_history)
@@ -125,7 +133,8 @@ add_library(nativetv_tv_services src/service/control_commands.cpp
   src/service/app_package_policy.cpp src/service/app_install_preview.cpp
   src/service/app_install_space.cpp
   src/service/admin_pin.cpp src/service/app_icons.cpp src/service/app_kinds.cpp src/service/backup.cpp
-  src/service/quick_access.cpp src/service/release_check.cpp src/service/screen_time.cpp
+  src/service/quick_access.cpp src/service/release_check.cpp src/service/release_update.cpp src/service/screen_time.cpp
+  src/service/volume_ceiling.cpp src/service/keyboard.cpp
   src/service/screensaver_policy.cpp
   src/service/stats_fields.cpp
   src/service/preload.cpp src/service/lg_settings.cpp src/service/piccap.cpp
@@ -178,13 +187,25 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 endif()
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  # CI has both and fails without them. Elsewhere the tests that run one skip
+  # when it is missing (CTest lists them as skipped), so building and testing
+  # need neither.
   find_program(OPENSSL_EXECUTABLE openssl)
   if(NOT OPENSSL_EXECUTABLE)
-    message(FATAL_ERROR "OpenSSL is required for the custom-CA MQTT TLS test")
+    if(DEFINED ENV{CI})
+      message(FATAL_ERROR "OpenSSL is required for the custom-CA MQTT TLS test")
+    endif()
+    message(WARNING "openssl not found: native-mqtt-tls will be skipped")
+    set(OPENSSL_EXECUTABLE "")
   endif()
   find_program(NODE_EXECUTABLE node)
   if(NOT NODE_EXECUTABLE)
-    message(FATAL_ERROR "Node is required for the process CLI contract tests and the UI suites")
+    if(DEFINED ENV{CI})
+      message(FATAL_ERROR "Node is required for the process CLI contract tests and the UI suites")
+    endif()
+    message(WARNING "node not found: native-process-contract, native-ui-suites and native-service-port will be skipped")
+    # A command that exits 77, which those tests treat as a skip.
+    set(NODE_EXECUTABLE "${Python3_EXECUTABLE}" -c "raise SystemExit(77)")
   endif()
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/daemon_runtime.py")
@@ -288,6 +309,10 @@ if(BUILD_TESTING)
   target_link_libraries(native-release-check-tests PRIVATE nativetv_tv_services)
   target_compile_options(native-release-check-tests PRIVATE -Wall -Wextra -Werror)
   add_test(NAME native-release-check COMMAND native-release-check-tests)
+  add_executable(native-release-update-tests tests/release_update.cpp)
+  target_link_libraries(native-release-update-tests PRIVATE nativetv_tv_services)
+  target_compile_options(native-release-update-tests PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME native-release-update COMMAND native-release-update-tests)
   add_executable(native-daily-backup-scheduler-tests tests/daily_backup_scheduler.cpp)
   target_link_libraries(native-daily-backup-scheduler-tests PRIVATE nativetv_daemon)
   target_compile_options(native-daily-backup-scheduler-tests PRIVATE -Wall -Wextra -Werror)
@@ -315,6 +340,9 @@ if(BUILD_TESTING)
   add_test(NAME native-ha-golden
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ha_golden.py
       $<TARGET_FILE:native-ha-entity-catalogue-tests> $<TARGET_FILE:native-ha-discovery-tests>)
+  add_test(NAME native-ha-config-example
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/ha_config_example.py)
+  set_tests_properties(native-ha-config-example PROPERTIES SKIP_RETURN_CODE 77)
   add_executable(native-saved-pages-tests tests/saved_pages.cpp)
   target_link_libraries(native-saved-pages-tests PRIVATE nativetv_tv_services)
   target_compile_options(native-saved-pages-tests PRIVATE -Wall -Wextra -Werror)
@@ -630,6 +658,14 @@ if(BUILD_TESTING)
   target_link_libraries(native-screen-time-tests PRIVATE nativetv_tv_services)
   target_compile_options(native-screen-time-tests PRIVATE -Wall -Wextra -Werror)
   add_test(NAME native-screen-time COMMAND native-screen-time-tests)
+  add_executable(native-volume-ceiling-tests tests/volume_ceiling.cpp)
+  target_link_libraries(native-volume-ceiling-tests PRIVATE nativetv_tv_services)
+  target_compile_options(native-volume-ceiling-tests PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME native-volume-ceiling COMMAND native-volume-ceiling-tests)
+  add_executable(native-keyboard-tests tests/keyboard.cpp)
+  target_link_libraries(native-keyboard-tests PRIVATE nativetv_tv_services)
+  target_compile_options(native-keyboard-tests PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME native-keyboard COMMAND native-keyboard-tests)
   add_executable(native-screensaver-policy-tests tests/screensaver_policy.cpp)
   target_link_libraries(native-screensaver-policy-tests PRIVATE nativetv_tv_services)
   target_compile_options(native-screensaver-policy-tests PRIVATE -Wall -Wextra -Werror)
@@ -717,6 +753,10 @@ if(BUILD_TESTING)
   add_test(NAME native-tvwebctl COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/tvwebctl_test.sh
            ${CMAKE_CURRENT_SOURCE_DIR}/lifecycle/tvwebctl)
   set_tests_properties(native-tvwebctl PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240 RUN_SERIAL TRUE)
+  # tvwebctl's systemd scope, against stand-in systemd-run and start-stop-daemon; runs anywhere.
+  add_test(NAME native-tvwebctl-scope COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/tvwebctl_scope_test.sh
+           ${CMAKE_CURRENT_SOURCE_DIR}/lifecycle/tvwebctl)
+  set_tests_properties(native-tvwebctl-scope PROPERTIES TIMEOUT 60)
   add_executable(native-services-keeper-tests tests/services_keeper.cpp)
   target_link_libraries(native-services-keeper-tests PRIVATE nativetv_daemon)
   target_compile_options(native-services-keeper-tests PRIVATE -Wall -Wextra -Werror)
@@ -747,6 +787,13 @@ if(BUILD_TESTING)
     NATIVETV_FAKE_LUNA_SEND="$<TARGET_FILE:native-fake-luna-send>")
   add_dependencies(native-screen-time-runtime-tests native-fake-luna-send)
   add_test(NAME native-screen-time-runtime COMMAND native-screen-time-runtime-tests)
+  add_executable(native-volume-ceiling-runtime-tests tests/volume_ceiling_enforcer.cpp)
+  target_link_libraries(native-volume-ceiling-runtime-tests PRIVATE nativetv_daemon)
+  target_compile_options(native-volume-ceiling-runtime-tests PRIVATE -Wall -Wextra -Werror)
+  target_compile_definitions(native-volume-ceiling-runtime-tests PRIVATE
+    NATIVETV_FAKE_LUNA_SEND="$<TARGET_FILE:native-fake-luna-send>")
+  add_dependencies(native-volume-ceiling-runtime-tests native-fake-luna-send)
+  add_test(NAME native-volume-ceiling-runtime COMMAND native-volume-ceiling-runtime-tests)
   add_executable(native-mqtt-tls-probe tests/mqtt_tls_probe.cpp)
   target_link_libraries(native-mqtt-tls-probe PRIVATE nativetv_daemon)
   target_compile_options(native-mqtt-tls-probe PRIVATE -Wall -Wextra -Werror)
@@ -780,13 +827,15 @@ if(BUILD_TESTING)
   add_test(NAME native-mqtt-tls COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/mqtt_tls_fixture.py"
     "$<TARGET_FILE:native-mqtt-tls-probe>" "${OPENSSL_EXECUTABLE}")
-  add_test(NAME native-process-contract COMMAND "${NODE_EXECUTABLE}"
+  add_test(NAME native-process-contract COMMAND ${NODE_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/process-contract.js" "$<TARGET_FILE:nativetv-service>")
   # The dashboard's scripts and the boot hook, run on the host.
-  add_test(NAME native-ui-suites COMMAND "${NODE_EXECUTABLE}"
+  add_test(NAME native-ui-suites COMMAND ${NODE_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/run.js")
-  add_test(NAME native-service-port COMMAND "${NODE_EXECUTABLE}"
+  add_test(NAME native-service-port COMMAND ${NODE_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/service-port.js" "$<TARGET_FILE:nativetv-service>")
+  set_tests_properties(native-mqtt-tls native-process-contract native-ui-suites native-service-port
+    PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME native-service-stuck-child-reaper COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/stuck_child_reaper_runtime.py"
     "$<TARGET_FILE:nativetv-service>")
@@ -831,8 +880,8 @@ if(NATIVETV_BUILD_CLIENT)
   add_library(nanosvg STATIC third_party/nanosvg/implementation.cpp)
   target_include_directories(nanosvg PUBLIC third_party/nanosvg)
   add_library(nativetv_presentation
-    src/ui/scene.cpp src/ui/kit/components.cpp src/ui/kit/widgets.cpp src/ui/kit/gallery.cpp
-    src/ui/kit/ambience.cpp
+    src/ui/scene.cpp src/ui/kit/palette.cpp src/ui/kit/components.cpp src/ui/kit/widgets.cpp
+    src/ui/kit/gallery.cpp src/ui/kit/ambience.cpp
     src/ui/application.cpp src/ui/navigation.cpp src/ui/input.cpp
     src/ui/menu_controller.cpp src/ui/data_controller.cpp
     src/ui/home_view.cpp src/ui/home_bar.cpp src/ui/home_styles.cpp src/ui/menu_view.cpp
@@ -844,6 +893,7 @@ if(NATIVETV_BUILD_CLIENT)
     src/ui/settings_screen.cpp src/ui/catalog_screen.cpp
     src/ui/kit/overlay.cpp src/ui/quick_screen.cpp src/ui/profiles_screen.cpp
     src/ui/details_screen.cpp src/ui/editor_screen.cpp src/ui/pin_screen.cpp
+    src/ui/theme_screen.cpp
     src/ui/wallpaper_screen.cpp src/ui/youtube_screen.cpp src/ui/app_bar_screen.cpp src/ui/saver_screen.cpp)
   target_link_libraries(nativetv_presentation PUBLIC nativetv_models nativetv_motion nativetv_say qrcodegen)
   target_compile_options(nativetv_presentation PRIVATE -Wall -Wextra -Werror)
@@ -913,6 +963,10 @@ if(NATIVETV_BUILD_CLIENT)
     target_link_libraries(native-overlay-screen-tests PRIVATE nativetv_presentation)
     target_compile_options(native-overlay-screen-tests PRIVATE -Wall -Wextra -Werror)
     add_test(NAME native-overlay-screens COMMAND native-overlay-screen-tests)
+    add_executable(native-theme-screen-tests tests/theme_screen.cpp)
+    target_link_libraries(native-theme-screen-tests PRIVATE nativetv_presentation)
+    target_compile_options(native-theme-screen-tests PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME native-theme-screen COMMAND native-theme-screen-tests)
     add_executable(native-navigation-walk-tests tests/navigation_walk.cpp)
     target_link_libraries(native-navigation-walk-tests PRIVATE nativetv_presentation)
     target_compile_definitions(native-navigation-walk-tests PRIVATE NATIVETV_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
@@ -1013,8 +1067,11 @@ if(NATIVETV_BUILD_CLIENT)
     # These run the client itself; they skip when the machine has no GL to give it.
     add_test(NAME native-client-platform COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/client_platform.py" "$<TARGET_FILE:nativetv-tv>")
     add_test(NAME native-golden-compare COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/test_golden.py")
+    add_test(NAME native-oled-budget COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/oled_budget.py")
     add_test(NAME native-golden COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/golden.py" check --client "$<TARGET_FILE:nativetv-tv>")
-    set_tests_properties(native-golden PROPERTIES SKIP_RETURN_CODE 77)
+    # 188 s of the 465 s test phase on a 4-core CI runner under the sanitizers. CTest starts the
+    # costliest tests first, so this one runs beside the others instead of alone at the end.
+    set_tests_properties(native-golden PROPERTIES SKIP_RETURN_CODE 77 COST 200)
     # The end-to-end cases need a real TV (NATIVETV_TV_HOST); without one this entry skips, visibly.
     add_test(NAME native-e2e-runner COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/test_runner.py")
     add_test(NAME native-e2e-tv COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/run.py" --all)

@@ -216,12 +216,16 @@ void Application::active(bool value) {
     dirty_ = true;
 }
 bool Application::update(uint32_t now) {
+    home::setAppsPage(!state_.home.tabs.empty() && state_.home.tab < state_.home.tabs.size() &&
+                      state_.home.tabs[state_.home.tab].key == "apps"); // fork: home_layout.hpp
     now_ = now;
     if (!active_)
         return false;
     if (state_.screen == Screen::Splash)
         return true;
     clock_.tick();
+    if (shownTheme_ != kit::themeId())
+        themeChanged();
     bool moved = motion_.update(clock_);
     keepAtmosphere();
     updateWallpaperTransition();
@@ -466,7 +470,10 @@ void Application::resolvePictures() {
                      : wide ? 900
                             : pictureTexels(node.rect.h, headroom);
         ImageView view = pictures_->view(node.value, width, height,
-                                         node.contain ? ImageFit::Contain : ImageFit::Cover, now);
+                                         node.extend    ? ImageFit::Extend
+                                         : node.contain ? ImageFit::Contain
+                                                        : ImageFit::Cover,
+                                         now);
         node.value.clear();
         if (view.texture) {
             node.texture = view.texture;
@@ -557,6 +564,8 @@ void Application::homeVideoTick() {
     videoAskedAt_ = now_;
 }
 void Application::buildFrame() {
+    home::setAppsPage(!state_.home.tabs.empty() && state_.home.tab < state_.home.tabs.size() &&
+                      state_.home.tabs[state_.home.tab].key == "apps"); // fork: home_layout.hpp
     // Fork: Home's style (Home settings > Appearance), a choice still being saved already counts.
     // Home's rows depend on it (Ribbon keeps only the apps), so a change rebuilds them.
     // A style being previewed in Home settings > Appearance stands in for the chosen one.
@@ -608,6 +617,14 @@ void Application::buildFrame() {
         scene.background = kit::color::ink;
         return;
     }
+    // A theme with drift moves everything it draws, pointer hits included, by a few pixels as the
+    // minutes pass; the idle veil stays put so it still covers the whole screen.
+    const kit::geometry::Drift drift =
+        kit::geometry::driftAt(state_.hour * 60 + state_.minute, kit::look::driftX, kit::look::driftY);
+    const bool drifting = drift.x != 0 || drift.y != 0;
+    const size_t hitsBefore = scene.hits.size();
+    if (drifting)
+        scene.pushTransform(Transform::translate(drift.x, drift.y));
     if (screen_) {
         scene.background = kit::color::ink;
         const bool ownWall = screen_->paintsWall();
@@ -645,6 +662,13 @@ void Application::buildFrame() {
                           kit::type::title, kit::color::onSurface);
         scene.popTransform();
         scene.popOpacity();
+    }
+    if (drifting) {
+        scene.popTransform();
+        for (size_t i = hitsBefore; i < scene.hits.size(); ++i) {
+            scene.hits[i].rect.x += drift.x;
+            scene.hits[i].rect.y += drift.y;
+        }
     }
     drawIdleDim(paint);
 }
@@ -719,7 +743,10 @@ Json Application::snapshot() const {
         value.set("nav", Json::numeric(home.nav));
         value.set("arranging", Json::flag(home.arranging));
         value.set("editing", Json::flag(home.editing));
-        value.set("editHide", Json::flag(home.editHide));
+        value.set("appMenu", Json::flag(home.appMenu));
+        value.set("appMenuItem", Json::text(home.appMenu && home.appMenuItem < home.appMenuItems.size()
+                                                ? home.appMenuItems[home.appMenuItem]
+                                                : ""));
         value.set("focusCard", Json::text(home.row < home.rows.size() &&
                                                   home.column < home.rows[home.row].cards.size()
                                               ? home.rows[home.row].cards[home.column].id

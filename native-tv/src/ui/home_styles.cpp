@@ -294,7 +294,7 @@ void drawRail(kit::Paint paint, const Frame &frame) {
     scene.pushClip({home::kRailWidth, 128, kit::canvas::width - home::kRailWidth, kit::canvas::height - 128});
     for (size_t r = 0; r < home.rows.size(); ++r) {
         const CardRow &row = home.rows[r];
-        const float labelY = home::kRailTop + kit::layout::rowPitch * static_cast<float>(r) + stack;
+        const float labelY = home::kRailTop + kit::look::rowPitch * static_cast<float>(r) + stack;
         if (labelY > kit::canvas::height + 40 || labelY + 300 < 100)
             continue;
         const float dim = clamp01(static_cast<float>(motion.value(home::id("rd", r))));

@@ -8,13 +8,16 @@
 #include "daemon/app_tile_manager.hpp"
 #include "daemon/backup_restore.hpp"
 #include "core/json.hpp"
+#include "core/themes.hpp"
 #include "daemon/child_process.hpp"
 #include "daemon/devtools_firewall.hpp"
 #include "daemon/event_loop.hpp"
 #include "daemon/home_screen_manager.hpp"
 #include "daemon/home_restore_manager.hpp"
 #include "daemon/home_takeover_lifecycle.hpp"
+#include "daemon/home_takeover_stager.hpp"
 #include "daemon/install_jobs.hpp"
+#include "daemon/release_update_steps.hpp"
 #include "daemon/screensaver_control.hpp"
 #include "daemon/home_orchestrator.hpp"
 #include "daemon/home_probe_gate.hpp"
@@ -35,12 +38,15 @@
 #include "daemon/logger.hpp"
 #include "daemon/mqtt_setup.hpp"
 #include "daemon/screen_time_enforcer.hpp"
+#include "daemon/volume_ceiling_enforcer.hpp"
 #include "daemon/state_subscriptions.hpp"
 #include "domain/names.hpp"
 #include "domain/say.hpp"
+#include "domain/say_translation.hpp"
 #include "service/hdmi_inputs.hpp"
 #include "service/ntp.hpp"
 #include "service/release_check.hpp"
+#include "service/release_update.hpp"
 #include "service/kernel_files.hpp"
 #include "service/app_icons.hpp"
 #include "service/app_ids.hpp"
@@ -61,7 +67,9 @@
 #include "service/config_settings.hpp"
 #include "service/remote_input.hpp"
 #include "service/remote_keys.hpp"
+#include "service/keyboard.hpp"
 #include "service/screen_time.hpp"
+#include "service/volume_ceiling.hpp"
 #include "service/oled_care.hpp"
 #include "service/privacy_consent.hpp"
 #include "service/privacy_service.hpp"
@@ -238,7 +246,7 @@ int unlinkJsonFile(const std::string &path) {
 bool readSetupPayload(HttpExchange &exchange, Json &payload,
                       size_t maximumBytes = 1024) {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress)) {
+    if (!loopbackRequest(request)) {
         sendSetupError(exchange, 403, "TV-local setup action required", true);
         return false;
     }
@@ -380,7 +388,8 @@ bool adminRoute(const HttpRequest &request) {
 
 bool adminControlAction(const std::string &action) {
     return action == "reboot" || action == "powerOff" || action == "setDashboardPort" ||
-           action == "setNetworkDebuggerAllowed";
+           action == "setNetworkDebuggerAllowed" || action == "installRelease" ||
+           action == "tvAppInstall" || action == "tvAppRemove";
 }
 
 void sendAdminJson(HttpExchange &exchange, int status, const Json &body,
@@ -393,12 +402,12 @@ void sendAdminJson(HttpExchange &exchange, int status, const Json &body,
 }
 
 // A small JSON body from any client, which an admin route takes (readSetupPayload is the TV's own).
-bool readAdminPayload(HttpExchange &exchange, Json &payload) {
+bool readAdminPayload(HttpExchange &exchange, Json &payload, size_t maximumBytes = 256) {
     if (!setupJsonContentType(exchange.request())) {
         sendSetupError(exchange, 415, "Content-Type must be application/json");
         return false;
     }
-    if (!exchange.setBodyLimit(256)) {
+    if (!exchange.setBodyLimit(maximumBytes)) {
         sendSetupError(exchange, 413, "request body too large", true);
         return false;
     }
@@ -565,33 +574,6 @@ bool sameOriginRequest(const HttpRequest &request) {
     else if (origin.compare(0, 8, "https://") == 0)
         origin.erase(0, 8);
     return origin == request.header("host");
-}
-
-std::string normalizedHostName(const std::string &header) {
-    std::string host = header;
-    if (!host.empty() && host[0] == '[') {
-        const size_t closing = host.find(']');
-        if (closing == std::string::npos)
-            return std::string();
-        const std::string suffix = host.substr(closing + 1);
-        if (!suffix.empty() && suffix[0] != ':')
-            return std::string();
-        for (size_t index = 1; index < suffix.size(); ++index) {
-            if (!std::isdigit(static_cast<unsigned char>(suffix[index])))
-                return std::string();
-        }
-        host = host.substr(1, closing - 1);
-    } else {
-        const size_t colon = host.rfind(':');
-        if (colon != std::string::npos && host.find(':') == colon)
-            host.erase(colon);
-    }
-    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char character) {
-        return static_cast<char>(std::tolower(character));
-    });
-    if (!host.empty() && host.back() == '.')
-        host.pop_back();
-    return host;
 }
 
 bool isIpLiteral(const std::string &host) {
@@ -776,6 +758,11 @@ bool setupTruthy(const Json &value) {
     if (value.isString())
         return !value.string().empty();
     return value.isArray() || value.isObject();
+}
+
+// MQTT is on with a broker named: Home Assistant can receive what the remote's keys do.
+bool mqttIsOn(const Json &document) {
+    return setupTruthy(document["mqtt"]["enabled"]) && setupTruthy(document["mqtt"]["host"]);
 }
 
 int queryHexValue(char value) {
@@ -1030,7 +1017,7 @@ bool setNetworkAccess(HttpExchange &exchange, const ServerConfig &config,
 
     std::string saveError;
     if (!ConfigStore(configPath).setNetworkOpen(open, &saveError)) {
-        sendSetupError(exchange, 500, "could not save the setting");
+        sendSetupError(exchange, 500, say::msg("srv.saveSettingFailed.plain", "could not save the setting"));
         return true;
     }
     if (!proxy.requestNodeRestart(false, status, body, error)) {
@@ -1256,10 +1243,11 @@ bool isSetupDemo(const ServerConfig &config, const HttpRequest &request) {
 
 bool setupRead(HttpExchange &exchange, const ServerConfig &config, const std::string &dataRoot,
                LunaClient &luna, const HttpProxy &proxy,
-               const std::string &nativeHandoffUrl, const std::string &model) {
+               const std::string &nativeHandoffUrl, const std::string &model,
+               const std::string &tvTheme, const std::string &version) {
     const HttpRequest &request = exchange.request();
     const bool demo = isSetupDemo(config, request);
-    if (!isLoopbackPeer(request.remoteAddress) && !demo) {
+    if (!loopbackRequest(request) && !demo) {
         sendSetupError(exchange, 403, "only from the TV itself", true);
         return true;
     }
@@ -1294,6 +1282,10 @@ bool setupRead(HttpExchange &exchange, const ServerConfig &config, const std::st
     state.set("hostname", context["hostname"]);
     // What the TV is: the first setup step names it after the series.
     state.set("model", Json::text(model));
+    // The TV theme, for the row in Settings.
+    state.set("tvTheme", Json::text(tvTheme));
+    // The version the dashboard's footer shows, for the Version row in Settings.
+    state.set("version", Json::text(version));
 
     const Json mqtt = config.document["mqtt"];
     Json homeAssistant = Json::object();
@@ -1516,7 +1508,7 @@ bool savePhoneMqttSettings(HttpExchange &exchange, const std::string &configPath
     }
 
     if (!ConfigStore(configPath).setMqttSetup(mqtt, device, &error)) {
-        sendSetupError(exchange, 500, "could not save the settings");
+        sendSetupError(exchange, 500, say::msg("srv.saveSettingsFailed", "could not save the settings"));
         return true;
     }
     consumeCode = true;
@@ -1670,67 +1662,11 @@ bool containsJavascriptSuffix(const std::string &path) {
     return path.size() >= 3 && path.compare(path.size() - 3, 3, ".js") == 0;
 }
 
-Json stampHomeRecentHistoryFile(HomeRecentHistoryState &history,
-                                const std::string &row, const std::string &id,
-                                int64_t timestamp) {
-    std::lock_guard<std::mutex> lock(history.mutex);
-    JsonFile file(history.path, 512 * 1024);
-    const JsonFileResult stored = file.load();
-    if (!stored.error.empty() && !stored.found)
-        return stored.value.isObject() ? stored.value : Json::object();
-    const Json current = stored.found ? stored.value : Json::object();
-    const Json recent = service::stampHomeRecentHistory(current, row, id, timestamp);
-    std::string error;
-    if (!file.save(recent, &error)) return current;
-    return recent;
-}
-
-void clearHomeRecentHistoryRows(HomeRecentHistoryState &history,
-                                const Json &rows) {
-    if (!rows.isArray() || rows.size() == 0) return;
-    std::lock_guard<std::mutex> lock(history.mutex);
-    JsonFile file(history.path, 512 * 1024);
-    const JsonFileResult stored = file.load();
-    if (!stored.error.empty() && !stored.found) return;
-    const Json current = stored.found ? stored.value : Json::object();
-    const Json cleared = service::mergeHomeRecentHistory(
-        current, Json::object(), rows);
-    std::string error;
-    (void)file.save(cleared, &error);
-}
-
 bool homeReservedApp(const std::string &appId) {
     return appId.empty() || appId == "com.tvweb.home" ||
            appId == kHomeClientApp || appId == "com.webos.app.home";
 }
 
-bool homeInputApp(const std::string &appId) {
-    if (appId == "com.webos.app.livetv") return true;
-    const char *prefixes[] = {"com.webos.app.hdmi", "com.webos.app.av",
-                              "com.webos.app.comp"};
-    for (const char *prefix : prefixes) {
-        const std::string value(prefix);
-        if (appId.size() == value.size() + 1 &&
-            appId.compare(0, value.size(), value) == 0 &&
-            appId[value.size()] >= '0' && appId[value.size()] <= '9')
-            return true;
-    }
-    return false;
-}
-
-std::string homeDeviceRecentId(const std::string &appId) {
-    static const std::string prefix = "com.webos.app.hdmi";
-    if (appId.size() != prefix.size() + 1 ||
-        appId.compare(0, prefix.size(), prefix) != 0 ||
-        appId[prefix.size()] < '0' || appId[prefix.size()] > '9')
-        return std::string();
-    return "hdmi" + appId.substr(prefix.size());
-}
-
-int64_t homeNowMilliseconds() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
 } // namespace
 
 HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::string dataRoot,
@@ -1752,7 +1688,8 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
                              service::AppCatalogFetcher appCatalogFetcher,
                              service::AppPackageDownload appPackageFetcher,
                              HomeTakeoverLifecycleManager *homeTakeoverLifecycleManager,
-                             EventLoop *eventLoop)
+                             EventLoop *eventLoop,
+                             VolumeCeilingEnforcer *volumeCeilingEnforcer)
     : config_(std::move(config)), screenTimeSettings_(config_.document["screenTime"]),
       version_(std::move(version)), appCatalogRepos_(config_.document["apps"]["repos"]),
       appCatalog_(version_, std::move(appCatalogFetcher)),
@@ -1781,6 +1718,7 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
       samRescanManager_(samRescanManager),
       appTileManager_(appTileManager),
       eventLoop_(eventLoop),
+      volumeCeilingEnforcer_(volumeCeilingEnforcer),
       assetsRoot_(assetsRoot), staticAssets_(std::move(assetsRoot), version_),
       procRoot_(std::move(procRoot)),
       systemRoot_(std::move(systemRoot)), cpuWindowMs_(cpuWindowMs) {
@@ -1824,20 +1762,12 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
     homeNowState_.reset(new HomeNowTrackingState());
     homeRecentHistoryState_.reset(new HomeRecentHistoryState());
     homeRecentHistoryState_->path = dataFilePath(dataRoot_, "home-recent.json");
-    homeTileInputState_.reset(new HomeTileInputState());
     homeEscapeActive_.reset(new std::atomic<bool>(false));
     homeEscapeReturnPending_.reset(new std::atomic<bool>(false));
     if (stateSubscriptions_) {
         const std::weak_ptr<HomeNowTrackingState> weakNowState = homeNowState_;
-        const std::shared_ptr<HomeRecentHistoryState> recentState =
-            homeRecentHistoryState_;
-        const std::shared_ptr<HomeTileInputState> tileState =
-            homeTileInputState_;
-        const std::string homeConfigPath = dataFilePath(dataRoot_, "home.json");
-        LunaClient *const luna = &luna_;
         stateSubscriptions_->cache().onChange(
-            [this, weakNowState, recentState, tileState,
-             homeConfigPath, luna](const state::Event &event) {
+            [this, weakNowState](const state::Event &event) {
             if (event.group != "application" || event.key != "app_id" ||
                 !event.value.isString())
                 return;
@@ -1847,73 +1777,13 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
                 queueHomeForegroundReturn(appId);
             const std::shared_ptr<HomeNowTrackingState> nowState = weakNowState.lock();
             if (!nowState) return;
-            std::string previousAppId;
             {
                 std::lock_guard<std::mutex> lock(nowState->mutex);
-                previousAppId = nowState->observedAppId;
                 nowState->observedAppId = appId;
                 if (!homeReservedApp(appId)) {
                     nowState->appId = appId;
                     nowState->since = event.sourceTime;
                 }
-            }
-
-            std::string row;
-            std::string id;
-            const std::string deviceId = homeDeviceRecentId(appId);
-            if (!homeReservedApp(appId) && !deviceId.empty()) {
-                row = "dev";
-                id = deviceId;
-            } else if (!homeReservedApp(appId) && !homeInputApp(appId)) {
-                row = "app";
-                id = appId;
-            }
-            const bool leftLiveTv = previousAppId == "com.webos.app.livetv" &&
-                                    appId != "com.webos.app.livetv";
-            if (row.empty() && !leftLiveTv) return;
-
-            std::ifstream homeFile(homeConfigPath.c_str(),
-                                   std::ios::in | std::ios::binary);
-            std::string homeContents;
-            if (homeFile) {
-                const size_t maximumBytes = 8 * 1024 * 1024;
-                char buffer[4096];
-                while (homeFile) {
-                    homeFile.read(buffer, sizeof(buffer));
-                    const std::streamsize count = homeFile.gcount();
-                    if (count <= 0) break;
-                    if (homeContents.size() + static_cast<size_t>(count) > maximumBytes) {
-                        homeContents.clear();
-                        break;
-                    }
-                    homeContents.append(buffer, static_cast<size_t>(count));
-                }
-            }
-            const Json home = service::normalizeHomeDocument(
-                homeContents.empty() ? Json() : Json::parse(homeContents));
-            if (!home["enabled"].boolean()) return;
-            bool fromTile = false;
-            if (row == "dev") {
-                std::lock_guard<std::mutex> tileLock(tileState->mutex);
-                fromTile = tileState->appId == appId &&
-                           service::homeTileInputFresh(homeNowMilliseconds(),
-                                                       tileState->at);
-                tileState->appId.clear();
-                tileState->at = 0;
-            }
-            if (!fromTile && !row.empty() &&
-                home["sort"][row].string() == "recent")
-                (void)stampHomeRecentHistoryFile(*recentState, row, id,
-                                                 event.sourceTime);
-            if (leftLiveTv && home["sort"]["ch"].string() == "recent") {
-                (void)luna->call(
-                    "com.webos.service.utp.boot/getLastChannelId", Json::object(),
-                    [recentState](const LunaReply &reply) {
-                        const std::string channelId = reply.response["channelId"].string();
-                        if (!channelId.empty())
-                            (void)stampHomeRecentHistoryFile(
-                                *recentState, "ch", channelId, homeNowMilliseconds());
-                    });
             }
         });
     }
@@ -2358,10 +2228,31 @@ void HttpFrontDoor::sendScreensaverList(HttpExchange &exchange) const {
         screensaverManager_->state(config_.allowControl, allowedAnyway));
     // What LG's own menu sets for the screen saver, such as when it starts; a TV that reports none leaves it empty.
     const Json settingsData = collectLgSettingsData({"screensaver"});
-    response.set("lgSettings", service::lgSettingsResponse(
+    response.set("lgSettings", screensaverTimerRows(service::lgSettingsResponse(
         {"screensaver"}, settingsData["settings"], settingsData["descriptions"],
-        settingsData["dimensions"], Json::object())["rows"]);
+        settingsData["dimensions"], Json::object())["rows"]));
     sendMetricsJson(exchange, response.dump());
+}
+
+Json HttpFrontDoor::screensaverTimerRows(const Json &rows) const {
+    if (!screenTimeEnforcer_ || !screenTimeEnforcer_->idleScreensaverAvailable()) return rows;
+    return service::withShortScreenSaverChoices(rows, service::shortScreenSaverMinutes(
+        currentConfigDocument()["screensaverIdleMinutes"]));
+}
+
+std::string HttpFrontDoor::saveIdleScreensaverMinutes(int minutes) const {
+    const Json previous = currentConfigDocument()["screensaverIdleMinutes"];
+    Json change = Json::object();
+    change.set("screensaverIdleMinutes", minutes ? Json::numeric(minutes) : Json());
+    std::string error;
+    if (!ConfigStore(configPath_).setTopLevel(change, &error)) return error;
+    if (screenTimeEnforcer_ && !screenTimeEnforcer_->setIdleScreensaverMinutes(minutes)) {
+        change.set("screensaverIdleMinutes", previous);
+        if (!ConfigStore(configPath_).setTopLevel(change, &error) && logger_)
+            logger_->error("screensaver: could not restore the previous idle setting: " + error);
+        return say::msg("srv.saver.idleUnavailable", "Native Tv could not start the idle screen saver timer");
+    }
+    return std::string();
 }
 
 void HttpFrontDoor::setStatusProviders(std::function<Json()> ntp,
@@ -2411,6 +2302,27 @@ Json HttpFrontDoor::currentConfigDocument() const {
     return config_.document;
 }
 
+std::string HttpFrontDoor::tvThemeId(const Json &document) {
+    const Json value = document["tvTheme"]["id"];
+    return value.isString() && findTheme(value.string()) ? value.string()
+                                                          : std::string(kDefaultTheme);
+}
+
+bool HttpFrontDoor::suggestTvTheme(const Json &document) const {
+    if (document["tvTheme"]["suggested"].boolean() || tvThemeId(document) != kDefaultTheme)
+        return false;
+    // The same three signs the OLED Care tab goes by, without asking the TV again: a panel set in
+    // the config, the panel type marker, then the model the stats collector has already read.
+    const Json forced = service::javascriptTruthy(document["panel"]) ? document["panel"]
+                                                                     : document["device"]["panel"];
+    if (service::javascriptTruthy(forced))
+        return service::oledModel(service::javascriptString(forced));
+    if (service::hasOledPanelTypeMarker(systemRoot_))
+        return true;
+    const std::string model = statsCollector() ? statsCollector()->deviceModel() : std::string();
+    return service::oledModel(model) || service::hasOledPanelRecords(systemRoot_);
+}
+
 // The shared server-status response: the Server tab's switches and the
 // daemon's own vitals. Node assembled the same document from its modules.
 Json HttpFrontDoor::serverStatus() const {
@@ -2418,6 +2330,16 @@ Json HttpFrontDoor::serverStatus() const {
     Json status = Json::object();
     status.set("ok", Json::flag(true));
     status.set("writable", Json::flag(config_.allowControl));
+    status.set("tvTheme", Json::text(tvThemeId(document)));
+    Json themeChoices = Json::array();
+    for (const ThemeChoice &choice : kThemeChoices) {
+        Json item = Json::object();
+        item.set("id", Json::text(choice.id));
+        item.set("name", Json::text(choice.name));
+        item.set("summary", Json::text(choice.summary));
+        themeChoices.add(item);
+    }
+    status.set("tvThemes", themeChoices);
 
     service::AdBlockStore fallbackStore(dataRoot_, systemRoot_);
     const service::AdBlockStore &adBlockStore = adBlockManager_
@@ -2470,7 +2392,9 @@ Json HttpFrontDoor::serverStatus() const {
     status.set("backupDaily", backupDaily);
     status.set("ntp", ntpStatus_ ? ntpStatus_() : Json());
     // Named release: /api/update is this very response, from before releases were checked for.
-    status.set("release", releaseChecker_ ? releaseChecker_->status() : Json());
+    Json release = releaseChecker_ ? releaseChecker_->status() : Json();
+    if (release.isObject()) release.set("update", releaseUpdate()->status());
+    status.set("release", release);
     status.set("releaseCheck", Json::flag(document["update"]["check"].isBoolean() &&
                                           document["update"]["check"].boolean()));
 
@@ -2570,6 +2494,16 @@ bool HttpFrontDoor::serverSettingControl(const std::string &action, const Json &
         patch.set("enabled", Json::flag(on));
         return saveSection("prometheus", patch) ? answer() : true;
     }
+    if (action == "setTvTheme" || action == "dismissTvThemeSuggestion") {
+        if (action == "setTvTheme") {
+            if (!value.isString() || !findTheme(value.string()))
+                return fail(say::msg("srv.tvTheme.unknown", "That theme does not exist"));
+            patch.set("id", value);
+        }
+        // Choosing a theme, or saying no thanks, ends the one-time suggestion for good.
+        patch.set("suggested", Json::flag(true));
+        return saveSection("tvTheme", patch) ? answer() : true;
+    }
     if (action == "setReleaseCheck") {
         // "update" is the key backups already carry for it.
         patch.set("check", Json::flag(on));
@@ -2579,6 +2513,29 @@ bool HttpFrontDoor::serverSettingControl(const std::string &action, const Json &
         if (!releaseChecker_) return fail("no release check configured");
         std::string error;
         (void)releaseChecker_->check(error); // a failure is shown by the status, with the reason
+        return answer();
+    }
+    if (action == "installRelease") {
+        // The dashboard names the version it asked the owner to confirm; it is installed only
+        // while it is still the release the last check found.
+        service::ReleaseOffer offer;
+        std::string error;
+        if (!releaseChecker_ || !releaseChecker_->newerOffer(offer) ||
+            !value.isString() || value.string() != offer.version)
+            return fail(say::msg("srv.update.notOffered",
+                                 "that release is not the latest one found; check for updates again"));
+        // An app install in flight, or one being uploaded, is not cut off by the restart.
+        bool installBusy = appInstallUploadReservation_.held();
+        {
+            std::lock_guard<std::mutex> lock(installJobMutex_);
+            installBusy = installBusy ||
+                          (appInstallSnapshotReady_ && appInstallSnapshotWorking(appInstallSnapshot_));
+        }
+        if (installBusy)
+            return fail(say::msg("srv.update.installBusy",
+                                 "an app install is in progress; update Native Tv when it has finished"));
+        if (!releaseUpdate()->start(offer, error)) return fail(error);
+        if (logger_) logger_->info("update: installing release " + offer.version);
         return answer();
     }
     if (action == "setTmdbKey") {
@@ -2802,6 +2759,7 @@ bool HttpFrontDoor::serverSettingControl(const std::string &action, const Json &
                 request.uri = "/api/services/toggle";
                 request.version = "1.1";
                 request.remoteAddress = "127.0.0.1";
+                request.headers.push_back({"Host", "127.0.0.1"});
                 request.contentLength = static_cast<long long>(toggleBody.size());
                 request.headers.push_back({"Content-Type", "application/json"});
                 HttpExchange toggleExchange(std::move(request), toggleBody);
@@ -2858,6 +2816,10 @@ bool HttpFrontDoor::restartServer(unsigned delayMs, std::string &error) const {
                              "an install is in progress; restart when it has finished");
             return false;
         }
+    }
+    if (releaseUpdate()->working()) {
+        error = say::msg("srv.restart.update", "Native Tv is being updated; it restarts itself when that is done");
+        return false;
     }
     const std::string control = dataFilePath(dataRoot_, "tvwebctl");
     if (access(control.c_str(), F_OK) != 0) {
@@ -2996,6 +2958,9 @@ StatsCollector *HttpFrontDoor::statsCollector() const {
         deps.liveGroup = [this](const std::string &group) {
             return stateSubscriptions_ && stateSubscriptions_->isLive(group);
         };
+        deps.liveReply = [this](const std::string &uri) {
+            return stateSubscriptions_ ? stateSubscriptions_->liveReply(uri) : Json();
+        };
         deps.config = [this]() { return currentConfigDocument(); };
         deps.systemRoot = systemRoot_;
         deps.version = displayVersion();
@@ -3076,6 +3041,9 @@ StatsCollector *HttpFrontDoor::statsCollector() const {
             Json cached;
             service::OledCareSources cachedSources;
             std::chrono::steady_clock::time_point cachedAt;
+            // When the panel hours were last read; they are kept longer than the rest.
+            std::chrono::steady_clock::time_point hoursAt;
+            unsigned long long writesSeen = 0;
         };
         const std::shared_ptr<OledStatsState> oledState = std::make_shared<OledStatsState>();
         deps.isOled = [this, oledState]() {
@@ -3111,9 +3079,18 @@ StatsCollector *HttpFrontDoor::statsCollector() const {
         deps.oledStats = [this, oledState](const Json &pictureSettings, const Json &) {
             std::lock_guard<std::mutex> lock(oledState->mutex);
             const auto now = std::chrono::steady_clock::now();
-            const bool fresh = oledState->cached.valid() && now - oledState->cachedAt < std::chrono::seconds(30);
+            // The refresher status and the GSR and TPC switches change when the owner runs or
+            // sets them, from the dashboard (a write, which reads them again at once) or LG's
+            // service menu, so they are kept 2 minutes. The panel hours count whole hours and
+            // are kept 5. At 30 s for all, a dashboard polling every 10 s made 8 luna-sends a
+            // minute for these alone.
+            const unsigned long long writes = statsWrites_.load(std::memory_order_acquire);
+            const bool fresh = oledState->cached.valid() && oledState->writesSeen == writes &&
+                               now - oledState->cachedAt < std::chrono::minutes(2);
+            const bool hoursFresh = oledState->hoursAt != std::chrono::steady_clock::time_point() &&
+                                    now - oledState->hoursAt < std::chrono::minutes(5);
             if (fresh) {
-                // Inside the 30 s the Luna reads stand; the picture settings and
+                // Inside the 2 minutes the Luna reads stand; the picture settings and
                 // the compensation state, which are cheap, are brought up to date.
                 // Copies throughout: a Json is a handle, and the answer that holds
                 // the last one may be on its way out on another thread.
@@ -3132,22 +3109,31 @@ StatsCollector *HttpFrontDoor::statsCollector() const {
             sources.systemRoot = systemRoot_;
             sources.isOled = true;
             sources.pictureSettings = pictureSettings;
-            Json propertiesRequest = Json::object();
-            Json propertyKeys = Json::array();
-            propertyKeys.add(Json::text("panelUsageTime"));
-            propertyKeys.add(Json::text("lastCompensationTimestamp"));
-            propertiesRequest.set("keys", propertyKeys);
-            LunaReply propertiesReply;
-            if (waitForLuna(luna_, "com.webos.service.tv.systemproperty/getSystemProperties",
-                            propertiesRequest, propertiesReply))
-                sources.systemProperties = propertiesReply.response;
-            if (!service::javascriptTruthy(sources.systemProperties["panelUsageTime"])) {
-                Json request = Json::object();
-                request.set("subscribe", Json::flag(false));
-                LunaReply panelReply;
-                if (waitForLuna(luna_, "com.webos.service.panelcontroller/getPanelUsageTime",
-                                request, panelReply))
-                    sources.panelController = panelReply.response;
+            if (hoursFresh) {
+                sources.systemProperties = oledState->cachedSources.systemProperties;
+                sources.panelController = oledState->cachedSources.panelController;
+            } else {
+                Json propertiesRequest = Json::object();
+                Json propertyKeys = Json::array();
+                propertyKeys.add(Json::text("panelUsageTime"));
+                propertyKeys.add(Json::text("lastCompensationTimestamp"));
+                propertiesRequest.set("keys", propertyKeys);
+                LunaReply propertiesReply;
+                if (waitForLuna(luna_, "com.webos.service.tv.systemproperty/getSystemProperties",
+                                propertiesRequest, propertiesReply))
+                    sources.systemProperties = propertiesReply.response;
+                if (!service::javascriptTruthy(sources.systemProperties["panelUsageTime"])) {
+                    Json request = Json::object();
+                    request.set("subscribe", Json::flag(false));
+                    LunaReply panelReply;
+                    if (waitForLuna(luna_, "com.webos.service.panelcontroller/getPanelUsageTime",
+                                    request, panelReply))
+                        sources.panelController = panelReply.response;
+                }
+                // Only an answer is kept: a slow TV is asked again on the next read.
+                if (service::javascriptTruthy(sources.systemProperties["panelUsageTime"]) ||
+                    service::javascriptTruthy(sources.panelController["panelUsageTime"]))
+                    oledState->hoursAt = now;
             }
             LunaReply displayReply;
             (void)waitForLuna(luna_, "com.webos.service.tv.display/getClearPanelNoiseStatus",
@@ -3194,6 +3180,7 @@ StatsCollector *HttpFrontDoor::statsCollector() const {
             oledState->cachedSources = sources;
             oledState->cached = service::oledStatsObject(sources);
             oledState->cachedAt = std::chrono::steady_clock::now();
+            oledState->writesSeen = writes;
             return Json::parse(oledState->cached.dump());
         };
         deps.sourceFrameRate = [this](const std::string &appId) -> Json {
@@ -3385,31 +3372,21 @@ HomeOrchestrator *HttpFrontDoor::homeOrchestrator() const {
             return file.save(service::normalizeHomeDocument(document), &error);
         };
         deps.supported = [this]() { return homeSupported(false); };
-        deps.clientRunning = [this]() {
+        deps.homeRunning = [this]() {
             LunaReply reply;
             if (!waitForLuna(luna_, "com.webos.applicationManager/running", Json::object(), reply) ||
                 !reply.response["running"].isArray())
                 return -1;
             for (const Json &app : reply.response["running"].items())
-                if (app["id"].string() == kHomeClientApp) return 1;
+                if (app["id"].string() == "com.webos.app.home") return 1;
             return 0;
         };
-        deps.launchClient = [this]() {
+        deps.closeApp = [this](const std::string &appId) {
             Json payload = Json::object();
-            payload.set("id", Json::text(kHomeClientApp));
-            Json params = Json::object();
-            params.set("screen", Json::text("home"));
-            payload.set("params", params);
+            payload.set("id", Json::text(appId));
             LunaReply reply;
-            if (!waitForLuna(luna_, "com.webos.applicationManager/launch", payload, reply)) return Json();
-            Json result = Json::object();
-            const bool opened = reply.response["returnValue"].boolean();
-            result.set("ok", Json::flag(opened));
-            if (!opened) {
-                result.set("error", Json::text(reply.response["errorText"].string()));
-                result.set("unregistered", Json::flag(homeClientRegistration(luna_) == 0));
-            }
-            return result;
+            return waitForLuna(luna_, "com.webos.applicationManager/closeByAppId", payload, reply) &&
+                   reply.response["returnValue"].boolean();
         };
         deps.release = [this]() {
             Json failed = Json::object();
@@ -3423,11 +3400,15 @@ HomeOrchestrator *HttpFrontDoor::homeOrchestrator() const {
             return static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count());
         };
-        // config.json's nativeClient.stubGraceMs tunes the watch without a
-        // rebuild (a TV that starts the client slowly, a test).
-        const Json nativeClient = config_.document["nativeClient"];
-        if (nativeClient["stubGraceMs"].isNumber() && nativeClient["stubGraceMs"].number() > 0)
-            deps.watch.stubGraceMs = static_cast<long long>(nativeClient["stubGraceMs"].number());
+        if (homeTakeoverLifecycleManager_->needsLgHomePreloadHold())
+            deps.holdLgHomePreload = [this]() {
+                // Under the switch's lock and mounted again: a switch-off between the
+                // orchestrator's check and this send would be held again after it let
+                // LG's Home back.
+                std::lock_guard<std::mutex> operationLock(homeOperationMutex_);
+                if (!homeTakeoverMounted(systemRoot_, dataRoot_)) return true;
+                return homeTakeoverLifecycleManager_->holdLgHomePreload(true);
+            };
         deps.mounted = [this]() { return homeTakeoverMounted(systemRoot_, dataRoot_); };
         deps.escaped = [this]() { return homeEscapeActive_ && homeEscapeActive_->load(); };
         deps.startLayoutAvailable = [this]() {
@@ -3459,6 +3440,7 @@ HomeOrchestrator *HttpFrontDoor::homeOrchestrator() const {
             request.uri = "/api/home/disable";
             request.version = "1.1";
             request.remoteAddress = "127.0.0.1";
+            request.headers.push_back({"Host", "127.0.0.1"});
             request.contentLength = static_cast<long long>(body.size());
             request.headers.push_back({"Content-Type", "application/json"});
             HttpExchange exchange(std::move(request), body);
@@ -3551,7 +3533,13 @@ HomeOrchestrator *HttpFrontDoor::homeOrchestrator() const {
             LunaReply reply;
             (void)waitForLuna(luna_, "com.palm.webappmanager/killApp", payload, reply);
         };
-        deps.removeLegacyApp = [this]() { (void)runTvApp("remove", "home-app"); };
+        deps.removeLegacyApp = [this]() {
+            // Through the developer install service, as install-app.sh removes an app.
+            Json payload = Json::object();
+            payload.set("id", Json::text("com.tvweb.home"));
+            LunaReply reply;
+            (void)waitForLuna(luna_, "com.webos.appInstallService/dev/remove", payload, reply);
+        };
         deps.after = [this](long long delay, std::function<void()> task) {
             return eventLoop_->scheduleAfter(std::chrono::milliseconds(delay), std::move(task));
         };
@@ -3571,8 +3559,7 @@ HomeOrchestrator *HttpFrontDoor::homeOrchestrator() const {
 HomeProbeGate *HttpFrontDoor::homeProbeGate() const {
     std::call_once(homeProbeGateOnce_, [this]() {
         homeProbeGate_.reset(new HomeProbeGate(
-            children_, homeProbeOptions(config_.document, systemRoot_, dataRoot_),
-            [this]() { return homeClientRegistration(luna_); }));
+            children_, homeProbeOptions(config_.document, systemRoot_, dataRoot_, assetsRoot_)));
     });
     return homeProbeGate_.get();
 }
@@ -3580,7 +3567,7 @@ HomeProbeGate *HttpFrontDoor::homeProbeGate() const {
 Json HttpFrontDoor::homeSupported(bool probe) const {
     const Json supported = service::homeStatusSupported(
         homeStatusWebosVersion(systemRoot_),
-        config_.document["allowExperimentalHome"].boolean());
+        service::experimentalHomeAllowed(config_.document));
     if (!supported["ok"].boolean()) return supported;
     return homeSupportedWithProbe(supported, homeProbeGate()->verdict(probe));
 }
@@ -3688,6 +3675,7 @@ Json HttpFrontDoor::homeScreenAction(const Json &command) const {
     request.uri = "/_internal/home-screen";
     request.version = "1.1";
     request.remoteAddress = "127.0.0.1";
+    request.headers.push_back({"Host", "127.0.0.1"});
     request.contentLength = static_cast<long long>(body.size());
     request.headers.push_back({"Content-Type", "application/json"});
     request.headers.push_back({"X-NativeTv-Proxy-Secret", proxySecret_});
@@ -3894,6 +3882,80 @@ void HttpFrontDoor::reapplyPreloadAfterBoot() const {
     (*attempt)(0);
 }
 
+void HttpFrontDoor::rememberHeldSetting(const service::LgSettingWrite &write) const {
+    if (!write.holdsOff)
+        return;
+    std::lock_guard<std::mutex> lock(heldSettingsMutex_);
+    JsonFile stateFile(dataFilePath(dataRoot_, "lgsettings-held.json"));
+    const JsonFileResult loaded = stateFile.load();
+    Json held = loaded.found && loaded.value.isObject() ? loaded.value : Json::object();
+    Json next = Json::object();
+    for (const std::string &id : held.keys())
+        if (id != write.id)
+            next.set(id, held[id]);
+    // An on hands the setting back to LG.
+    if (!write.switchedOn)
+        next.set(write.id, Json::flag(false));
+    std::string error;
+    if (!stateFile.save(next, &error) && logger_)
+        logger_->warning("lgsettings: could not record " + write.id + ": " + error);
+}
+
+void HttpFrontDoor::reapplyHeldSettings() const {
+    if (!config_.allowControl)
+        return;
+    std::lock_guard<std::mutex> lock(heldSettingsMutex_);
+    JsonFile stateFile(dataFilePath(dataRoot_, "lgsettings-held.json"));
+    const JsonFileResult loaded = stateFile.load();
+    if (!loaded.found || !loaded.value.isObject())
+        return;
+    const CommandPolicyContext context = controlPolicyContext(config_);
+    for (const std::string &id : loaded.value.keys()) {
+        service::LgHeldSetting held;
+        if (!service::lgHeldSetting(id, held))
+            continue;
+        Json keys = Json::array();
+        keys.add(Json::text(held.key));
+        Json readRequest = Json::object();
+        readRequest.set("category", Json::text(held.category));
+        readRequest.set("keys", keys);
+        LunaReply current;
+        if (!waitForLuna(luna_, "com.webos.service.settings/getSystemSettings", readRequest,
+                         current))
+            continue;
+        const Json now = current.response["settings"][held.key];
+        if (!now.valid() || now.dump() == held.off.dump())
+            continue;
+        Json settings = Json::object();
+        settings.set(held.key, held.off);
+        Json writeRequest = Json::object();
+        writeRequest.set("category", Json::text(held.category));
+        writeRequest.set("settings", settings);
+        LunaReply written;
+        const bool ok = waitForCommandPolicyLuna(
+            luna_, commandPolicy_, context, "control.lg-setting",
+            "com.webos.service.settings/setSystemSettings", writeRequest, "system-settings",
+            false, written) && written.response["returnValue"].boolean();
+        invalidateLgSettingsCache();
+        invalidatePrivacyCache();
+        if (logger_)
+            logger_->info("lgsettings: " + id + (ok ? " put back off" : " could not be put back off"));
+    }
+}
+
+void HttpFrontDoor::scheduleHeldSettings() const {
+    if (!eventLoop_)
+        return;
+    const auto reapply = [this]() {
+        (void)eventLoop_->submitBlocking([this]() { reapplyHeldSettings(); });
+    };
+    // Late, so LG's own write at start-up is over: it comes some time after boot.
+    (void)eventLoop_->scheduleAfter(
+        std::chrono::milliseconds(environmentNumber("TVWEB_HELD_SETTINGS_DELAY_MS", 60000)),
+        reapply);
+    (void)eventLoop_->scheduleEvery(std::chrono::hours(1), reapply);
+}
+
 void HttpFrontDoor::runStartupTasks() const {
     ScreensaverControl *const saver = screensaverControl();
     if (saver && screensaverManager_ && commandPolicy_) {
@@ -3928,6 +3990,7 @@ void HttpFrontDoor::runStartupTasks() const {
     }
     refreshHomeInputTitles();
     reapplyPreloadAfterBoot();
+    scheduleHeldSettings();
 }
 
 void HttpFrontDoor::refreshLauncher() const {
@@ -4303,6 +4366,7 @@ Json HttpFrontDoor::appsRuntimeContext(const Json &appsReply,
         request.uri = "/api/services";
         request.version = "1.1";
         request.remoteAddress = "127.0.0.1";
+        request.headers.push_back({"Host", "127.0.0.1"});
         HttpExchange exchange(std::move(request), std::string());
         sendBackgroundServices(exchange);
         const Json services = Json::parse(exchange.responseBody())["services"];
@@ -4486,6 +4550,7 @@ Json HttpFrontDoor::appTileOperation(const std::string &action, int &status) con
     request.uri = "/_internal/apps/tile-hiding";
     request.version = "1.1";
     request.remoteAddress = "127.0.0.1";
+    request.headers.push_back({"Host", "127.0.0.1"});
     request.contentLength = static_cast<long long>(body.size());
     request.headers.push_back({"Content-Type", "application/json"});
     request.headers.push_back({"X-NativeTv-Proxy-Secret", proxySecret_});
@@ -4519,7 +4584,9 @@ Json HttpFrontDoor::runTvApp(const std::string &action, const std::string &appDi
         missing.set("installed", Json::flag(false));
         return missing;
     }
-    return tvAppManager_->run(action, appDir);
+    const Json result = tvAppManager_->run(action, appDir);
+    if (action != "status") noteInstalledAppsChanged();
+    return result;
 }
 
 void HttpFrontDoor::invalidateOledCareCache() const {
@@ -4828,23 +4895,29 @@ void HttpFrontDoor::sendPrivacyProjection(HttpExchange &exchange) const {
     };
     struct PrivacyDaemon {
         const char *name;
+        const char *labelKey; // each text beside its say::msg() key, for scripts/check-strings.py
         const char *label;
+        const char *detailKey;
         const char *detail;
         bool onDemand;
     };
     const PrivacyDaemon privacyDaemons[] = {
-        {"acr2", "Content recognition service", "Identifies what is on screen", true},
-        {"admanager", "Advertising service", "Fetches and displays ads on the TV", true},
-        {"uploadd", "Diagnostics uploader", "Sends diagnostic data to LG", false},
-        {"rdxd", "Diagnostics collector", "Gathers crash and diagnostic reports", false}
+        {"acr2", "srv.daemon.acr2", "Content recognition service",
+         "srv.daemon.acr2.detail", "Identifies what is on screen", true},
+        {"admanager", "srv.daemon.admanager", "Advertising service",
+         "srv.daemon.admanager.detail", "Fetches and displays ads on the TV", true},
+        {"uploadd", "srv.daemon.uploadd", "Diagnostics uploader",
+         "srv.daemon.uploadd.detail", "Sends diagnostic data to LG", false},
+        {"rdxd", "srv.daemon.rdxd", "Diagnostics collector",
+         "srv.daemon.rdxd.detail", "Gathers crash and diagnostic reports", false}
     };
     Json daemonRows = Json::array();
     for (const PrivacyDaemon &definition : privacyDaemons) {
         const std::string name = definition.name;
         Json row = Json::object();
         row.set("name", Json::text(name));
-        row.set("label", Json::text(definition.label));
-        row.set("detail", Json::text(definition.detail));
+        row.set("label", Json::text(say::msg(definition.labelKey, definition.label)));
+        row.set("detail", Json::text(say::msg(definition.detailKey, definition.detail)));
         row.set("running", Json::flag(commandRunning(name)));
         row.set("onDemand", Json::flag(definition.onDemand));
         // A service the bus starts on demand is not offered a stop: asked about
@@ -4906,8 +4979,8 @@ void HttpFrontDoor::sendPrivacyProjection(HttpExchange &exchange) const {
     const Json captureStatus = askIfRunning(acrIdle,
         "com.webos.service.acr/getVideoCaptureStatus");
     Json acr = Json::object();
-    acr.set("label", Json::text("Screen content recognition"));
-    acr.set("detail", Json::text("LG’s ACR captures what is on screen, from apps and HDMI alike, to work out what you watch and target ads at you."));
+    acr.set("label", Json::text(say::msg("srv.consent.acrAllowed", "Screen content recognition")));
+    acr.set("detail", Json::text(say::msg("srv.privacy.acr.detail", "LG’s ACR captures what is on screen, from apps and HDMI alike, to work out what you watch and target ads at you.")));
     acr.set("active", Json::flag(service::javascriptTruthy(
         acrStatus["ACRSolutionStatus"])));
     bool acrRunning = false;
@@ -4978,13 +5051,13 @@ void HttpFrontDoor::sendPrivacyProjection(HttpExchange &exchange) const {
                    });
     Json advertisingId = Json::object();
     advertisingId.set("available", Json::flag(adAvailable));
-    advertisingId.set("label", Json::text("Advertising identifier"));
-    advertisingId.set("detail", Json::text("A unique ID your TV hands to advertisers so they can target ads at you. Resetting it breaks the link to your past activity."));
+    advertisingId.set("label", Json::text(say::msg("srv.privacy.adid", "Advertising identifier")));
+    advertisingId.set("detail", Json::text(say::msg("srv.privacy.adid.detail", "A unique ID your TV hands to advertisers so they can target ads at you. Resetting it breaks the link to your past activity.")));
     advertisingId.set("present", Json::flag(service::javascriptTruthy(adId)));
     advertisingId.set("limitTracking", Json::flag(adLmtText == "on"));
     advertisingId.set("lmtKnown", Json::flag(adAvailable));
-    advertisingId.set("limitTrackingLabel", Json::text("Limit ad tracking"));
-    advertisingId.set("limitTrackingDetail", Json::text("When on, apps are asked not to use this ID to profile you."));
+    advertisingId.set("limitTrackingLabel", Json::text(say::msg("srv.privacy.lmt", "Limit ad tracking")));
+    advertisingId.set("limitTrackingDetail", Json::text(say::msg("srv.privacy.lmt.detail", "When on, apps are asked not to use this ID to profile you.")));
     if (adIdle) {
         advertisingId.set("stopped", Json::flag(true));
         Json lmtRequest = Json::object();
@@ -5024,16 +5097,17 @@ void HttpFrontDoor::sendPrivacyProjection(HttpExchange &exchange) const {
         const std::string status = micStatus["micSwitchStatus"].string();
         if (status == "high" || status == "low") {
             Json microphone = Json::object();
-            microphone.set("label", Json::text("Microphone switch"));
-            microphone.set("detail", Json::text("The switch on the TV itself. With it off, the TV’s hands-free voice stops listening."));
+            microphone.set("label", Json::text(say::msg("srv.privacy.mic", "Microphone switch")));
+            microphone.set("detail", Json::text(say::msg("srv.privacy.mic.detail", "The switch on the TV itself. With it off, the TV’s hands-free voice stops listening.")));
             microphone.set("on", Json::flag(status == "high"));
             response.set("microphone", microphone);
         }
     }
 
-    const Json settingsData = collectLgSettingsData({"promotions"});
+    const std::vector<std::string> lgSections = {"promotions", "uploads"};
+    const Json settingsData = collectLgSettingsData(lgSections);
     const Json settingsResponse = service::lgSettingsResponse(
-        {"promotions"}, settingsData["settings"], settingsData["descriptions"],
+        lgSections, settingsData["settings"], settingsData["descriptions"],
         settingsData["dimensions"], Json::object());
     response.set("lgSettings", settingsResponse["rows"]);
     response.set("simple", service::privacySimpleSummary(response));
@@ -5072,7 +5146,18 @@ void HttpFrontDoor::setSshKeys(HttpExchange &exchange) const {
     }
     if (needsToken) {
         sendSetupError(exchange, 403,
-                       "Changing SSH keys needs a token in config.json.");
+                       say::msg("srv.ssh.needsToken", "Changing SSH keys needs a token in config.json."));
+        return;
+    }
+    // A key outlasts the dashboard, so the request itself carries the token, even from the TV:
+    // any app on the TV connects from loopback too.
+    if (!requestHasValidToken(request, config_.token)) {
+        (void)exchange.respond(401,
+                               {{"Content-Type", "application/json"},
+                                {"Cache-Control", "no-store"},
+                                {"X-Content-Type-Options", "nosniff"},
+                                {"Referrer-Policy", "no-referrer"}},
+                               "{\"ok\":false,\"error\":\"bad or missing token\"}");
         return;
     }
     if (!setupJsonContentType(request)) {
@@ -5162,7 +5247,7 @@ void HttpFrontDoor::sendBackgroundServices(HttpExchange &exchange) const {
 
 void HttpFrontDoor::setNativeDevtools(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native DevTools control required", true);
@@ -5264,7 +5349,7 @@ void HttpFrontDoor::setNativeDevtools(HttpExchange &exchange) const {
 
 void HttpFrontDoor::setNativeScreensaver(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native screen saver control required", true);
@@ -5372,7 +5457,7 @@ void HttpFrontDoor::setNativeScreensaver(HttpExchange &exchange) const {
 
 void HttpFrontDoor::setNativeSamRescan(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native SAM control required", true);
@@ -5557,7 +5642,7 @@ void HttpFrontDoor::setNativeAppTileOperation(HttpExchange &exchange) const {
     const bool unhideAllRoute = request.uri == "/api/apps/unhide-all";
     const bool toggleRoute = request.uri == "/api/apps/tile-hiding";
     const bool publicRoute = hidingRoute || unhidingRoute || unhideAllRoute || toggleRoute;
-    if (internal && (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (internal && (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty())) {
         sendSetupError(exchange, 403, "native app tile operation required", true);
@@ -5901,7 +5986,7 @@ void HttpFrontDoor::setNativeAppUninstall(HttpExchange &exchange) const {
         sendSetupError(exchange, 404, "not found");
         return;
     }
-    if (internal && (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (internal && (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty())) {
         sendSetupError(exchange, 403, "native app removal required", true);
@@ -5965,7 +6050,7 @@ void HttpFrontDoor::setNativeAppUninstall(HttpExchange &exchange) const {
     }
     const std::string id = payload["id"].string();
     if (appTileIdIsProtected(id)) {
-        sendSetupError(exchange, 400, "Protected core application cannot be uninstalled");
+        sendSetupError(exchange, 400, say::msg("srv.apps.protectedUninstall", "Protected core application cannot be uninstalled"));
         return;
     }
 
@@ -6043,6 +6128,7 @@ void HttpFrontDoor::setNativeAppUninstall(HttpExchange &exchange) const {
     const auto respondSuccess = [this, &exchange, &id, &waitForRemoval,
                                  internal, publicRoute]() {
         waitForRemoval();
+        noteInstalledAppsChanged();
         if (publicRoute) {
             refreshLauncher();
             Json event = Json::object();
@@ -6193,7 +6279,7 @@ void HttpFrontDoor::setNativeAppSideload(HttpExchange &exchange) const {
         result.set("sideloadVia", Json::text("config"));
     else if (!config_.token.empty())
         result.set("sideloadVia", Json::text("token"));
-    else if (isLoopbackPeer(request.remoteAddress))
+    else if (loopbackRequest(request))
         result.set("sideloadVia", Json::text("tv"));
     else
         result.set("sideloadVia", Json());
@@ -6206,7 +6292,7 @@ void HttpFrontDoor::setNativeAppSideload(HttpExchange &exchange) const {
 
 void HttpFrontDoor::setNativeAppsRepos(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app repository update required", true);
@@ -6292,7 +6378,7 @@ void HttpFrontDoor::setNativePublicAppsRepos(HttpExchange &exchange) const {
     if (config_.document["apps"]["sideload"].isBoolean() &&
         config_.document["apps"]["sideload"].boolean()) {
         // Explicitly enabled for arbitrary app sources.
-    } else if (config_.token.empty() && !isLoopbackPeer(request.remoteAddress)) {
+    } else if (config_.token.empty() && !loopbackRequest(request)) {
         sendInstallError(exchange, 403,
                          say::msg("srv.install.sideloadOff",
                                   "installing from a URL or a file is off; set \"apps\": {\"sideload\": true} in config.json, set a token, or use the TV's web browser"));
@@ -6444,7 +6530,7 @@ void HttpFrontDoor::setNativePublicAppsRepos(HttpExchange &exchange) const {
 
 void HttpFrontDoor::findNativeAppPackage(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app catalog lookup required", true);
@@ -6510,7 +6596,7 @@ void HttpFrontDoor::findNativeAppPackage(HttpExchange &exchange) const {
 
 void HttpFrontDoor::checkNativeAppsRepository(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app repository check required", true);
@@ -6557,7 +6643,7 @@ void HttpFrontDoor::checkNativeAppsRepository(HttpExchange &exchange) const {
 
 void HttpFrontDoor::downloadNativeAppPackage(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app package download required", true);
@@ -6891,7 +6977,7 @@ void HttpFrontDoor::downloadNativeAppPackage(HttpExchange &exchange) const {
 
 void HttpFrontDoor::inspectNativeAppPackage(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app package inspection required", true);
@@ -7008,7 +7094,7 @@ void HttpFrontDoor::inspectNativeAppPackage(HttpExchange &exchange) const {
 
 void HttpFrontDoor::buildAppInstallPreview(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app install preview access required", true);
@@ -7089,7 +7175,7 @@ void HttpFrontDoor::buildAppInstallPreview(HttpExchange &exchange) const {
 
 void HttpFrontDoor::readAppInstallSpace(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app install space access required", true);
@@ -7164,6 +7250,7 @@ InstallJobs *HttpFrontDoor::installJobs() const {
         };
         // Node reads the app list again and refreshes the launcher.
         environment.onInstalled = [this]() {
+            noteInstalledAppsChanged();
             refreshLauncher();
             Json event = Json::object();
             event.set("type", Json::text("apps-changed"));
@@ -7180,8 +7267,40 @@ InstallJobs *HttpFrontDoor::installJobs() const {
     return installJobs_.get();
 }
 
+service::ReleaseUpdate *HttpFrontDoor::releaseUpdate() const {
+    std::call_once(releaseUpdateOnce_, [this]() {
+        ReleaseUpdateEnvironment environment;
+        const char *staging = std::getenv("TVWEB_UPDATE_STAGING");
+        environment.stagingDirectory = staging && staging[0]
+            ? staging : "/media/developer/temp/nativetv-update";
+        const char *lunaSend = std::getenv("TVWEB_LUNA_SEND");
+        environment.lunaSendPath = lunaSend && lunaSend[0] ? lunaSend : "/usr/bin/luna-send";
+        environment.dataRoot = dataRoot_;
+        environment.userAgent = "tvweb/" + version_;
+        environment.serverVersion = version_;
+        environment.ipPreference = [this]() { return config_.document["fetch"]["ip"].string(); };
+        environment.children = &children_;
+        // Only the tests shorten the wait for the TV's installer.
+        const char *settle = std::getenv("TVWEB_UPDATE_SETTLE_SECONDS");
+        if (settle && std::atoi(settle) > 0) environment.settleTime = std::chrono::seconds(std::atoi(settle));
+        service::ReleaseUpdateSteps steps = productionReleaseUpdateSteps(environment);
+        // A package left by an update that the server's end cut short.
+        steps.discard();
+        releaseUpdate_.reset(new service::ReleaseUpdate(std::move(steps)));
+    });
+    return releaseUpdate_.get();
+}
+
 bool HttpFrontDoor::startAppInstall(const Json &payload, int &status, Json &response,
                                     std::string &error) const {
+    if (releaseUpdate()->working()) {
+        status = 409;
+        response = Json::object();
+        response.set("ok", Json::flag(false));
+        response.set("error", Json::text(say::msg("srv.install.busy.update",
+                                                  "Native Tv is being updated; install the app when it has finished")));
+        return true;
+    }
     if (!nativeInstallEnabled())
         return proxy_.requestNodeAppInstallStart(payload, status, response, error);
     const InstallReply reply = installJobs()->start(payload);
@@ -7248,7 +7367,7 @@ void HttpFrontDoor::cacheAppInstallStartSnapshot(const Json &response) const {
 
 void HttpFrontDoor::persistHomeConfig(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native Home config persistence required", true);
@@ -7380,7 +7499,7 @@ void HttpFrontDoor::handleHomeProfilePost(HttpExchange &exchange) const {
         response.set("error", Json::text(message));
         respond(status, response);
     };
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         failure(say::msg("srv.controlsOff", "controls disabled in config"), 403);
         return;
     }
@@ -7439,27 +7558,24 @@ void HttpFrontDoor::handleHomeProfilePost(HttpExchange &exchange) const {
     }
     if (!update.response["ok"].boolean()) {
         const std::string error = update.response["error"].string();
-        std::string key;
-        std::string english;
-        Json variables = Json::object();
+        std::string message;
         if (error == "a profile action is expected") {
-            key = "srv.home.profileAction";
-            english = error;
+            message = say::msg("srv.home.profileAction", "a profile action is expected");
         } else if (error == "no such profile") {
-            key = "srv.home.noProfile";
-            english = error;
+            message = say::msg("srv.home.noProfile", "no such profile");
         } else if (error == "there can be 5 profiles at most") {
-            key = "srv.home.profileLimit";
-            english = "there can be {n} profiles at most";
+            Json variables = Json::object();
             variables.set("n", Json::text("5"));
+            message = say::msg("srv.home.profileLimit", "there can be {n} profiles at most",
+                               variables);
         } else if (error == "the last profile cannot be removed") {
-            key = "srv.home.profileLast";
-            english = error;
+            message = say::msg("srv.home.profileLast", "the last profile cannot be removed");
         } else {
-            key = "srv.home.profileRename";
-            english = "a name of up to 20 characters or one of the colours is expected";
+            message = say::msg(
+                "srv.home.profileRename",
+                "a name of up to 20 characters or one of the colours is expected");
         }
-        failure(say::msg(key, english, variables), 400);
+        failure(message, 400);
         return;
     }
 
@@ -7514,7 +7630,7 @@ void HttpFrontDoor::handleHomeLayoutPost(HttpExchange &exchange) const {
         response.set("error", Json::text(message));
         respond(status, response);
     };
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         failure(say::msg("srv.controlsOff", "controls disabled in config"), 403);
         return;
     }
@@ -7547,7 +7663,6 @@ void HttpFrontDoor::handleHomeLayoutPost(HttpExchange &exchange) const {
     }
 
     Json response;
-    Json replaceRows = Json::array();
     std::string saveError;
     bool saved = false;
     {
@@ -7562,14 +7677,8 @@ void HttpFrontDoor::handleHomeLayoutPost(HttpExchange &exchange) const {
             const service::HomeDocumentUpdate update =
                 service::updateHomeLayout(current, body);
             response = update.response;
-            if (response["ok"].boolean()) {
+            if (response["ok"].boolean())
                 saved = file.save(update.document, &saveError);
-                if (saved) {
-                    for (const char *row : {"app", "dev", "ch"})
-                        if (update.document["sort"][row].string() != "recent")
-                            replaceRows.add(Json::text(row));
-                }
-            }
         }
     }
     if (!saveError.empty() || (!response.valid() && !saved)) {
@@ -7598,8 +7707,6 @@ void HttpFrontDoor::handleHomeLayoutPost(HttpExchange &exchange) const {
     }
     response.set("layoutVersion", Json::text(std::to_string(layoutVersion)));
     ensureHomePictureTracking();
-    if (homeRecentHistoryState_)
-        clearHomeRecentHistoryRows(*homeRecentHistoryState_, replaceRows);
     respond(200, response);
 }
 
@@ -7618,7 +7725,7 @@ void HttpFrontDoor::handleHomeStartLayoutPost(HttpExchange &exchange) const {
         response.set("error", Json::text(message));
         respond(status, response);
     };
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         failure(say::msg("srv.controlsOff", "controls disabled in config"), 403);
         return;
     }
@@ -7743,7 +7850,7 @@ void HttpFrontDoor::handleHomeStartupPost(HttpExchange &exchange) const {
         response.set("error", Json::text(message));
         respond(status, response);
     };
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         failure(say::msg("srv.controlsOff", "controls disabled in config"), 403);
         return;
     }
@@ -7783,7 +7890,7 @@ void HttpFrontDoor::handleHomeStartupPost(HttpExchange &exchange) const {
 
     const std::string webos = homeStatusWebosVersion(systemRoot_);
     const Json supported = service::homeStatusSupported(
-        webos, config_.document["allowExperimentalHome"].boolean());
+        webos, service::experimentalHomeAllowed(config_.document));
     if (!supported["ok"].boolean()) {
         failure(supported["reason"].string(), 200);
         return;
@@ -8082,7 +8189,7 @@ void HttpFrontDoor::handleHomeEnablePost(HttpExchange &exchange) const {
         response.set("error", Json::text(message));
         respond(status, response);
     };
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         failure(say::msg("srv.controlsOff", "controls disabled in config"), 403);
         return;
     }
@@ -8228,7 +8335,7 @@ void HttpFrontDoor::handleHomeDisablePost(HttpExchange &exchange) const {
         response.set("error", Json::text(message));
         respond(status, response);
     };
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         failure(say::msg("srv.controlsOff", "controls disabled in config"), 403);
         return;
     }
@@ -8326,7 +8433,7 @@ void HttpFrontDoor::handleHomeDisablePost(HttpExchange &exchange) const {
 
 void HttpFrontDoor::persistHomeRecent(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native Home history persistence required", true);
@@ -8449,7 +8556,7 @@ void HttpFrontDoor::persistHomeRecent(HttpExchange &exchange) const {
 
 void HttpFrontDoor::syncHomeAutoLaunch(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native Home auto-launch sync required", true);
@@ -8755,7 +8862,7 @@ void HttpFrontDoor::setNativeHomeInput(HttpExchange &exchange, const Json &paylo
             };
             Json points;
             if (!listPoints(points)) {
-                failed("Could not read the TV's Home screen tiles. Try again in a moment.");
+                failed(say::msg("srv.home.noTiles", "Could not read the TV's Home screen tiles. Try again in a moment."));
                 return false;
             }
 
@@ -8875,7 +8982,7 @@ void HttpFrontDoor::setNativeHomeInput(HttpExchange &exchange, const Json &paylo
 
 void HttpFrontDoor::setNativeHomeScreen(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native Home screen control required", true);
@@ -9354,6 +9461,25 @@ bool HttpFrontDoor::applyBackgroundServiceState(
     return true;
 }
 
+namespace {
+// sam will not block an app that has a launch point: a C3 on webOS 11.2.0 answers the block of
+// amazon.alexa.view "exist in listLaunchPoint: amazon.alexa.view" (measured by Glasshouse).
+bool refusedForLaunchPoint(const LunaReply &reply) {
+    std::string text = reply.response["errorText"].string();
+    std::transform(text.begin(), text.end(), text.begin(),
+                   [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    return !reply.response["returnValue"].boolean() &&
+           text.find("exist in listlaunchpoint") != std::string::npos;
+}
+
+Json objectWithout(const Json &blocks, const std::string &appId) {
+    Json kept = Json::object();
+    for (const std::string &name : blocks.keys())
+        if (name != appId) kept.set(name, blocks[name]);
+    return kept;
+}
+} // namespace
+
 bool HttpFrontDoor::reconcileNativeRemoteKeys(bool &wrote,
                                               std::string &error) const {
     wrote = false;
@@ -9551,12 +9677,11 @@ bool HttpFrontDoor::reconcileNativeRemoteKeys(bool &wrote,
     const bool wantsBlocked = map.has("alexa");
     const bool alexaAvailable = replies[3].error.empty() &&
         replies[3].response["returnValue"].boolean();
-    const bool blockAlexa = wantsBlocked && (!recordedBlocked || alexaAvailable);
+    const bool blockAlexa = wantsBlocked && !alexaBlockRefused_ &&
+                            (!recordedBlocked || alexaAvailable);
     const bool releaseAlexa = !wantsBlocked && recordedBlocked;
     if (blockAlexa || releaseAlexa) {
-        Json nextBlocks = Json::object();
-        for (const std::string &name : blockRecord.keys())
-            if (name != alexaApp) nextBlocks.set(name, blockRecord[name]);
+        Json nextBlocks = objectWithout(blockRecord, alexaApp);
         if (blockAlexa) nextBlocks.set(alexaApp, Json::flag(true));
         if (blockAlexa) {
             record.set("blocks", nextBlocks);
@@ -9581,15 +9706,26 @@ bool HttpFrontDoor::reconcileNativeRemoteKeys(bool &wrote,
             });
         const bool alreadyBlocked = blockAlexa &&
             blockError.find("already blocked") != std::string::npos;
-        if (!answered || (!blockReply.response["returnValue"].boolean() &&
-                          !alreadyBlocked)) {
-            error = "the TV did not take the Alexa key change";
-            return false;
-        }
-        wrote = true;
-        if (releaseAlexa) {
-            record.set("blocks", nextBlocks);
+        if (blockAlexa && answered && refusedForLaunchPoint(blockReply)) {
+            // The block was recorded before it was asked for. The TV will not make it, so the
+            // button stays as LG has it, and the rest of the keys are still written.
+            alexaBlockRefused_ = true;
+            if (logger_)
+                logger_->warning("remotekeys: the TV will not block " + alexaApp +
+                                 " (it has a launch point), so the Alexa button stays as LG has it");
+            record.set("blocks", objectWithout(blockRecord, alexaApp));
             if (!persistRecordIfChanged()) return false;
+        } else {
+            if (!answered || (!blockReply.response["returnValue"].boolean() &&
+                              !alreadyBlocked)) {
+                error = "the TV did not take the Alexa key change";
+                return false;
+            }
+            wrote = true;
+            if (releaseAlexa) {
+                record.set("blocks", nextBlocks);
+                if (!persistRecordIfChanged()) return false;
+            }
         }
     }
 
@@ -9686,7 +9822,7 @@ void HttpFrontDoor::setBackgroundService(HttpExchange &exchange) const {
     }
     if (!service::backgroundServicesSupported(systemRoot_)) {
         sendSetupError(exchange, 400,
-                       "Service management is not supported on this platform");
+                       say::msg("srv.service.unsupported", "Service management is not supported on this platform"));
         return;
     }
     if (!commandPolicy_) {
@@ -9942,9 +10078,10 @@ void HttpFrontDoor::sendLgSettings(HttpExchange &exchange) const {
     sections.erase(std::remove(sections.begin(), sections.end(), std::string()),
                    sections.end());
     const Json data = collectLgSettingsData(sections);
-    const Json response = service::lgSettingsResponse(
+    Json response = service::lgSettingsResponse(
         sections, data["settings"], data["descriptions"], data["dimensions"],
         lgSettingsInputNames());
+    response.set("rows", screensaverTimerRows(response["rows"]));
     sendMetricsJson(exchange, response.dump());
 }
 
@@ -9970,6 +10107,10 @@ Json HttpFrontDoor::executeMqttControl(const Json &payload) const {
     if (!payload.isObject() || !payload["action"].isString() ||
         payload["action"].string().empty())
         return failure("control action is invalid");
+    // Whatever routed it here, an MQTT command cannot install a release: the dashboard's
+    // route asks for the token, the admin PIN and the owner's confirmation first.
+    if (payload["action"].string() == "installRelease")
+        return failure("installing a release is not done over MQTT");
 
     const std::string body = payload.dump();
     HttpRequest request;
@@ -9977,10 +10118,14 @@ Json HttpFrontDoor::executeMqttControl(const Json &payload) const {
     request.uri = "/api/control";
     request.version = "1.1";
     request.remoteAddress = "127.0.0.1";
+    request.headers.push_back({"Host", "127.0.0.1"});
     request.contentLength = static_cast<long long>(body.size());
     request.headers.push_back({"Content-Type", "application/json"});
     HttpExchange exchange(std::move(request), body);
     setControl(exchange);
+    // As handle() does for the dashboard's writes: this one does not pass through it.
+    if (exchange.responseStatus() >= 200 && exchange.responseStatus() < 300)
+        invalidateStatsAfterWrite();
     const Json result = Json::parse(exchange.responseBody());
     return result.isObject() ? result : failure(
         exchange.responseStarted() ? "control returned an invalid response"
@@ -10076,7 +10221,7 @@ void HttpFrontDoor::setQuickAccess(HttpExchange &exchange) const {
         keyValue = static_cast<long>(payload["key"].number());
     }
     if (keyValue < 1 || keyValue > 9) {
-        sendSetupError(exchange, 400, "Quick Access keys are 1 to 9");
+        sendSetupError(exchange, 400, say::msg("srv.quickAccess.badKey", "Quick Access keys are 1 to 9"));
         return;
     }
 
@@ -10105,7 +10250,7 @@ void HttpFrontDoor::setQuickAccess(HttpExchange &exchange) const {
         !settingsReply.response["returnValue"].boolean(true) ||
         !service::quickAccessSettingsSupported(settingsReply.response["settings"])) {
         sendSetupError(exchange, 400,
-                       "This TV's Quick Access cannot be changed from here");
+                       say::msg("srv.quickAccess.unsupported", "This TV's Quick Access cannot be changed from here"));
         return;
     }
 
@@ -10118,13 +10263,13 @@ void HttpFrontDoor::setQuickAccess(HttpExchange &exchange) const {
             !appsReply.response["apps"].isArray() ||
             appsReply.response["apps"].size() == 0) {
             sendSetupError(exchange, 400,
-                           "Could not read the TV's apps. Try again in a moment.");
+                           say::msg("srv.quickAccess.noApps", "Could not read the TV's apps. Try again in a moment."));
             return;
         }
         const Json devices = hdmiInputDevices();
         if (!service::quickAccessTargetAllowed(id, devices,
                                               appsReply.response["apps"])) {
-            sendSetupError(exchange, 400, "That app is not on this TV");
+            sendSetupError(exchange, 400, say::msg("srv.quickAccess.unknownApp", "That app is not on this TV"));
             return;
         }
     }
@@ -10143,7 +10288,7 @@ void HttpFrontDoor::setQuickAccess(HttpExchange &exchange) const {
     };
     LunaReply writeReply;
     if (clearFirst && !write("", writeReply)) {
-        sendSetupError(exchange, 400, "The TV did not save the change");
+        sendSetupError(exchange, 400, say::msg("srv.preload.saveFailed", "The TV did not save the change"));
         return;
     }
     if (clearFirst) {
@@ -10153,7 +10298,7 @@ void HttpFrontDoor::setQuickAccess(HttpExchange &exchange) const {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     if (!write(id, writeReply)) {
-        sendSetupError(exchange, 400, "The TV did not save the change");
+        sendSetupError(exchange, 400, say::msg("srv.preload.saveFailed", "The TV did not save the change"));
         return;
     }
     if (logger_)
@@ -10296,7 +10441,8 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
             nativeReplies[5].response["returnValue"].boolean();
         nativeState.voiceConductorAvailable =
             service::backgroundHiddenServiceAvailable("voiceconductor", systemRoot_);
-        nativeState.alexaViewAvailable = nativeReplies[6].error.empty() &&
+        nativeState.alexaViewAvailable = !alexaBlockRefused_ &&
+            nativeReplies[6].error.empty() &&
             nativeReplies[6].response["returnValue"].boolean();
         const Json availableKeys = service::nativeRemoteKeysReadResponse(nativeState);
         if (!availableKeys["supported"].boolean()) {
@@ -10329,7 +10475,7 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
             for (const Json &choice : availableKeys["choices"].items())
                 if (choice["id"].string() == id) validTarget = true;
             if (!validTarget) {
-                sendSetupError(exchange, 400, "That app is not on this TV");
+                sendSetupError(exchange, 400, say::msg("srv.quickAccess.unknownApp", "That app is not on this TV"));
                 return;
             }
         }
@@ -10537,13 +10683,13 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
         const bool wantsBlocked = updatedKeys.has("alexa");
         const bool alexaAppAvailable = nativeReplies[6].error.empty() &&
             nativeReplies[6].response["returnValue"].boolean();
-        const bool blockAlexa = wantsBlocked &&
+        const bool blockAlexa = wantsBlocked && !alexaBlockRefused_ &&
             (!recordedBlocked || alexaAppAvailable);
         const bool releaseAlexa = !wantsBlocked && recordedBlocked;
+        // Said in the answer when the TV will not block Alexa's view.
+        std::string alexaNote;
         if (blockAlexa || releaseAlexa) {
-            Json nextBlocks = Json::object();
-            for (const std::string &name : blockRecord.keys())
-                if (name != alexaApp) nextBlocks.set(name, blockRecord[name]);
+            Json nextBlocks = objectWithout(blockRecord, alexaApp);
             if (blockAlexa) nextBlocks.set(alexaApp, Json::flag(true));
 
             if (blockAlexa) {
@@ -10578,11 +10724,47 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
                 });
             const bool alreadyBlocked = blockAlexa &&
                 blockError.find("already blocked") != std::string::npos;
-            if (!answered || (!blockReply.response["returnValue"].boolean() &&
-                              !alreadyBlocked)) {
+            if (blockAlexa && answered && refusedForLaunchPoint(blockReply)) {
+                // The block was recorded before it was asked for. The TV will not make it, so
+                // the record and the key are taken back, the button stays as LG has it, and the
+                // rest of the write stands.
+                alexaBlockRefused_ = true;
+                if (logger_)
+                    logger_->warning("remotekeys: the TV will not block " + alexaApp +
+                                     " (it has a launch point), so the Alexa button stays as LG has it");
+                writes.lgRecord.set("blocks", objectWithout(blockRecord, alexaApp));
+                fileError.clear();
+                if (service::nativeRemoteKeysLgRecordHasValues(writes.lgRecord)) {
+                    if (!lgStore.save(writes.lgRecord, &fileError)) {
+                        restoreMapFile();
+                        restoreLgFile();
+                        sendSetupError(exchange, 500,
+                            "Could not save LG key settings" +
+                            (fileError.empty() ? std::string() : ": " + fileError));
+                        return;
+                    }
+                } else if (unlinkJsonFile(lgStore.path()) != 0 && errno != ENOENT) {
+                    restoreMapFile();
+                    restoreLgFile();
+                    sendSetupError(exchange, 500, "Could not clear saved LG key settings");
+                    return;
+                }
+                hasLgValues = service::nativeRemoteKeysLgRecordHasValues(writes.lgRecord);
+                document.set("keys", objectWithout(updatedKeys, "alexa"));
+                if (!mapStore.save(document, &fileError)) {
+                    restoreMapFile();
+                    restoreLgFile();
+                    sendSetupError(exchange, 500, "Could not save the change" +
+                        (fileError.empty() ? std::string() : ": " + fileError));
+                    return;
+                }
+                alexaNote = say::msg("srv.remoteKeys.alexaRefused",
+                    "This TV will not stop Alexa from launching, so the Alexa button stays as LG has it");
+            } else if (!answered || (!blockReply.response["returnValue"].boolean() &&
+                                     !alreadyBlocked)) {
                 restoreMapFile();
                 restoreLgFile();
-                sendSetupError(exchange, 400, "The TV did not take the change");
+                sendSetupError(exchange, 400, say::msg("srv.remoteKeys.chainFailed", "The TV did not take the change"));
                 return;
             }
 
@@ -10611,7 +10793,7 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
             write.set("settings", settings);
             if (!writeNativeValue("remoteKeys.native-settings",
                     "com.webos.settingsservice/setSystemSettings", write)) {
-                sendSetupError(exchange, 400, "The TV did not take the change");
+                sendSetupError(exchange, 400, say::msg("srv.remoteKeys.chainFailed", "The TV did not take the change"));
                 return;
             }
         }
@@ -10620,7 +10802,7 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
             write.set("configs", writes.actionValues);
             if (!writeNativeValue("remoteKeys.native-actions",
                     "com.webos.service.config/setConfigs", write)) {
-                sendSetupError(exchange, 400, "The TV did not take the change");
+                sendSetupError(exchange, 400, say::msg("srv.remoteKeys.chainFailed", "The TV did not take the change"));
                 return;
             }
         }
@@ -10635,9 +10817,12 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
             logger_->info("remotekeys: " + key +
                 (action == "lg" ? " restored to LG" : action == "nothing"
                     ? " set to do nothing" : " opens " + id));
+        Json writeAnswer = Json::object();
+        writeAnswer.set("ok", Json::flag(true));
+        if (!alexaNote.empty()) writeAnswer.set("note", Json::text(alexaNote));
         (void)exchange.respond(200,
             {{"Content-Type", "application/json"}, {"Cache-Control", "no-store"}},
-            "{\"ok\":true}");
+            writeAnswer.dump());
         return;
     }
 
@@ -10668,6 +10853,9 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
     }
 
     service::RemoteKeysReadState state;
+    state.allowControl = config_.allowControl;
+    state.allowPower = config_.allowPower;
+    state.homeAssistant = mqttIsOn(config_.document);
     state.systemRoot = systemRoot_;
     state.dataRoot = dataRoot_;
     state.filterChain = replies[0].response["configs"][
@@ -10686,8 +10874,12 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
     }
 
     bool offered = false;
+    bool homeAssistantKey = false;
     for (const Json &row : remoteKeys["keys"].items())
-        if (row["key"].string() == key) offered = true;
+        if (row["key"].string() == key) {
+            offered = true;
+            homeAssistantKey = row["homeAssistant"].boolean();
+        }
     if (!offered) {
         sendSetupError(exchange, 400, "This TV does not have that key");
         return;
@@ -10703,9 +10895,17 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
     bool validTarget = action != "open";
     if (action == "open") {
         for (const Json &choice : remoteKeys["choices"].items())
-            if (choice["id"].string() == id) validTarget = true;
+            if (choice["id"].string() == id) {
+                validTarget = true;
+                // Home Assistant is a choice only on the keys whose presses it receives.
+                if (choice["kind"].string() == "ha" && !homeAssistantKey) {
+                    sendSetupError(exchange, 400, say::msg("srv.remoteKeys.notReported",
+                        "Home Assistant does not receive this key's presses"));
+                    return;
+                }
+            }
         if (!validTarget) {
-            sendSetupError(exchange, 400, "That app is not on this TV");
+            sendSetupError(exchange, 400, say::msg("srv.quickAccess.unknownApp", "That app is not on this TV"));
             return;
         }
     }
@@ -10785,7 +10985,7 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
                    false, reply) && reply.response["returnValue"].boolean();
     };
     if (!writeConfigs(mapConfigs, "remoteKeys.map")) {
-        sendSetupError(exchange, 400, "The TV did not take the change");
+        sendSetupError(exchange, 400, say::msg("srv.remoteKeys.chainFailed", "The TV did not take the change"));
         return;
     }
 
@@ -10799,20 +10999,20 @@ void HttpFrontDoor::setRemoteKey(HttpExchange &exchange) const {
         Json chainConfigs = Json::object();
         chainConfigs.set("com.webos.surfacemanager.keyFilters", full);
         if (!writeConfigs(chainConfigs, "remoteKeys.chain")) {
-            sendSetupError(exchange, 400, "The TV did not take the change");
+            sendSetupError(exchange, 400, say::msg("srv.remoteKeys.chainFailed", "The TV did not take the change"));
             return;
         }
     } else if (filterChanged) {
         Json removeConfigs = Json::object();
         removeConfigs.set("com.webos.surfacemanager.keyFilters", rest);
         if (!writeConfigs(removeConfigs, "remoteKeys.chain-remove")) {
-            sendSetupError(exchange, 400, "The TV did not take the change");
+            sendSetupError(exchange, 400, say::msg("srv.remoteKeys.chainFailed", "The TV did not take the change"));
             return;
         }
         Json addConfigs = Json::object();
         addConfigs.set("com.webos.surfacemanager.keyFilters", full);
         if (!writeConfigs(addConfigs, "remoteKeys.chain-add")) {
-            sendSetupError(exchange, 400, "The TV did not take the change");
+            sendSetupError(exchange, 400, say::msg("srv.remoteKeys.chainFailed", "The TV did not take the change"));
             return;
         }
     }
@@ -10883,7 +11083,7 @@ void HttpFrontDoor::setPreloadToggle(HttpExchange &exchange) const {
                                ? service::javascriptString(requestedId)
                                : std::string();
     if (id.empty()) {
-        fail(400, "This app is not offered here");
+        fail(400, say::msg("srv.preload.notOffered", "This app is not offered here"));
         return;
     }
     const bool off = service::javascriptTruthy(payload["off"]);
@@ -10897,7 +11097,7 @@ void HttpFrontDoor::setPreloadToggle(HttpExchange &exchange) const {
     if (!waitForLuna(luna_, "com.webos.service.config/getConfigs", getRequest,
                      listReply) ||
         !listReply.response["configs"][service::preloadConfigKey()].isArray()) {
-        fail(400, "This TV has no list of preloaded apps");
+        fail(400, say::msg("srv.preload.unsupported", "This TV has no list of preloaded apps"));
         return;
     }
     const Json currentList =
@@ -10913,7 +11113,7 @@ void HttpFrontDoor::setPreloadToggle(HttpExchange &exchange) const {
     if (!service::preloadChange(stateResult.found ? stateResult.value : Json::object(),
                                 currentList, id, off, updatedState, updatedList,
                                 enabled)) {
-        fail(400, "This app is not offered here");
+        fail(400, say::msg("srv.preload.notOffered", "This app is not offered here"));
         return;
     }
 
@@ -10925,7 +11125,7 @@ void HttpFrontDoor::setPreloadToggle(HttpExchange &exchange) const {
             "com.webos.service.config/setConfigs", writeRequest, "preload-manager",
             false, writeReply) ||
         !writeReply.response["returnValue"].boolean()) {
-        fail(400, "The TV did not save the change");
+        fail(400, say::msg("srv.preload.saveFailed", "The TV did not save the change"));
         return;
     }
     std::string saveError;
@@ -11296,7 +11496,7 @@ bool HttpFrontDoor::createBackup(Json &backup, const Json *settingsContext) cons
     }
 
     const std::vector<std::string> sections = {
-        "promotions", "sound", "devices", "hdmi"
+        "promotions", "sound", "devices", "hdmi", "display"
     };
     const Json data = collectLgSettingsData(sections);
     const Json lg = service::lgSettingsResponse(
@@ -11348,6 +11548,7 @@ bool HttpFrontDoor::createBackup(Json &backup, const Json *settingsContext) cons
         fill("screenTime", "{\"action\":\"off\",\"appAction\":\"home\",\"apps\":{},"
                            "\"bedtimeEnd\":\"\",\"bedtimeStart\":\"\",\"dailyMinutes\":0,"
                            "\"enabled\":false,\"idleMinutes\":0,\"saverMinutes\":0,\"saverVideo\":\"\"}");
+        fill("volumeCeiling", service::volumeCeilingSettings(Json::object()).dump().c_str());
         fill("syslog", "{\"port\":514,\"redact\":true,\"server\":\"\","
                        "\"sources\":[\"system\",\"nativetv\"]}");
     }
@@ -11598,6 +11799,25 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
     const std::string action = payload.isObject() ? payload["action"].string() : "";
     if (adminControlAction(action) && !adminAllowed(exchange))
         return;
+    const Json setting = payload["value"];
+    const bool screensaverTimer = action == "lgSetting" && setting["id"].string() == "screenSaverTimer";
+    std::unique_lock<std::mutex> screensaverTimerLock(screensaverTimerMutex_, std::defer_lock);
+    if (screensaverTimer) {
+        screensaverTimerLock.lock();
+        const Json selected = setting["value"];
+        const int minutes = selected.isString() && !setting.has("on")
+            ? service::shortScreenSaverMinutes(selected) : 0;
+        if (minutes) {
+            if (!screenTimeEnforcer_ || !screenTimeEnforcer_->idleScreensaverAvailable()) {
+                refuseControl(say::msg("srv.saver.idleUnsupported", "Idle screen saver timing is unavailable on this TV"));
+                return;
+            }
+            const std::string error = saveIdleScreensaverMinutes(minutes);
+            if (!error.empty()) refuseControl(error);
+            else sendMetricsJson(exchange, "{\"ok\":true}");
+            return;
+        }
+    }
     {
         Json settingResponse;
         if (serverSettingControl(action, payload["value"], settingResponse)) {
@@ -11792,14 +12012,13 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
         LunaReply localReply;
         const CommandDecision decision = commandPolicy_->executeLocal(
             localCommand, context, false,
-            [this, &payload, action, blockTvUpdatesAction,
-             &operationResult]() {
+            [this, &payload, action, blockTvUpdatesAction, &operationResult]() {
                 if (blockTvUpdatesAction) {
                     const Json value = payload["value"];
-                    const bool blocked = value.isBoolean() ? value.boolean()
+                    const bool on = value.isBoolean() ? value.boolean()
                         : value.isString() &&
                             (value.string() == "on" || value.string() == "true");
-                    operationResult = adBlockManager_->setTvUpdatesBlocked(blocked);
+                    operationResult = adBlockManager_->setTvUpdatesBlocked(on);
                     return operationResult["ok"].isBoolean() &&
                            operationResult["ok"].boolean();
                 }
@@ -11938,7 +12157,7 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
         return;
     }
     if (alwaysReadyOffStartAction && !validAlwaysReadyOffStart) {
-        sendControlFailure("the start must be an hour from 0 to 23");
+        sendControlFailure(say::msg("srv.arOff.badHour", "the start must be an hour from 0 to 23"));
         return;
     }
     if (sleepTimerAction && !validSleepTimer) {
@@ -11980,7 +12199,8 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
         : powerOffAction ? "com.webos.service.tvpower/power/powerOff"
         : powerOnAction ? "com.webos.service.tvpower/power/powerOn"
         : soundOutputAction ? "com.webos.service.settings/setSystemSettings"
-        : sleepTimerAction || quickBootAction || deviceDetectionAction || powerTimerAction
+        : sleepTimerAction ? "com.webos.service.tvReservationAgent/timer/sleep/add"
+        : quickBootAction || deviceDetectionAction || powerTimerAction
             ? "com.webos.service.settings/setSystemSettings"
         : lgSettingAction ? "com.webos.service.settings/setSystemSettings"
         : inputAction ? "com.webos.applicationManager/launch"
@@ -12101,10 +12321,9 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
         settings.set(lgSetting.key, lgSetting.storedValue);
         requestPayload.set("settings", settings);
     } else if (sleepTimerAction) {
-        requestPayload.set("category", Json::text("time"));
-        Json settings = Json::object();
-        settings.set("sleepTimer", Json::text(sleepTimer));
-        requestPayload.set("settings", settings);
+        // LG's own Timers menu and quick settings start it this way, 0 cancelling.
+        requestPayload.set("sleepTimeMinute", Json::numeric(
+            sleepTimer == "off" ? 0 : std::atoi(sleepTimer.c_str())));
     } else if (quickBootAction || deviceDetectionAction) {
         requestPayload.set("category", Json::text(quickBootAction ? "option" : "other"));
         Json settings = Json::object();
@@ -12260,7 +12479,7 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
             bool usingEpl = false;
             const Json initialState = readEplState(usingEpl);
             if (!usingEpl && !initialState.isObject()) {
-                actionError = "this TV does not offer the control";
+                actionError = say::msg("srv.oled.notOffered", "this TV does not offer the control");
             } else {
                 if (usingEpl) {
                     uri = oledProtectionKey == "gsr"
@@ -12289,7 +12508,7 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
                     succeeded = current.isBoolean() &&
                         current.boolean() == oledProtectionEnabled;
                     if (!succeeded)
-                        actionError = "the setting did not take";
+                        actionError = say::msg("srv.notTaken", "the setting did not take");
                 }
             }
         } else if (refresherAction) {
@@ -12326,7 +12545,7 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
                     (serviceMenuLockFlag.isBoolean() &&
                      serviceMenuLockFlag.boolean()) == serviceMenuLockTarget;
                 if (!succeeded)
-                    actionError = "the setting did not take";
+                    actionError = say::msg("srv.notTaken", "the setting did not take");
             } else {
                 actionError = "the TV would not change it";
             }
@@ -12744,6 +12963,19 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
             answered = command(policyAction, uri, requestPayload, resource,
                                powerOffAction || powerOnAction, reply);
             succeeded = answered && reply.response["returnValue"].boolean();
+            if (sleepTimerAction && !succeeded) {
+                // Writing the sleepTimer setting does not start LG's countdown
+                // on webOS 11.2; it is kept for a TV whose agent lacks the method.
+                Json settingRequest = Json::object();
+                settingRequest.set("category", Json::text("time"));
+                Json settings = Json::object();
+                settings.set("sleepTimer", Json::text(sleepTimer));
+                settingRequest.set("settings", settings);
+                answered = command(policyAction,
+                                   "com.webos.service.settings/setSystemSettings",
+                                   settingRequest, resource, false, reply);
+                succeeded = answered && reply.response["returnValue"].boolean();
+            }
         }
         if ((succeeded && (screenShiftAction || logoDimmingAction)) ||
             (oledProtectionAction && oledProtectionWriteAttempted) ||
@@ -12827,6 +13059,16 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
     }
     if (succeeded || (oledProtectionAction && oledProtectionWriteAttempted))
         invalidateLgSettingsCache();
+    if (succeeded && screensaverTimer && service::shortScreenSaverMinutes(
+            currentConfigDocument()["screensaverIdleMinutes"])) {
+        const std::string error = saveIdleScreensaverMinutes(0);
+        if (!error.empty()) {
+            refuseControl(error);
+            return;
+        }
+    }
+    if (succeeded && lgSettingAction)
+        rememberHeldSetting(lgSetting);
     if (succeeded || ((remoteKeyAction || homeKeyAction || sleepTimerAction || quickBootAction || deviceDetectionAction ||
                        lgSettingAction) && answered) ||
         (oledProtectionAction && oledProtectionWriteAttempted) ||
@@ -12882,13 +13124,6 @@ void HttpFrontDoor::setControl(HttpExchange &exchange) const {
                            response.dump());
 }
 
-Json HttpFrontDoor::recordHomeRecent(const std::string &row,
-                                     const std::string &id) const {
-    if (!homeRecentHistoryState_) return Json::object();
-    return stampHomeRecentHistoryFile(*homeRecentHistoryState_, row, id,
-                                      homeNowMilliseconds());
-}
-
 void HttpFrontDoor::clearAdCookiesControl(HttpExchange &exchange) const {
     const auto respond = [&exchange](const Json &response) {
         (void)exchange.respond(200,
@@ -12913,7 +13148,7 @@ void HttpFrontDoor::clearAdCookiesControl(HttpExchange &exchange) const {
         Json response = Json::object();
         response.set("ok", Json::flag(false));
         response.set("error", Json::text(
-            "LG’s advertising service is not running, and this would start it."));
+            say::msg("srv.privacy.adStopped", "LG’s advertising service is not running, and this would start it.")));
         respond(response);
         return;
     }
@@ -12949,7 +13184,7 @@ void HttpFrontDoor::resetAdIdControl(HttpExchange &exchange) const {
         Json response = Json::object();
         response.set("ok", Json::flag(false));
         response.set("error", Json::text(
-            "LG’s advertising service is not running, and this would start it."));
+            say::msg("srv.privacy.adStopped", "LG’s advertising service is not running, and this would start it.")));
         respond(response);
         return;
     }
@@ -13035,7 +13270,7 @@ void HttpFrontDoor::setLimitAdTrackingControl(HttpExchange &exchange,
     std::unique_lock<std::mutex> settingsLock(systemSettingsControlMutex_);
     Json settings;
     if (!readLimitTracking(settings) || !settings["lmt"].valid()) {
-        fail("This TV has no Limit ad tracking setting.");
+        fail(say::msg("srv.privacy.lmt.none", "This TV has no Limit ad tracking setting."));
         return;
     }
 
@@ -13099,7 +13334,7 @@ void HttpFrontDoor::setLimitAdTrackingControl(HttpExchange &exchange,
     if (applied) {
         response.set("limitTracking", Json::flag(now));
     } else {
-        response.set("error", Json::text("the setting did not take"));
+        response.set("error", Json::text(say::msg("srv.notTaken", "the setting did not take")));
     }
     respond(response);
 }
@@ -13229,7 +13464,7 @@ Json HttpFrontDoor::applyConsentChange(const std::string &key,
     if (!waitForLuna(luna_, "com.webos.settingsservice/getSystemSettings",
                      readFlagsRequest, flagsReply) ||
         !flagsReply.response["settings"]["eulaStatus"].isObject())
-        return failure("could not read the consent flags");
+        return failure(say::msg("srv.consent.readFailed", "could not read the consent flags"));
     const Json flags = flagsReply.response["settings"]["eulaStatus"];
 
     Json readDocumentsRequest = Json::object();
@@ -13240,7 +13475,7 @@ Json HttpFrontDoor::applyConsentChange(const std::string &key,
     if (!waitForLuna(luna_, "com.webos.settingsservice/getSystemSettings",
                      readDocumentsRequest, documentsReply) ||
         !documentsReply.response["settings"]["eulaInfoNetwork"]["eulaList"].isArray())
-        return failure("could not read the agreement documents");
+        return failure(say::msg("srv.consent.docsFailed", "could not read the agreement documents"));
     const Json documents = documentsReply.response["settings"]["eulaInfoNetwork"];
 
     const service::PrivacyConsentPlan plan = service::planPrivacyConsent(
@@ -13287,7 +13522,7 @@ Json HttpFrontDoor::applyConsentChange(const std::string &key,
     Json response = Json::object();
     response.set("ok", Json::flag(applied));
     if (!applied) {
-        response.set("error", Json::text("the TV accepted the change without applying it"));
+        response.set("error", Json::text(say::msg("srv.notApplied", "the TV accepted the change without applying it")));
     } else {
         response.set("key", Json::text(key));
         response.set("enabled", Json::flag(enabled));
@@ -13460,7 +13695,7 @@ void HttpFrontDoor::setPiccapControl(HttpExchange &exchange,
 
     if (!service::piccapInstalled(systemRoot_) ||
         !service::piccapSupportedWebos(systemRoot_)) {
-        respond(false, "PicCap is not available");
+        respond(false, say::msg("srv.piccap.unavailable", "PicCap is not available"));
         return;
     }
 
@@ -13475,7 +13710,7 @@ void HttpFrontDoor::setPiccapControl(HttpExchange &exchange,
     if (!available) {
         if (logger_)
             logger_->info("control: PicCap capture unavailable");
-        respond(false, "PicCap is not available");
+        respond(false, say::msg("srv.piccap.unavailable", "PicCap is not available"));
         return;
     }
 
@@ -13506,7 +13741,7 @@ void HttpFrontDoor::setPiccapControl(HttpExchange &exchange,
         if (error.empty())
             error = commandReply.error;
         if (error.empty())
-            error = "PicCap refused the request";
+            error = say::msg("srv.piccap.refused", "PicCap refused the request");
     }
     if (logger_)
         logger_->info("control: PicCap capture " + verb +
@@ -13533,7 +13768,7 @@ std::string HttpFrontDoor::activeHandoffUrl() const {
 bool HttpFrontDoor::setupHandoffAction(HttpExchange &exchange,
                                        const std::string &expectedAction,
                                        const Json *providedPayload) const {
-    if (!isLoopbackPeer(exchange.request().remoteAddress)) {
+    if (!loopbackRequest(exchange.request())) {
         sendSetupError(exchange, 403, "TV-local setup action required", true);
         return true;
     }
@@ -13611,7 +13846,7 @@ bool HttpFrontDoor::setupHandoffAction(HttpExchange &exchange,
 
 void HttpFrontDoor::handleHdmiSeen(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native HDMI observation required", true);
@@ -13657,7 +13892,7 @@ void HttpFrontDoor::handleHdmiSeen(HttpExchange &exchange) const {
 // turns writing LG's values and remotekeys-lg.json.
 void HttpFrontDoor::handleRemoteKeysApply(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native remote keys apply required", true);
@@ -13750,7 +13985,7 @@ bool HttpFrontDoor::restoreNativeRemoteKeys(std::string &error) const {
 
 void HttpFrontDoor::handleMqttForget(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native MQTT forget required", true);
@@ -13774,7 +14009,7 @@ void HttpFrontDoor::handleMqttForget(HttpExchange &exchange) const {
 
 void HttpFrontDoor::handleLastApp(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native last app observation required", true);
@@ -13815,7 +14050,7 @@ void HttpFrontDoor::handleLastApp(HttpExchange &exchange) const {
 
 void HttpFrontDoor::handleAppsState(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native apps state update required", true);
@@ -13850,7 +14085,7 @@ void HttpFrontDoor::handleAppsState(HttpExchange &exchange) const {
 
 void HttpFrontDoor::handleAppElevation(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app elevation state access required", true);
@@ -13910,7 +14145,7 @@ void HttpFrontDoor::handleAppElevation(HttpExchange &exchange) const {
 
 void HttpFrontDoor::handleInstallerJob(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native installer job state access required", true);
@@ -14000,7 +14235,7 @@ void HttpFrontDoor::handleInstallerJob(HttpExchange &exchange) const {
 
 void HttpFrontDoor::handleAppElevationRun(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app elevation access required", true);
@@ -14104,7 +14339,7 @@ void HttpFrontDoor::handleAppUpload(HttpExchange &exchange) const {
     const bool sideloadEnabled = config_.document["apps"]["sideload"].isBoolean() &&
                                  config_.document["apps"]["sideload"].boolean();
     const bool sideloadAllowed = sideloadEnabled || !config_.token.empty() ||
-                                 isLoopbackPeer(request.remoteAddress);
+                                 loopbackRequest(request);
     if (!sideloadAllowed) {
         sendInstallError(exchange, 403,
                          say::msg("srv.install.sideloadOff",
@@ -14420,7 +14655,7 @@ void HttpFrontDoor::handleAppInstallUrl(HttpExchange &exchange) const {
     const bool sideloadEnabled = config_.document["apps"]["sideload"].isBoolean() &&
                                  config_.document["apps"]["sideload"].boolean();
     if (!sideloadEnabled && config_.token.empty() &&
-        !isLoopbackPeer(request.remoteAddress)) {
+        !loopbackRequest(request)) {
         sendInstallError(exchange, 403,
                          say::msg("srv.install.sideloadOff",
                                   "installing from a URL or a file is off; set \"apps\": {\"sideload\": true} in config.json, set a token, or use the TV's web browser"));
@@ -14513,6 +14748,14 @@ void HttpFrontDoor::handleAppInstallAction(HttpExchange &exchange,
     }
     Json payload;
     if (!readAppInstallJson(exchange, payload)) return;
+    // A preview that was waiting for its confirmation must not start installing while
+    // Native Tv is being updated; starting an install is refused in startAppInstall.
+    if (action == "confirm" && releaseUpdate()->working()) {
+        sendInstallError(exchange, 409,
+                         say::msg("srv.install.busy.update",
+                                  "Native Tv is being updated; install the app when it has finished"));
+        return;
+    }
     Json actionPayload = payload;
     std::shared_ptr<std::atomic<bool>> nativeDownloadCancellation;
     std::string nativeDownloadJobId;
@@ -14662,7 +14905,7 @@ void HttpFrontDoor::sendAppInstallStatus(HttpExchange &exchange) const {
         sideloadVia = "config";
     } else if (!config_.token.empty()) {
         sideloadVia = "token";
-    } else if (isLoopbackPeer(request.remoteAddress)) {
+    } else if (loopbackRequest(request)) {
         sideloadVia = "tv";
     }
     status.set("ok", Json::flag(true));
@@ -14678,7 +14921,7 @@ void HttpFrontDoor::sendAppInstallStatus(HttpExchange &exchange) const {
 
 void HttpFrontDoor::handleAppInstallRun(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native app install access required", true);
@@ -14797,7 +15040,7 @@ void HttpFrontDoor::handleAppInstallRun(HttpExchange &exchange) const {
 
 void HttpFrontDoor::handleInstalledApps(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native installed-app access required", true);
@@ -14856,7 +15099,7 @@ void HttpFrontDoor::handleInstalledApps(HttpExchange &exchange) const {
 
 void HttpFrontDoor::setNativeBackupConfig(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native backup config update required", true);
@@ -14923,7 +15166,7 @@ void HttpFrontDoor::setNativeBackupConfig(HttpExchange &exchange) const {
 
 void HttpFrontDoor::validateNativeBackupRestore(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native backup validator required", true);
@@ -14981,7 +15224,7 @@ void HttpFrontDoor::validateNativeBackupRestore(HttpExchange &exchange) const {
 
 void HttpFrontDoor::setNativePendingBackupApps(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native pending backup app update required", true);
@@ -15058,7 +15301,7 @@ void HttpFrontDoor::setNativePendingBackupApps(HttpExchange &exchange) const {
 void HttpFrontDoor::planNativeBackupApps(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
     if (!exchange.inProcess() &&
-        (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+        (!loopbackRequest(request) || proxySecret_.empty() ||
          !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
          !request.header("x-nativetv-original-remote").empty())) {
         sendSetupError(exchange, 403, "native backup app planner required", true);
@@ -15168,7 +15411,7 @@ void HttpFrontDoor::planNativeBackupApps(HttpExchange &exchange) const {
             const bool catalogAvailable = catalog["ok"].isBoolean() &&
                                           catalog["ok"].boolean();
             const std::string catalogError = catalog["error"].string().empty()
-                ? "catalog unavailable" : catalog["error"].string();
+                ? say::msg("srv.repo.unavailable", "catalog unavailable") : catalog["error"].string();
             plan = service::planBackupRestoreApps(
                 payload["apps"], installedIds, catalogIds,
                 catalogAvailable, catalogError);
@@ -15184,7 +15427,7 @@ void HttpFrontDoor::planNativeBackupApps(HttpExchange &exchange) const {
 void HttpFrontDoor::restoreNativeBackupLg(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
     if (!exchange.inProcess() &&
-        (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+        (!loopbackRequest(request) || proxySecret_.empty() ||
          !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
          !request.header("x-nativetv-original-remote").empty())) {
         sendSetupError(exchange, 403, "native backup LG restore required", true);
@@ -15233,7 +15476,7 @@ void HttpFrontDoor::restoreNativeBackupLg(HttpExchange &exchange) const {
     }
 
     const std::vector<std::string> sections = {
-        "promotions", "sound", "devices", "hdmi"
+        "promotions", "sound", "devices", "hdmi", "display"
     };
     const Json data = collectLgSettingsData(sections);
     const Json current = service::lgSettingsResponse(
@@ -15315,7 +15558,7 @@ void HttpFrontDoor::restoreNativeBackupLg(HttpExchange &exchange) const {
             Json issue = Json::object();
             issue.set("id", Json::text(id));
             issue.set("error", Json::text(setting.error.empty()
-                ? "That value is not one this setting takes" : setting.error));
+                ? say::msg("srv.lgsettings.badValue", "That value is not one this setting takes") : setting.error));
             failed.add(issue);
             continue;
         }
@@ -15364,6 +15607,7 @@ void HttpFrontDoor::handleBackupRestore(HttpExchange &exchange, const std::strin
         request.uri = uri;
         request.version = "1.1";
         request.remoteAddress = "127.0.0.1";
+        request.headers.push_back({"Host", "127.0.0.1"});
         request.contentLength = static_cast<long long>(requestBody.size());
         request.headers.push_back({"Content-Type", "application/json"});
         HttpExchange inner(std::move(request), requestBody);
@@ -15447,7 +15691,7 @@ void HttpFrontDoor::handleBackupRestore(HttpExchange &exchange, const std::strin
 
 void HttpFrontDoor::setNativeDailyBackup(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    if (!isLoopbackPeer(request.remoteAddress) || proxySecret_.empty() ||
+    if (!loopbackRequest(request) || proxySecret_.empty() ||
         !tokenMatchesConstantTime(request.header("x-nativetv-proxy-secret"), proxySecret_) ||
         !request.header("x-nativetv-original-remote").empty()) {
         sendSetupError(exchange, 403, "native daily backup creator required", true);
@@ -15624,7 +15868,7 @@ void HttpFrontDoor::handleAdminPin(HttpExchange &exchange) const {
         return;
     }
     if (!adminPin_.configured() && config_.token.empty() &&
-        !isLoopbackPeer(exchange.request().remoteAddress)) {
+        !loopbackRequest(exchange.request())) {
         sendSetupError(exchange, 403, "set the first admin PIN on the TV");
         return;
     }
@@ -15780,9 +16024,10 @@ void HttpFrontDoor::sendHomeStatus(HttpExchange &exchange) const {
         Json payload = Json::object();
         payload.set("id", Json::text("com.webos.app.home"));
         LunaReply app;
+        // sam runs Native Tv Home under the id: the native client's start script.
         if (waitForLuna(luna_, "com.webos.applicationManager/getAppInfo",
                         payload, app))
-            active = app.response["appInfo"]["type"].string() == "web";
+            active = app.response["appInfo"]["main"].string() == kHomeStartScript;
     }
 
     std::string foreground = stateSubscriptions_
@@ -15805,10 +16050,10 @@ void HttpFrontDoor::sendHomeStatus(HttpExchange &exchange) const {
         historyEnabled = historyRecorder_->status()["enabled"].boolean();
     Json response = service::homeStatusProjection(
         rawHome, homeStatusWebosVersion(systemRoot_),
-        config_.document["allowExperimentalHome"].boolean(), active,
+        service::experimentalHomeAllowed(config_.document), active,
         lgHomeOpen, historyEnabled, wallpapers, mainProfileName());
     response.set("writable", Json::flag(config_.allowControl ||
-                                         isLoopbackPeer(request.remoteAddress)));
+                                         loopbackRequest(request)));
     // The native client's probe as it last ran (never run from here), and the
     // watch that gives LG's Home back when the client keeps failing.
     const Json probe = homeProbeGate()->known();
@@ -15928,7 +16173,6 @@ Json HttpFrontDoor::homeCatalogueDevicesSnapshot() const {
 }
 
 Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
-    std::string liveChannelToRecord;
     Json rawHome;
     std::ifstream homeFile(dataFilePath(dataRoot_, "home.json").c_str(),
                            std::ios::in | std::ios::binary);
@@ -15951,24 +16195,6 @@ Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
     }
     const Json document = service::normalizeHomeDocument(rawHome);
     const bool channelsRequested = !view || document["showLive"].boolean();
-    if (channelsRequested && document["enabled"].boolean() &&
-        document["sort"]["ch"].string() == "recent") {
-        std::string foreground = stateSubscriptions_
-            ? stateSubscriptions_->snapshot()["application"]["app_id"].string()
-            : std::string();
-        if (foreground.empty()) {
-            LunaReply current;
-            if (waitForLuna(luna_, "com.webos.applicationManager/getForegroundAppInfo",
-                            Json::object(), current))
-                foreground = current.response["appId"].string();
-        }
-        if (foreground == "com.webos.app.livetv") {
-            LunaReply lastChannel;
-            if (waitForLuna(luna_, "com.webos.service.utp.boot/getLastChannelId",
-                            Json::object(), lastChannel))
-                liveChannelToRecord = lastChannel.response["channelId"].string();
-        }
-    }
 
     const Json apps = homeCatalogueAppsSnapshot();
     const Json devices = homeCatalogueDevicesSnapshot();
@@ -15987,11 +16213,8 @@ Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
     bool tunerAvailable = false;
     const Json channels = channelsRequested
         ? homeChannelSnapshot(tunerAvailable) : Json::parse("null");
-    const Json recent = liveChannelToRecord.empty()
-        ? service::readHomeRecent(dataRoot_)
-        : recordHomeRecent("ch", liveChannelToRecord);
     const Json catalogue = service::homeCatalogue(
-        document, apps, devices, channels, channelsRequested, recent,
+        document, apps, devices, channels, channelsRequested,
         historyTotals, historyEnabled);
     Json response = catalogue;
     response.set("ok", Json::flag(true));
@@ -16017,6 +16240,12 @@ Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
 #endif
     }
     response.set("layoutVersion", Json::text(std::to_string(layoutVersion)));
+    // The theme is the TV's, not a profile's. The catalogue is what the client keeps asking for, so
+    // a change made from the phone or the dashboard reaches an open client through it.
+    const Json settings = currentConfigDocument();
+    response.set("tvTheme", Json::text(tvThemeId(settings)));
+    if (suggestTvTheme(settings))
+        response.set("suggestTvTheme", Json::flag(true));
     return response;
 }
 
@@ -16516,7 +16745,7 @@ void HttpFrontDoor::handleHomeWallpaperUpload(HttpExchange &exchange) const {
             headers.push_back({"Connection", "close"});
         (void)exchange.respond(status, headers, failure.dump());
     };
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         respond(403, say::msg("srv.controlsOff", "controls disabled in config"), false);
         return;
     }
@@ -16541,7 +16770,7 @@ void HttpFrontDoor::handleHomeWallpaperUpload(HttpExchange &exchange) const {
     }();
     if (slot != "morning" && slot != "afternoon" && slot != "evening" &&
         slot != "night") {
-        respond(400, "unknown wallpaper slot", false);
+        respond(400, say::msg("srv.home.wallSlot", "unknown wallpaper slot"), false);
         return;
     }
 
@@ -16653,7 +16882,7 @@ void HttpFrontDoor::handleHomeWallpapersRemove(HttpExchange &exchange) const {
 
     const Json supported = service::homeStatusSupported(
         homeStatusWebosVersion(systemRoot_),
-        config_.document["allowExperimentalHome"].boolean());
+        service::experimentalHomeAllowed(config_.document));
     if (!supported["ok"].boolean()) {
         Json failure = Json::object();
         failure.set("ok", Json::flag(false));
@@ -16806,7 +17035,7 @@ void HttpFrontDoor::handleHomeRecentAppsPost(HttpExchange &exchange) const {
         respond(status, body);
     };
 
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         fail(say::msg("srv.controlsOff", "controls disabled in config"), 403);
         return;
     }
@@ -16845,7 +17074,7 @@ void HttpFrontDoor::handleHomeRecentAppsPost(HttpExchange &exchange) const {
 
     service::HomeRecentApps recent = queryHomeRecentApps();
     if (!recent.available) {
-        fail("the TV did not list its recent apps");
+        fail(say::msg("srv.home.recentsUnavailable", "the TV did not list its recent apps"));
         return;
     }
     std::vector<std::string> ids;
@@ -16860,7 +17089,7 @@ void HttpFrontDoor::handleHomeRecentAppsPost(HttpExchange &exchange) const {
             return app["id"].string() == id;
         });
         if (!listed) {
-            fail("that app is not in recent apps");
+            fail(say::msg("srv.home.notRecent", "that app is not in recent apps"));
             return;
         }
         if (action == "open") {
@@ -16884,7 +17113,7 @@ void HttpFrontDoor::handleHomeRecentAppsPost(HttpExchange &exchange) const {
     if (ids.empty()) {
         recent = queryHomeRecentApps();
         if (!recent.available) {
-            fail("the TV did not list its recent apps");
+            fail(say::msg("srv.home.recentsUnavailable", "the TV did not list its recent apps"));
             return;
         }
         Json success = Json::object();
@@ -16907,7 +17136,7 @@ void HttpFrontDoor::handleHomeRecentAppsPost(HttpExchange &exchange) const {
     };
     Json running;
     if (!readRunning(running)) {
-        fail("the TV would not close it");
+        fail(say::msg("srv.home.closeRefused", "the TV would not close it"));
         return;
     }
     std::vector<std::pair<std::string, Json>> stopCalls;
@@ -16928,7 +17157,7 @@ void HttpFrontDoor::handleHomeRecentAppsPost(HttpExchange &exchange) const {
     bool stopped = false;
     for (unsigned attempt = 0; attempt <= 10; ++attempt) {
         if (!readRunning(running)) {
-            fail("the TV would not close it");
+            fail(say::msg("srv.home.closeRefused", "the TV would not close it"));
             return;
         }
         const std::vector<Json> runningItems = running.items();
@@ -16943,13 +17172,13 @@ void HttpFrontDoor::handleHomeRecentAppsPost(HttpExchange &exchange) const {
         if (attempt < 10) std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
     if (!stopped) {
-        fail("the TV would not close it");
+        fail(say::msg("srv.home.closeRefused", "the TV would not close it"));
         return;
     }
 
     recent = queryHomeRecentApps();
     if (!recent.available) {
-        fail("the TV did not list its recent apps");
+        fail(say::msg("srv.home.recentsUnavailable", "the TV did not list its recent apps"));
         return;
     }
     std::vector<std::string> removeIds;
@@ -16965,13 +17194,13 @@ void HttpFrontDoor::handleHomeRecentAppsPost(HttpExchange &exchange) const {
         if (!waitForLuna(luna_, "com.webos.service.recent/removeRecent",
                          remove, removed) ||
             !service::javascriptTruthy(removed.response["returnValue"])) {
-            fail("the TV would not close it");
+            fail(say::msg("srv.home.closeRefused", "the TV would not close it"));
             return;
         }
     }
     recent = queryHomeRecentApps();
     if (!recent.available) {
-        fail("the TV did not list its recent apps");
+        fail(say::msg("srv.home.recentsUnavailable", "the TV did not list its recent apps"));
         return;
     }
     Json success = Json::object();
@@ -17264,7 +17493,7 @@ void HttpFrontDoor::handleHomeOpenPost(HttpExchange &exchange) const {
         respond(status, body);
     };
 
-    if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+    if (!config_.allowControl && !loopbackRequest(request)) {
         fail(say::msg("srv.controlsOff", "controls disabled in config"), 403);
         return;
     }
@@ -17345,15 +17574,6 @@ void HttpFrontDoor::handleHomeOpenPost(HttpExchange &exchange) const {
         return;
     }
 
-    // A device tile marks its input first: the input arriving in front is the
-    // tile, not the remote, and a refused tile must not consume the next
-    // input switch from the remote.
-    const bool deviceTile = resolved.action == "launch" && resolved.row == "dev";
-    if (deviceTile) {
-        std::lock_guard<std::mutex> lock(homeTileInputState_->mutex);
-        homeTileInputState_->appId = resolved.appId;
-        homeTileInputState_->at = homeNowMilliseconds();
-    }
     if (resolved.action == "launch") {
         Json launchPayload = Json::object();
         launchPayload.set("id", Json::text(resolved.appId));
@@ -17363,11 +17583,6 @@ void HttpFrontDoor::handleHomeOpenPost(HttpExchange &exchange) const {
         if (!waitForLuna(luna_, "com.webos.applicationManager/launch",
                          launchPayload, launchReply) ||
             !service::javascriptTruthy(launchReply.response["returnValue"])) {
-            if (deviceTile) {
-                std::lock_guard<std::mutex> lock(homeTileInputState_->mutex);
-                homeTileInputState_->appId.clear();
-                homeTileInputState_->at = 0;
-            }
             fail(say::msg("srv.home.launchRefused", "the TV would not open it"));
             return;
         }
@@ -17382,14 +17597,6 @@ void HttpFrontDoor::handleHomeOpenPost(HttpExchange &exchange) const {
             return;
         }
     }
-
-    // Recorded only for a row set to Last opened, and only while Native Tv
-    // Home is on.
-    JsonFile homeFile(dataFilePath(dataRoot_, "home.json"));
-    const Json document =
-        service::normalizeHomeDocument(homeFile.load().value);
-    if (service::homeOpenStampWanted(document, resolved.row))
-        (void)recordHomeRecent(resolved.row, resolved.rowId);
 
     Json success = Json::object();
     success.set("ok", Json::flag(true));
@@ -17476,6 +17683,9 @@ void HttpFrontDoor::sendApps(HttpExchange &exchange) const {
         replies[remoteKeysCall].error.empty() &&
         replies[remoteKeysCall].response.isObject()) {
         service::RemoteKeysReadState remoteKeysState;
+        remoteKeysState.allowControl = config_.allowControl;
+        remoteKeysState.allowPower = config_.allowPower;
+        remoteKeysState.homeAssistant = mqttIsOn(config_.document);
         remoteKeysState.systemRoot = systemRoot_;
         remoteKeysState.dataRoot = dataRoot_;
         remoteKeysState.filterChain = replies[remoteKeysCall].response["configs"]
@@ -17529,7 +17739,8 @@ void HttpFrontDoor::sendApps(HttpExchange &exchange) const {
         remoteKeysState.appsReply = appsReply.response;
         remoteKeysState.voiceConductorAvailable =
             service::backgroundHiddenServiceAvailable("voiceconductor", systemRoot_);
-        remoteKeysState.alexaViewAvailable = replies[remoteKeysCall + 5].error.empty() &&
+        remoteKeysState.alexaViewAvailable = !alexaBlockRefused_ &&
+            replies[remoteKeysCall + 5].error.empty() &&
             replies[remoteKeysCall + 5].response["returnValue"].boolean();
         const Json remoteKeys =
             service::nativeRemoteKeysReadResponse(remoteKeysState);
@@ -17670,31 +17881,47 @@ void HttpFrontDoor::handlePhoneHandoff(HttpExchange &exchange) const {
 }
 
 void HttpFrontDoor::handle(HttpExchange &exchange) const {
+    const HttpRequest &request = exchange.request();
+    // A dashboard in another language says so on its requests (ui/i18n.js), and
+    // the JSON it gets back has its messages translated. The logs stay English.
+    if (request.uri.compare(0, 5, "/api/") == 0 && request.uri != "/api/logs")
+        exchange.setResponseLanguage(say::requestedLanguage(request.header("x-native-tv-lang")));
     dispatch(exchange);
     // A write the TV accepted makes the next stats read fresh and drops every
     // cached Luna read, as controls.js does after each control; a forwarded
     // write counts too, as the Node side cannot reach this collector.
-    const HttpRequest &request = exchange.request();
     const int status = exchange.responseStatus();
     if (request.method != "GET" && request.method != "HEAD" && request.method != "OPTIONS" &&
-        status >= 200 && status < 300 && request.uri.compare(0, 10, "/_internal") != 0) {
-        statsCollector()->clearCache();
-        statsCollector()->forget({});
-    }
+        status >= 200 && status < 300 && request.uri.compare(0, 10, "/_internal") != 0)
+        invalidateStatsAfterWrite();
 }
 
+void HttpFrontDoor::invalidateStatsAfterWrite() const {
+    statsWrites_.fetch_add(1, std::memory_order_acq_rel);
+    statsCollector()->clearCache();
+    statsCollector()->forget({});
+}
+
+void HttpFrontDoor::noteInstalledAppsChanged() const { statsCollector()->forgetInstalledApps(); }
+
 void HttpFrontDoor::expireStats(const std::string &group) const {
-    // The cached reads each live subscription makes stale (tvweb.js LIVE_STALE).
+    // The cached reads each live subscription makes stale (tvweb.js LIVE_STALE). A Bluetooth
+    // device coming or going moves the volume. LG's Settings is an app: leaving it drops the
+    // owner's settings, the network category among them.
     static const std::map<std::string, std::vector<std::string>> stale = {
-        {"audio", {"com.webos.audio/", "com.webos.service.audio/", "\"category\":\"sound\""}},
+        {"audio", {"com.webos.audio/", "com.webos.service.audio/", "\"category\":\"sound\"",
+                   "bluetooth2/device/getStatus"}},
         {"application", {"getForegroundAppInfo", "\"category\":\"picture\"", "getVRRInfo",
                          "\"category\":\"other\"", "\"category\":\"general\"",
-                         "\"category\":\"option\"", "getSystemSettingDesc"}},
+                         "\"category\":\"option\"", "\"category\":\"network\"",
+                         "getSystemSettingDesc"}},
         {"picture", {"\"category\":\"picture\""}},
         {"power", {"tvpower/power/getPowerState"}}};
     statsCollector()->expire();
     const auto found = stale.find(group);
     if (found != stale.end()) statsCollector()->forget(found->second);
+    // An app installed from LG's store is opened to be used.
+    if (group == "application") statsCollector()->forgetInstalledApps();
 }
 
 void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
@@ -18043,7 +18270,7 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         return;
     }
     if (request.uri == "/api/home/wallpapers" && request.method == "POST") {
-        if (!config_.allowControl && !isLoopbackPeer(request.remoteAddress)) {
+        if (!config_.allowControl && !loopbackRequest(request)) {
             sendSetupError(exchange, 403,
                            say::msg("srv.controlsOff", "controls disabled in config"));
             return;
@@ -18261,8 +18488,10 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         return;
     }
     if (request.uri == "/api/caps") {
-        const Json caps = nativeCapabilities(config_, version_, dataRoot_, request.remoteAddress,
-                                             localIpv4Address());
+        Json caps = nativeCapabilities(config_, version_, dataRoot_, request.remoteAddress,
+                                       request.header("host"), localIpv4Address());
+        // The client draws its first frame in this theme, before the catalogue has answered.
+        caps.set("tvTheme", Json::text(tvThemeId(currentConfigDocument())));
         (void)exchange.respond(200,
                                {{"Content-Type", "application/json"},
                                 {"Cache-Control", "no-store"},
@@ -18412,7 +18641,7 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         std::string requestedReader;
         if (queryParameter(request.query, "reader", requestedReader) &&
             requestedReader == "publish") {
-            if (!isLoopbackPeer(request.remoteAddress)) {
+            if (!loopbackRequest(request)) {
                 (void)exchange.respond(403,
                                        {{"Content-Type", "application/json"},
                                         {"Cache-Control", "no-store"},
@@ -18735,6 +18964,109 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                                response.dump());
         return;
     }
+    if (request.uri == "/api/volumelimit") {
+        const auto respond = [&exchange](int status, const Json &body) {
+            (void)exchange.respond(status,
+                                   {{"Content-Type", "application/json"},
+                                    {"Cache-Control", "no-store"},
+                                    {"X-Content-Type-Options", "nosniff"}},
+                                   body.dump());
+        };
+        const auto fail = [&respond](int status, const std::string &message) {
+            Json failure = Json::object();
+            failure.set("ok", Json::flag(false));
+            failure.set("error", Json::text(message));
+            respond(status, failure);
+        };
+        const auto settingsResponse = [this, &respond](const Json &stored) {
+            Json document = Json::object();
+            document.set("volumeCeiling", stored);
+            Json response = Json::object();
+            response.set("ok", Json::flag(true));
+            response.set("writable", Json::flag(config_.allowControl));
+            response.set("settings", service::volumeCeilingSettings(document));
+            respond(200, response);
+        };
+        if (request.method != "POST") {
+            settingsResponse(currentConfigDocument()["volumeCeiling"]);
+            return;
+        }
+        if (!config_.allowControl) {
+            sendSetupError(exchange, 403, say::msg("srv.controlsOff", "controls disabled in config"));
+            return;
+        }
+        if (rejectCrossSitePost(exchange))
+            return;
+        Json patch;
+        if (!readAdminPayload(exchange, patch))
+            return;
+        Json validated;
+        std::string error;
+        if (!service::validateVolumeCeilingPatch(patch, validated, error)) {
+            fail(400, error);
+            return;
+        }
+        Json saved;
+        if (!ConfigStore(configPath_).patchObjectSection("volumeCeiling", validated, &saved,
+                                                         &error)) {
+            fail(500, "could not save setting: " + error);
+            return;
+        }
+        if (volumeCeilingEnforcer_) {
+            Json document = Json::object();
+            document.set("volumeCeiling", saved);
+            if (!volumeCeilingEnforcer_->apply(service::volumeCeilingSettings(document), &error)) {
+                fail(500, error.empty() ? "could not apply the volume ceiling" : error);
+                return;
+            }
+        }
+        settingsResponse(saved);
+        return;
+    }
+    if (request.uri == "/api/keyboard") {
+        if (request.method != "POST") {
+            sendSetupError(exchange, 405, "method not allowed");
+            return;
+        }
+        if (!config_.allowControl) {
+            sendSetupError(exchange, 403, say::msg("srv.controlsOff", "controls disabled in config"));
+            return;
+        }
+        if (rejectCrossSitePost(exchange))
+            return;
+        Json body;
+        if (!readAdminPayload(exchange, body, 4096))
+            return;
+        service::KeyboardCall call;
+        std::string error;
+        Json answer = Json::object();
+        if (!service::keyboardCall(body, call, error)) {
+            answer.set("ok", Json::flag(false));
+            answer.set("error", Json::text(error));
+            (void)exchange.respond(400, {{"Content-Type", "application/json"},
+                                         {"Cache-Control", "no-store"},
+                                         {"X-Content-Type-Options", "nosniff"}},
+                                   answer.dump());
+            return;
+        }
+        // The TV answers for itself, and says when no text field is open.
+        LunaReply reply;
+        const bool sent = waitForCommandPolicyLuna(
+            luna_, commandPolicy_, controlPolicyContext(config_), "keyboard." + call.action,
+            call.uri, call.payload, "ime-keyboard", false, reply);
+        const bool taken = sent && reply.response["returnValue"].boolean();
+        answer.set("ok", Json::flag(taken));
+        if (!taken) {
+            std::string why = reply.response["errorText"].string();
+            if (why.empty()) why = reply.error;
+            answer.set("error", Json::text(why.empty() ? "the TV did not take it" : why));
+        }
+        (void)exchange.respond(200, {{"Content-Type", "application/json"},
+                                     {"Cache-Control", "no-store"},
+                                     {"X-Content-Type-Options", "nosniff"}},
+                               answer.dump());
+        return;
+    }
     if (request.uri == "/api/preload/toggle" && request.method == "POST") {
         // Match the Node controls-off response, including its localization,
         // without reading or applying a mutation.
@@ -18749,7 +19081,8 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
     }
     if (request.uri == "/api/setup" && request.method == "GET") {
         (void)setupRead(exchange, config_, dataRoot_, luna_, proxy_, activeHandoffUrl(),
-                        statsCollector() ? statsCollector()->deviceModel() : std::string());
+                        statsCollector() ? statsCollector()->deviceModel() : std::string(),
+                        tvThemeId(currentConfigDocument()), displayVersion());
         return;
     }
     if (request.uri == "/api/setup" && request.method == "POST") {
@@ -18828,6 +19161,8 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
             sendSetupError(exchange, 403, say::msg("srv.controlsOff", "controls disabled in config"));
             return;
         }
+        if (rejectCrossSitePost(exchange))
+            return;
         const std::string path = dataFilePath(dataRoot_, "restore-apps.json");
         std::string error;
         bool cleared = false;
@@ -18874,6 +19209,32 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
     }
     if (request.uri == "/api/remotekeys" && request.method == "POST") {
         setRemoteKey(exchange);
+        return;
+    }
+    if (request.uri == "/api/adblock/export") {
+        if (request.method != "GET" && request.method != "HEAD") {
+            sendSetupError(exchange, 405, "method not allowed");
+            return;
+        }
+        std::string format;
+        std::string tier;
+        (void)queryParameter(request.query, "format", format);
+        (void)queryParameter(request.query, "tier", tier);
+        service::AdBlockStore fallbackStore(dataRoot_, systemRoot_);
+        const service::AdBlockStore &store = adBlockManager_ ? adBlockManager_->store()
+                                                             : fallbackStore;
+        const std::string text = store.exportList(format, tier);
+        if (text.empty()) {
+            sendSetupError(exchange, 400, "format must be hosts, pihole or adguard");
+            return;
+        }
+        (void)exchange.respond(200,
+                               {{"Content-Type", "text/plain; charset=utf-8"},
+                                {"Content-Disposition",
+                                 "attachment; filename=\"nativetv-blocklist-" + format + ".txt\""},
+                                {"Cache-Control", "no-store"},
+                                {"X-Content-Type-Options", "nosniff"}},
+                               text);
         return;
     }
     if (request.uri == "/api/adblock/custom" && request.method == "POST") {

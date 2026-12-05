@@ -73,6 +73,21 @@ class JsonFileLock {
   private:
     int descriptor_ = -1;
 };
+
+// home-takeover: NATIVETV_FAKE_HOME_TAKEOVER_APPINFO_FAILS names a file holding
+// how many of sam's app info answers for LG's Home fail once Home is unmounted,
+// as when getAppInfo times out. Each failure counts one down.
+bool takeHomeTakeoverAppInfoFailure() {
+    const std::string path = environment("NATIVETV_FAKE_HOME_TAKEOVER_APPINFO_FAILS");
+    const std::string mounted = environment("NATIVETV_FAKE_HOME_TAKEOVER_MOUNTED");
+    if (path.empty() || (!mounted.empty() && ::access(mounted.c_str(), F_OK) == 0))
+        return false;
+    JsonFileLock lock(path);
+    const Json count = readJsonFile(path);
+    if (!count.isNumber() || count.number() < 1) return false;
+    writeJsonFile(path, Json::numeric(count.number() - 1));
+    return true;
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -205,12 +220,32 @@ int main(int argc, char **argv) {
         // The Native Tv tile taken off the home screen: sam does not know the app, nor open it.
         reply.set("returnValue", Json::flag(false));
         reply.set("errorText", Json::text("Invalid appId"));
+    } else if (uri == "com.webos.service.tvReservationAgent/timer/sleep/add" &&
+               !environment("NATIVETV_FAKE_NO_SLEEP_AGENT").empty() &&
+               ::access(environment("NATIVETV_FAKE_NO_SLEEP_AGENT").c_str(), F_OK) == 0) {
+        // A TV whose reservation agent has no sleep timer method.
+        reply.set("returnValue", Json::flag(false));
+        reply.set("errorText", Json::text(
+            "Unknown method \"add\" for category \"/timer/sleep\""));
     } else if (mode == "screen-time" &&
         (uri == "com.webos.notification/createToast" ||
          uri == "com.webos.applicationManager/launch" ||
          uri == "com.webos.service.tvpower/power/powerOff" ||
          uri == "com.webos.service.tvpower/power/turnOffScreen")) {
         reply.set("returnValue", Json::flag(true));
+    } else if ((mode == "keyboard" || mode == "emulator") &&
+               startsWith(uri, "com.webos.service.ime/")) {
+        reply.set("returnValue", Json::flag(true));
+    } else if (mode == "keyboard-refused" && startsWith(uri, "com.webos.service.ime/")) {
+        // The TV's answer when no text field is open: its text here is a stand-in.
+        reply.set("returnValue", Json::flag(false));
+        reply.set("errorText", Json::text("No text field is open"));
+    } else if (mode == "volume-ceiling" && uri == "com.webos.audio/setVolume") {
+        reply.set("returnValue", Json::flag(true));
+    } else if (mode == "volume-ceiling-refused" && uri == "com.webos.audio/setVolume") {
+        // An external sound device takes no set level.
+        reply.set("returnValue", Json::flag(false));
+        reply.set("errorText", Json::text("Current Scenario doesn't support volume"));
     } else if (mode == "home-starting-notice" &&
                uri == "com.webos.notification/createToast") {
         reply.set("returnValue", Json::flag(
@@ -370,15 +405,25 @@ int main(int argc, char **argv) {
         reply.set("settings", Json::object());
     } else if (homeTakeoverMode &&
                uri == "com.webos.applicationManager/getAppInfo" &&
+               callPayload["id"].string() == "com.webos.app.home" &&
+               takeHomeTakeoverAppInfoFailure()) {
+        reply.set("returnValue", Json::flag(false));
+        reply.set("errorText", Json::text("sam did not answer"));
+    } else if (homeTakeoverMode &&
+               uri == "com.webos.applicationManager/getAppInfo" &&
                callPayload["id"].string() == "com.webos.app.home") {
         const std::string typePath = environment("NATIVETV_FAKE_HOME_TAKEOVER_TYPE");
         std::ifstream typeInput(typePath.c_str());
         std::string type;
         std::getline(typeInput, type);
+        // "nativetv": sam read Native Tv Home's manifest; "web": an earlier
+        // release's stand-in; anything else LG's own Home.
         Json appInfo = Json::object();
         appInfo.set("id", Json::text("com.webos.app.home"));
-        appInfo.set("type", Json::text(type.empty() ? "native" : type));
-        if (type == "web") {
+        appInfo.set("type", Json::text(type == "web" ? "web" : "native"));
+        appInfo.set("main", Json::text(type == "nativetv" ? "nativetv-home"
+                                       : type == "web" ? "index.html" : "flutter-client"));
+        if (type == "web" || type == "nativetv") {
             Json category = Json::array();
             category.add(Json::text("home"));
             appInfo.set("appCategory", category);
@@ -401,13 +446,23 @@ int main(int argc, char **argv) {
         const std::string refusePath =
             environment("NATIVETV_FAKE_HOME_TAKEOVER_REFUSE");
         if (refusePath.empty() || ::access(refusePath.c_str(), F_OK) != 0) {
+            // sam reads the manifest in LG's Home's directory, mounted or not.
+            std::string read = "native";
+            if (::access(mountedPath.c_str(), F_OK) == 0) {
+                const Json manifest = readJsonFile(
+                    environment("NATIVETV_FAKE_HOME_TAKEOVER_APPINFO"));
+                read = manifest["type"].string() == "web" ? "web"
+                       : manifest["type"].string() == "native" &&
+                               manifest["main"].string() == "nativetv-home"
+                           ? "nativetv" : "native";
+            }
             std::ofstream typeOutput(typePath.c_str(), std::ios::out | std::ios::trunc);
-            typeOutput << (::access(mountedPath.c_str(), F_OK) == 0
-                ? "web\n" : "native\n");
+            typeOutput << read << '\n';
         }
         reply.set("returnValue", Json::flag(true));
     } else if (homeTakeoverMode &&
-               uri == "com.palm.webappmanager/killApp") {
+               (uri == "com.palm.webappmanager/killApp" ||
+                uri == "com.webos.applicationManager/closeByAppId")) {
         reply.set("returnValue", Json::flag(true));
     } else if (mode == "screensaver-boot" &&
                uri == "com.webos.applicationManager/getAppInfo" &&
@@ -474,7 +529,8 @@ int main(int argc, char **argv) {
                callPayload["id"].string() == "com.webos.app.home") {
         Json appInfo = Json::object();
         appInfo.set("id", Json::text("com.webos.app.home"));
-        appInfo.set("type", Json::text("web"));
+        appInfo.set("type", Json::text("native"));
+        appInfo.set("main", Json::text("nativetv-home"));
         reply.set("returnValue", Json::flag(true));
         reply.set("appInfo", appInfo);
     } else if (mode == "home-now" &&
@@ -596,12 +652,15 @@ int main(int argc, char **argv) {
         receiver.set("osdName", Json::text("AV Receiver"));
         receiver.set("depth", Json::numeric(1));
         receiver.set("physicalAddress", Json::numeric(4096));
+        // As a G3 reports them: the CEC logical addresses, receiver 5 and console 8.
+        receiver.set("uniqueId", Json::numeric(5));
         subList.add(receiver);
         Json console = Json::object();
         console.set("id", Json::text("SIMPLINK"));
         console.set("osdName", Json::text("Game Console"));
         console.set("depth", Json::numeric(2));
         console.set("physicalAddress", Json::numeric(8192));
+        console.set("uniqueId", Json::numeric(8));
         subList.add(console);
         plugged.set("subList", subList);
         devices.add(plugged);
@@ -732,6 +791,8 @@ int main(int argc, char **argv) {
             settings.set("homePromotion", Json::text("off"));
         else if (category == "sound")
             settings.set("soundMode", Json::text("movie"));
+        else if (category == "other")
+            settings.set("lgLogoDisplay", Json::text("on"));
         reply.set("returnValue", Json::flag(true));
         reply.set("settings", settings);
     } else if (mode == "backup" &&
@@ -834,6 +895,24 @@ int main(int argc, char **argv) {
         points.add(second);
         reply.set("returnValue", Json::flag(true));
         reply.set("launchPoints", points);
+    } else if (mode == "emulator" &&
+               (uri == "com.webos.applicationManager/listLaunchPoints" ||
+                uri == "com.webos.applicationManager/listApps")) {
+        // scripts/emulate-tv.js: the apps it installed, [{"id", "title"}], in the environment.
+        const bool points = uri == "com.webos.applicationManager/listLaunchPoints";
+        Json list = Json::array();
+        for (const Json &app : Json::parse(environment("NATIVETV_FAKE_LUNA_APPS")).items()) {
+            Json entry = Json::object();
+            entry.set("id", app["id"]);
+            entry.set("title", app["title"]);
+            entry.set("launchPointId", app["id"]);
+            entry.set("visible", Json::flag(true));
+            entry.set("systemApp", Json::flag(true));
+            entry.set("removable", Json::flag(false));
+            list.add(entry);
+        }
+        reply.set("returnValue", Json::flag(true));
+        reply.set(points ? "launchPoints" : "apps", list);
     } else if (mode == "sam-rescan" &&
                uri == "com.webos.applicationManager/launch") {
         reply.set("returnValue", Json::flag(true));
@@ -1047,6 +1126,14 @@ int main(int argc, char **argv) {
         reply.set("returnValue", Json::flag(true));
         reply.set("IFA", Json::text(reset ? "fixture-ad-id-after"
                                             : "fixture-ad-id-before"));
+    } else if (mode == "log-uploads" &&
+               uri == "com.webos.service.settings/getSystemSettings") {
+        // The `option` category as the test's file says, so a test can have LG switch a
+        // setting on again; the other categories have nothing.
+        const Json option = readJsonFile(environment("NATIVETV_FAKE_OPTION_SETTINGS_FILE"));
+        reply.set("returnValue", Json::flag(true));
+        reply.set("settings", callPayload["category"].string() == "option" && option.isObject()
+                                  ? option : Json::object());
     } else if (mode == "privacy-read" &&
                uri == "com.webos.settingsservice/getSystemSettings") {
         Json settings = Json::object();
@@ -1160,6 +1247,13 @@ int main(int argc, char **argv) {
                uri == "com.webos.service.tvpower/power/powerOn") {
         reply.set("returnValue", Json::flag(false));
         reply.set("errorText", Json::text("power-on request refused"));
+    } else if (mode == "quick-access" &&
+               uri == "com.webos.service.systemservice/time/getSystemTime") {
+        // A valid clock, so the ad blocker's wait for the clock servers (the ads tier has one
+        // host that waits) ends at its first look and does not poll through the test.
+        reply.set("returnValue", Json::flag(true));
+        reply.set("timeValid", Json::flag(true));
+        reply.set("systemTimeSource", Json::text("sdp"));
     } else if (mode == "remote-keys-native" &&
                uri == "com.webos.service.config/getConfigs") {
         Json configs = Json::object();
@@ -1272,14 +1366,23 @@ int main(int argc, char **argv) {
             const Json call = Json::parse(line);
             if (call["payload"]["id"].string() != "amazon.alexa.view")
                 continue;
+            // A refused block (a C3 on webOS 11.2.0) leaves the view as it was.
             if (call["uri"].string() ==
-                    "com.webos.applicationManager/blockSystemApp")
+                    "com.webos.applicationManager/blockSystemApp" &&
+                environment("NATIVETV_FAKE_LUNA_ALEXA_BLOCK") != "launch-point")
                 blocked = true;
             else if (call["uri"].string() ==
                          "com.webos.applicationManager/releaseBlockSystemApp")
                 blocked = false;
         }
         reply.set("returnValue", Json::flag(!blocked));
+    } else if (mode == "remote-keys-native" &&
+               uri == "com.webos.applicationManager/blockSystemApp" &&
+               callPayload["id"].string() == "amazon.alexa.view" &&
+               environment("NATIVETV_FAKE_LUNA_ALEXA_BLOCK") == "launch-point") {
+        reply.set("returnValue", Json::flag(false));
+        reply.set("errorCode", Json::numeric(1));
+        reply.set("errorText", Json::text("exist in listLaunchPoint: amazon.alexa.view"));
     } else if (mode == "remote-keys-native" &&
                (uri == "com.webos.applicationManager/blockSystemApp" ||
                 uri == "com.webos.applicationManager/releaseBlockSystemApp")) {

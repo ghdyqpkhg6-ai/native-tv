@@ -10,8 +10,6 @@
 // animated values. Ids stay under 16 characters so building one allocates nothing.
 namespace nativetv {
 namespace home {
-constexpr size_t kGridColumns = static_cast<size_t>(kit::layout::tileCols);
-constexpr float kGridPitch = kit::layout::tilePitchY;
 constexpr size_t kSpotlightMax = 6;
 
 // Hue in degrees, saturation and lightness in 0..1.
@@ -48,6 +46,20 @@ inline unsigned hashOf(const std::string &text) {
 }
 inline bool isApps(const CardRow &row) {
     return row.key == "app";
+}
+// Fork: whether the page on show is the Apps page, where the fork's layouts (styles, tiles, app bars)
+// never apply. Kept apart from the `named` arguments, which say whether app names are shown (on the
+// Apps page always, on Home while the layout's App names switch is on). The application sets it
+// whenever the page can change: each update and frame, on a new tab and on a rebuild.
+inline bool &appsPageSlot() {
+    static bool apps = false;
+    return apps;
+}
+inline bool appsPage() {
+    return appsPageSlot();
+}
+inline void setAppsPage(bool apps) {
+    appsPageSlot() = apps;
 }
 
 // Fork: Home's style, chosen in Home settings > Appearance ("style" in the Home layout). Google is
@@ -214,9 +226,9 @@ inline BarConfig barConfigOf(const Json &layout) {
     config.hideMs = hide == "auto" ? (config.design == Bar::Fade ? 8000 : 0) : std::atoi(hide.c_str()) * 1000;
     return config;
 }
-// Home's row of apps drawn as the app bar (never the Apps page's circles, `named`).
-inline bool barRow(const CardRow &row, bool named = false) {
-    return isApps(row) && !named && barMode();
+// Home's row of apps drawn as the app bar (never the Apps page's circles: appsPage()).
+inline bool barRow(const CardRow &row, bool /*named*/ = false) {
+    return isApps(row) && !appsPage() && barMode();
 }
 inline bool barVertical() {
     return bar().design == Bar::Vertical;
@@ -334,9 +346,9 @@ inline float barScrollTarget(const CardRow &row, size_t column) {
 }
 // Home's row of apps drawn as tiles: Classic, Liquid Glass and Ribbon, never the Apps page (`named`),
 // and never under an app bar.
-inline bool tiles(const CardRow &row, bool named = false) {
+inline bool tiles(const CardRow &row, bool /*named*/ = false) {
     const Style s = style();
-    return isApps(row) && !named && (s == Style::Classic || s == Style::Glass || s == Style::Ribbon) && !barMode();
+    return isApps(row) && !appsPage() && (s == Style::Classic || s == Style::Glass || s == Style::Ribbon) && !barMode();
 }
 // The Ribbon strip: tiles edge to edge on a band that stands clear of the screen's foot.
 constexpr float kRibbonTop = 800, kRibbonTileW = 200, kRibbonTileH = 200;
@@ -436,8 +448,13 @@ inline size_t tilesStep(size_t from, size_t count, int dx, int dy) {
     return best;
 }
 
+// The panel's cards (OLED Care's Home) carry a figure and a bar, so they are wider and taller.
+constexpr float kPanelCardW = 420, kPanelCardH = 200;
+inline bool isPanel(const CardRow &row) {
+    return row.key == "oled";
+}
 inline float itemWidth(const CardRow &row, bool named = false) {
-    if (!named && styled()) {
+    if (!appsPage() && styled()) {
         switch (style()) {
         case Style::Spotlight:
             if (isApps(row))
@@ -461,11 +478,23 @@ inline float itemWidth(const CardRow &row, bool named = false) {
         return barIcon();
     if (tiles(row, named))
         return style() == Style::Ribbon ? kRibbonTileW : kit::layout::cardH; // square: the icon whole
-    return isApps(row) ? kit::layout::appD : kit::layout::cardW;
+    return isApps(row) ? kit::look::appW : isPanel(row) ? kPanelCardW : kit::layout::cardW;
 }
-// `named`: a row of apps that carries every name (the Apps page), so the circles stand wider.
+// A theme with a dock (look::dock) lays its Home tab out on it: the apps six to a row, the first row
+// on a glass capsule with no names, and the feed's rows under them. Other tabs are laid out as ever.
+constexpr size_t kDockColumns = 6;
+inline bool onDock(const std::string &tabKey) {
+    return kit::look::dock && tabKey == "home";
+}
+// Whether every app circle on the page carries its name: always on the Apps page, and on Home
+// while the layout's App names switch is on (its default).
+inline bool namesShown(const std::string &tabKey, const Json &layout) {
+    return tabKey == "apps" || layout["appNames"].boolean(true);
+}
+// `named`: a row of apps that carries every name (the Apps page), so the circles stand wider; the
+// dock's tiles stand as wide.
 inline float itemGap(const CardRow &row, bool named = false) {
-    if (!named && styled()) {
+    if (!appsPage() && styled()) {
         switch (style()) {
         case Style::Spotlight:
             if (isApps(row))
@@ -489,7 +518,7 @@ inline float itemGap(const CardRow &row, bool named = false) {
         return barGap();
     if (tiles(row, named))
         return style() == Style::Ribbon ? 0 : kit::layout::cardGap;
-    return named && isApps(row) ? kit::layout::appGapNamed : kit::layout::cardGap;
+    return named && isApps(row) ? kit::look::appGapNamed : kit::layout::cardGap;
 }
 // Fork: an item's place in one of home_styles.cpp's layouts, before the row's scroll; false where
 // the layout keeps Home's own place for it.
@@ -520,7 +549,7 @@ inline bool styledItem(const CardRow &row, size_t rowIndex, size_t column, Rect 
         const float w = itemWidth(row), gap = itemGap(row);
         out = {kRailContent + c * (w + gap),
                kit::geometry::rowItemsY(static_cast<int>(rowIndex)) - kit::layout::rowsTop + kRailTop, w,
-               isApps(row) ? kit::layout::appD : kit::layout::cardH};
+               isApps(row) ? kit::look::appH : kit::layout::cardH};
         return true;
     }
     default:
@@ -537,8 +566,8 @@ inline float iconHeadroom() {
 // Fork: the side an app's icon is drawn at, before any focus scale: what the view draws and what
 // Home asks for ahead of its entrance (home_motion.cpp), so each icon is decoded once.
 constexpr float kTileIconShare = .52f, kMinimalPreviewSide = 240;
-inline float appIconSide(const CardRow &row, size_t column, bool named) {
-    if (!named) {
+inline float appIconSide(const CardRow &row, size_t column, bool /*named*/) {
+    if (!appsPage()) {
         if (barRow(row))
             return barIcon();
         switch (style()) {
@@ -556,7 +585,7 @@ inline float appIconSide(const CardRow &row, size_t column, bool named) {
         if (tiles(row))
             return style() == Style::Ribbon ? kRibbonTileW : kit::layout::cardH;
     }
-    return kit::layout::appD;
+    return kit::look::appW;
 }
 // Fork: the row's scroll target ("rx") with focus on `column` in one of those layouts; false where
 // Home's own applies. Minimal Type and Dashboard Tiles scroll down rather than along.
@@ -604,7 +633,7 @@ inline bool styledStack(size_t row, size_t rows, float &out) {
     }
     const size_t last = rows > kRailRowsShown ? rows - kRailRowsShown : 0;
     const size_t first = row > 1 ? row - 1 : 0;
-    out = -kit::layout::rowPitch * static_cast<float>(std::min(first, last));
+    out = -kit::look::rowPitch * static_cast<float>(std::min(first, last));
     return true;
 }
 inline std::string id(const char *name, size_t row, size_t column) {
@@ -618,41 +647,38 @@ inline std::string hit(size_t row, size_t column) {
     return "card:" + std::to_string(row) + ":" + std::to_string(column);
 }
 // Row n's items on the shared canvas, before the row's own scroll and the stack's offset.
-inline Rect item(const CardRow &row, size_t rowIndex, size_t column, bool named = false) {
+inline Rect item(const CardRow &row, size_t rowIndex, size_t column, bool named = false,
+                  bool dock = false) {
     if (barRow(row, named))
         return barItem(row, column);
     Rect styledRect;
-    if (!named && styledItem(row, rowIndex, column, styledRect))
+    if (!appsPage() && styledItem(row, rowIndex, column, styledRect))
         return styledRect;
-    float width = itemWidth(row, named), gap = itemGap(row, named);
+    float width = itemWidth(row, named), gap = itemGap(row, named || dock);
     float x = kit::canvas::safeX + static_cast<float>(column) * (width + gap);
     if (tiles(row, named) && style() == Style::Ribbon)
         return {x, kRibbonTop, width, kRibbonTileH};
     if (videoRow(row) && strip())
         return {x, videoRowLabelY() + kit::layout::rowLabelH + kit::layout::rowLabelGap, width, kit::layout::cardH};
-    return {x, kit::geometry::rowItemsY(static_cast<int>(rowIndex)), width,
-            isApps(row) && !tiles(row, named) ? kit::layout::appD : kit::layout::cardH};
-}
-// The apps grid's scroll target while focus is on `column`: three rows fit under the page
-// title, so the grid follows once focus passes the second row, and stops when the last row is
-// in view.
-inline float gridScrollTarget(size_t column, size_t count) {
-    size_t rows = (count + kGridColumns - 1) / kGridColumns, at = column / kGridColumns;
-    float visible = 3;
-    float room = rows > visible ? (static_cast<float>(rows) - visible) * kGridPitch : 0;
-    float wanted = at > 1 ? static_cast<float>(at - 1) * kGridPitch : 0;
-    return -(wanted > room ? room : wanted);
+    return {x,
+            dock ? kit::geometry::dockItemsY(static_cast<int>(rowIndex))
+                 : kit::geometry::rowItemsY(static_cast<int>(rowIndex)),
+            width,
+            isApps(row) && !tiles(row, named) ? kit::look::appH
+            : isPanel(row)                    ? kPanelCardH
+                                              : kit::layout::cardH};
 }
 // The Apps page by kind starts at layout::appsTop and holds this many rows whole.
-constexpr size_t kKindRowsVisible =
-    static_cast<size_t>((kit::canvas::height - kit::layout::appsTop) / kit::layout::rowPitch);
+inline size_t kindRowsVisible() {
+    return static_cast<size_t>((kit::canvas::height - kit::layout::appsTop) / kit::look::rowPitch);
+}
 // Its scroll target while focus is on kind row `row` of `rows`: the rows keep their place until
 // focus passes the second, then the page follows so the next row stays in view, and the last rows
 // end flush with the screen.
 inline float kindStackTarget(size_t row, size_t rows) {
-    size_t last = rows > kKindRowsVisible ? rows - kKindRowsVisible : 0;
+    size_t last = rows > kindRowsVisible() ? rows - kindRowsVisible() : 0;
     size_t first = row > 1 ? row - 1 : 0;
-    return -kit::layout::rowPitch * static_cast<float>(std::min(first, last));
+    return -kit::look::rowPitch * static_cast<float>(std::min(first, last));
 }
 } // namespace home
 } // namespace nativetv

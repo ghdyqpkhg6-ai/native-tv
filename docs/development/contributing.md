@@ -1,20 +1,50 @@
 # Contributing
 
-The server is a C++14 daemon in `native-tv/`; no Node runs on the TV or in the
-build. The [layout](https://github.com/ihtisham1211/native-tv/blob/main/CLAUDE.md#code-map)
+The server is a C++14 daemon in `native-tv/`; no Node runs on the TV, and the
+build needs none. The [layout](https://github.com/ihtisham1211/native-tv/blob/main/CLAUDE.md#code-map)
 and [module boundaries](https://github.com/ihtisham1211/native-tv/blob/main/native-tv/ARCHITECTURE.md)
 say where a change goes.
 
 ## Building and testing
+
+The host build and its tests need a C++14 compiler, CMake, pkg-config, Python 3
+(standard library only), json-c and libcurl, and nothing else:
+
+```bash
+# macOS, after xcode-select --install
+brew install cmake pkgconf json-c
+# Debian/Ubuntu
+sudo apt install g++ cmake ninja-build pkg-config python3 libjson-c-dev libcurl4-openssl-dev
+```
+
+`python3 native-tv/build.py --check` lists what a computer lacks and the command that
+installs it; `build.py` runs the same check before it starts CMake. Then:
 
 ```bash
 python3 native-tv/build.py --service-only --test
 python3 native-tv/build.py --service-only --test --sanitize --out native-tv/build-host-ninja-asan
 ```
 
-The ARM build, which `deploy.sh` and the Homebrew package need, takes the webOSbrew SDK:
-`python3 native-tv/build.py --sdk /path/to/arm-webos-linux-gnueabi_sdk-buildroot`, which builds the daemon, its worker
-and the TV app. To check only that a daemon change cross-compiles, add `--service-only --target nativetv-daemon`.
+`ninja` and `ccache` are used when installed and make rebuilds faster. `node` runs three
+more tests (the dashboard scripts and the metrics worker's output), the route and
+test-matrix checks and the emulator; without it those tests are listed as skipped (CI fails
+without it). `openssl` runs one more test and
+is skipped the same way. Building without `--service-only` adds the TV client, which needs SDL2,
+SDL2_image, SDL2_ttf and FreeType:
+
+```bash
+brew install sdl2 sdl2_image sdl2_ttf freetype
+sudo apt install libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev libfreetype6-dev libgles2-mesa-dev
+```
+
+The ARM build, which `deploy.sh` and the Homebrew package need, takes the webOSbrew SDK
+([getting it](../getting-started/install.md#get-the-sdk)) and, on the computer, only
+CMake, pkg-config and Ninja or make: `python3 native-tv/build.py --sdk /path/to/arm-webos-linux-gnueabi_sdk-buildroot`
+builds the daemon, its worker and the TV app. To check only that a daemon change
+cross-compiles, add `--service-only --target nativetv-daemon`. The Homebrew package
+(`scripts/build-ipk.py`) also needs LG's `ares-package`, which it runs with `npx` (so Node)
+unless it is on `PATH`.
+
 [Testing and CI](testing.md) lists every check CI runs and how to run
 each one locally. Code compiles with `-Wall -Wextra -Werror`.
 
@@ -25,6 +55,13 @@ TV readings go in `native-tv/tests/fixtures/tv/`.
 
 The pages the TV's own browser shows are strict ES5 and CSS for Chromium 38;
 only `native-tv/web/ui/` may use modern JavaScript.
+
+Text on the phone and computer dashboard, and the daemon's messages it shows, is keyed
+and has translations in `native-tv/assets/i18n/<lang>.json`, nine of them. A change to such
+text changes its English in one place and leaves the entries outdated: the English shows
+until each is redone (`scripts/check-strings.py` lists them), so a pull request need
+not translate, but may. A string removed or renamed takes its entry with it, or the check
+fails. [Strings](strings.md) has the rules and how to add a language.
 
 ## Docs move with the change
 
@@ -92,6 +129,20 @@ Look at a screenshot before it goes in: it shows the TV's own titles, apps and n
 The wizard's PIN, network and phone pairing screens (`tv-app-setup-pin.png`, `-network`,
 `-handoff` and `tv-app-pin-prompt.png`) are reached by pressing through the wizard, which
 writes the TV's settings, so they come from a TV before it is set up.
+
+The browser dashboard's screenshots (`dashboard.png`, `privacy.png`, one per tab page)
+come from the emulator's stand-in readings: `node scripts/emulate-tv.js --port 8090`, then
+headless Chrome at the dashboard's size, in the dark theme, the tab named in the address:
+
+```sh
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+  --window-size=1440,900 --virtual-time-budget=12000 --screenshot=docs/screenshots/server.png \
+  'http://127.0.0.1:8090/?tab=server'
+```
+
+The Metrics readings sit down the Overview, where that capture tears mid-scroll, so
+`metrics.png` is a browser's own screenshot of the scrolled page. Look at each one before it
+goes in; the emulator shows no apps, logs or LG settings, and the page says so where it matters.
 
 ## Pull requests
 

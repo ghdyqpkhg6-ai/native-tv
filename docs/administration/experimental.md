@@ -1,3 +1,7 @@
+---
+description: "Which Native Tv features are experimental and off by default, and how to turn them on: hiding LG's home screen system apps, custom screen savers on webOS 12 and later, and Native Tv Home."
+---
+
 # Experimental features
 
 Four features are experimental and off by default. Three are turned on under **Server** → **Advanced** → **Experimental features**, and Native Tv Home on its own **Home** tab.
@@ -20,7 +24,7 @@ webOS 10's home app keeps its layout on the TV's read-only system and looks nowh
 
 ## Native Tv Home
 
-A home screen of Native Tv's own in place of LG's, switched on from its own [Home tab](../dashboard/home.md) rather than under Advanced. It is offered on webOS 9, where it has been tried (a G3 and a C2 with webOS 9.2.2), and on webOS 10 (a G5 with webOS 10.3.1); on webOS 11 only with `"allowExperimentalHome": true` in `config.json`. While on, it is laid over LG's Home app in its place, which switching off takes away. The one TV setting it changes is LG's Home auto launch, which it turns off and puts back when Native Tv Home is switched off. A view that stops answering, and a server that stops or keeps failing, each give LG's Home its place back.
+A home screen of Native Tv's own in place of LG's, switched on from its own [Home tab](../dashboard/home.md) rather than under Advanced. It is offered on webOS 9, where it has been tried (a G3 and a C2 with webOS 9.2.2), on webOS 10 (a G5 with webOS 10.3.1), and on webOS 11, where it has had the least use; `"allowExperimentalHome": false` in `config.json` stops offering it on webOS 11. While on, it is laid over LG's Home app in its place, which switching off takes away. The one TV setting it changes is LG's Home auto launch, which it turns off and puts back when Native Tv Home is switched off. A view that stops answering, and a server that stops or keeps failing, each give LG's Home its place back.
 
 ## Why the first two are experimental
 

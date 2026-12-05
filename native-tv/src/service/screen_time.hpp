@@ -18,6 +18,8 @@ struct ScreenTimeDue {
 struct ScreenTimeBedtime {
     bool configured = false;
     bool inside = false;
+    // Inside a window that runs past midnight, after midnight: it began the day before.
+    bool startedYesterday = false;
     int64_t untilStartSeconds = 0;
 };
 
@@ -25,6 +27,9 @@ struct ScreenTimeBedtime {
 const std::vector<int> &screenTimeIdleChoices();
 // Fork: the times the live wallpaper screen saver offers, in minutes (0 is off).
 const std::vector<int> &screenTimeSaverChoices();
+
+// Whether a value is a clock time as the settings hold one: "HH:MM", or "" for none.
+bool screenTimeValidClock(const Json &value);
 
 // Validate and copy a partial screen-time settings document using the same
 // accepted fields and error strings as the legacy API.

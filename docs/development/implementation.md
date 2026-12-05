@@ -51,7 +51,7 @@ The daemon (`child_process`, `luna`) avoids this with:
 1. **Direct spawn**: Runs `/usr/bin/luna-send` directly with zero shell overhead, one child start at a time with a short gap between starts.
 2. **Internal Daemon Timeout**: Luna calls use `-w 2000` to prevent orphaned background processes if a system bus stalls.
 3. **In-Flight Concurrency Mutex**: If multiple HTTP pollers or MQTT intervals request stats simultaneously, they are coalesced into a single collection.
-4. **Memory Caching**: Telemetry is cached for 0.4 seconds (the TV's Live screen asks twice a second), delivering sub-20ms HTTP responses with zero subprocess spawning during rapid UI updates. Behind it, the reads a live subscription keeps current (the foreground app, volume and sound output for 60 s, power for 30 s) are dropped when the subscription reports a change, and keep their old short lifetimes (4 to 10 s, power not cached) while it is not delivering. LG's settings rows are kept for 2 minutes, and dropped by a control or a source or sound change.
+4. **Memory Caching**: Telemetry is cached for 0.4 seconds (the TV's Live screen asks twice a second), delivering sub-20ms HTTP responses with zero subprocess spawning during rapid UI updates. Behind it, the foreground app, power and the volume are taken from the last answer of their live subscription, with no `luna-send` of their own. The reads a subscription keeps current (the sound output, its settings and Bluetooth for 60 s to 5 minutes, power for 30 s when its answer is not to hand, picture settings and modes for 30 s) are dropped when it reports a change, and keep their old short lifetimes (4 to 15 s, power not cached) while it is not delivering. The owner's settings (lights, Wake on LAN, LG logo, device detection, Always Ready) are kept 5 minutes while the foreground-app subscription delivers, because leaving LG's Settings app drops them, and 60 s otherwise; the Wi-Fi name and the input names 5 minutes; the app list 10 minutes, dropped by an install, a removal or another app coming to the front; and the OLED readings 2 minutes, the panel hours 5. Every control from the dashboard or MQTT drops all of it. LG's settings rows are kept for 2 minutes, and dropped by a control or a source or sound change.
 5. **Deterministic MQTT Client Session**: Uses a static client ID and periodic availability reaffirmation so TV reboots or network reconnects never leave entities trapped in an "Unavailable" state.
 6. **Workers for subscriptions**: Each live Luna subscription holds one blocking worker for as long as it runs (eight with the state groups on), so the daemon runs with 12 and raises a lower `--workers` to 12 when state is on; with fewer workers than subscriptions every one-shot call queues behind subscriptions that never end.
 
@@ -257,6 +257,18 @@ becomes the remote shell's own `argv`:
   and dies when the connection closes — the server starts, publishes discovery,
   then vanishes. `start-stop-daemon -b -m` survives.
 
+Where the TV has `systemd-run`, `tvwebctl start` and `restart` run again under
+`systemd-run --scope`, so the server and its watchdog are in a scope of their own.
+Otherwise they are in the cgroup of whatever started them, and an LG service's
+restart kills its whole cgroup: upstream Glasshouse found the Homebrew Channel's
+start-up, and with it the server, its SSH and telnet, running in
+`webapp-mgr.service` on a 50NANO756PR (webOS 6), which some settings changes
+restarted, and in `ls-hubd.service` on a C2 (webOS 9.2.2). A scope is made first
+with `/bin/true`, so where none can be made the action runs where it is, once.
+It is skipped off a TV (no `/usr/palm/applications`), when already in a `tvweb`
+scope (the daemon restarting itself through `tvwebctl restart`), and for every
+other action. The Homebrew Channel's own SSH and telnet stay where they are.
+
 `rsync` ships with the Homebrew Channel but is broken on-device: it cannot load
 `libcrypto.so.1.1`. Use `scp`, which works over the sftp subsystem.
 
@@ -329,8 +341,11 @@ The front door checks it once, after the token gate: `adminRoute()` lists the
 `POST` routes that need a session (app install and uninstall, `/api/ssh`,
 `/api/services/toggle`, `/api/backup`, `/api/settings`, `/api/admin/pin`) and
 `adminControlAction()` the `/api/control` actions (`reboot`, `powerOff`,
-`setDashboardPort`, `setNetworkDebuggerAllowed`). Both apply to the TV's own
-loopback requests, which the token gate trusts, so the TV app asks too. Those
+`setDashboardPort`, `setNetworkDebuggerAllowed`, `installRelease`, `tvAppInstall`,
+`tvAppRemove`). Both apply to the TV's own loopback requests, which the token
+gate trusts, so the TV app asks too. The gate trusts loopback only with a
+loopback Host (`localhost`, `127.0.0.1`, `[::1]`; `loopbackRequest()` in
+`http_auth`), so a DNS-rebinding page in the TV's browser is not the TV. Those
 answer 403 `{"pin":true}` until the request carries an open session; with no PIN
 set the check passes, so an install with none behaves as before. To guard
 another route, add it to those lists and to the manifest note in
@@ -361,15 +376,6 @@ google-tv/
     common.js
     qr.js
   pages/
-    home/
-      index.html
-      home.css
-      home.js
-      quick.js
-    dashboard/
-      index.html
-      dashboard.css
-      dashboard.js
     setup/
       index.html
       setup.css
@@ -378,32 +384,21 @@ google-tv/
       index.html
       setup-phone.css
       setup-phone.js
-    kit/
-      index.html
-      kit.css
-      kit.js
 ```
 
 `shared/common.css` is the single source for reusable TV styles: fonts, reset,
 type, themes and components from Google's TV Design Kit. Its named
 `/* @section name */` blocks are selected by each HTML file's `data-sections`
-attribute, in the order listed. Home selects `tokens fonts reset base button list
-card chip controls overlay drawer progress carousel boot field keyboard`
-(quick settings, carousel, boot and content views); the dashboard adds its
-list, tab, chip and overlay components. The server includes
-only those blocks, so sharing a file does not make Home parse the entire kit.
+attribute, in the order listed. Setup selects `tokens fonts reset base button list`
+and the phone form selects `reset`. The server
+includes only those blocks, so sharing a file does not make a page parse the
+entire stylesheet.
 
 Chromium 38 (webOS 3.x) has no CSS custom properties, so the token table is
 documentation and rules use literal values. Sizes are in rem, 1rem being 1%
 of screen height: the base section sets it to 1vh, and the fixed 1920x1080
 Home stage sets 10.8px. `.focus` is focused, `.on` selected and `.dim`
 disabled.
-
-The `carousel` and `boot` sections use Home's fixed 1920 × 1080 pixel stage.
-The gallery scales their frames to fit its width. Home keeps its colour
-overrides in `home.css`, where `applyColours` swaps the editable text literals;
-the shared sections use the kit's default colours. Runtime class updates
-retain the component classes when the hero changes or the boot screen fades.
 
 A page names its parts with `<link>` and `<script src>` under
 `/assets/google-tv/`, and the daemon (`http_static_assets.cpp`) puts them back inline on its first
@@ -416,11 +411,9 @@ customisation. `shared/common.js` owns English text interpolation and HTML
 escaping; `shared/qr.js` owns QR rendering. Shared scripts precede page scripts
 and are joined with explicit statement boundaries.
 
-The old addresses (`/assets/dashboard.html`, `setup.html`, `home.html`)
-answer 302 to the page-folder URLs. The previous flat addresses under
-`/assets/google-tv/pages/` resolve directly
-to the same assembled pages, without an extra redirect. `/assets/qr.js` remains
-an alias for the shared QR helper.
+`/assets/setup.html` redirects to the setup page. The flat setup and phone setup
+addresses under `/assets/google-tv/pages/` resolve directly to the assembled pages.
+The Homebrew launcher opens `com.tvweb.dashboard` through the webOS app manager.
 
 Keep static CSS and JS out of these HTML files. Page-specific styles belong
 beside the markup; reusable rules belong in `shared/common.css`. Runtime values
@@ -543,12 +536,12 @@ Two further details from that file:
 The remap therefore catches the key earlier: `systemUi.js` runs before
 `appLaunch.js`, so a `case WebOS.Key_webOS_<Name>:` added to
 `handleSystemKeys()` that returns `KeyPolicy.Accepted` launches the chosen app
-and the CP-hotkey handler never sees the press. `shortcut-key.sh` bind-mounts a
+and the CP-hotkey handler never sees the press. The prototype bind-mounted a
 patched copy, rebuilt each time from a pristine original so cases cannot
-compound, and refuses to mount anything `node --check` rejects - a key filter
+compound, and refused to mount anything `node --check` rejected - a key filter
 that does not parse takes the compositor down with it. The mount does not
 survive a reboot, so a power cycle is always the way back; the boot hook
-re-applies it, before the compositor starts where it can, which saves a restart.
+re-applied it, before the compositor starts where it can, which saves a restart.
 
 Two traps when working on it: validate the staged copy under a name ending
 `.js`, since `node --check` refuses an unknown extension like `.tmp` and the
@@ -719,10 +712,33 @@ chosen with `applicationManager.launch(id, "{}")` or nothing; every other key
 returns `NextPolicy`. A key set to a media control holds `media:` and the
 control's name (`media:pause`) in place of an app id, and its press sends the
 control's Linux key code through `com.webos.service.networkinput/test/sendKeyCode`,
-the same codes as the dashboard's media buttons (play 207, pause 119, stop 128,
+the same codes as the dashboard's media buttons (OK 28, play 207, pause 119, stop 128,
 rewind 168, fast forward 208, volume up 115, volume down 114, mute 113;
 volume repeats while the key is held). Those keys go through the chain again, and the
 filter names none of them, so they reach LG's filters and the app in front.
+A key set to an action holds `action:` and its name (`action:screenOff`, `action:powerOff`) and its
+press calls `com.webos.service.tvpower` `/power/turnOffScreen` or `/power/powerOff` with `{}`, the
+two calls the daemon makes itself for the same actions. Screen off and Power off are offered only
+while `allowControl`, and for Power off `allowPower` too, are on, since the filter runs in the
+compositor where the server's switches cannot be checked; a key set earlier keeps its action if a
+switch is turned off later, until it is changed. The calls are the filter's own, under its role, which
+reaches `com.lge.*`, `com.palm.*` and `com.webos.*` services; a call to `tvpower` from the filter was
+answered on a B3 ([research](tv-research.md#running-our-own-code-early-in-a-cold-start-b3-webos-1032)),
+and the filter already calls `/power/getPowerOnReason`. That `powerOff` and `turnOffScreen` are
+allowed has not been tried on a TV, and a refusal would leave the key taken and doing nothing. A key
+the filter takes does not reach the daemon through the filter (its console output is in no
+file, and a bus service of ours runs a fixed script that takes no input from the call), but the
+daemon's reader of the remote's input devices (`remote_buttons`) does not need it: Glasshouse read a
+press the filter had taken on the remote's own device all the same, for the microphone and Google
+Assistant on a C2 (webOS 9.2.2, [research](tv-research.md#remote-button-codes-and-the-input-device-c2-webos-922)),
+and that has not been repeated here. A key set to Home Assistant holds `action:homeAssistant` and the
+filter does nothing for it, keeping the press from LG while the reader reports it as a Remote Button
+event, which is why the choice is offered only for the buttons that are reported and while MQTT is
+on. OK is `media:ok`, KEY_ENTER (28), for a remote whose own OK is the scroll wheel's press.
+`tests/ui/test-remote-keys-filter.js` runs the
+filter against stand-ins for the compositor's objects, which shows what the script does and not what
+the compositor allows. Only the JavaScript filter has actions: webOS 11's native key handling only
+launches apps, as it has no media controls either.
 LG's files are never written. configd has no way to
 delete a value, so **As LG has it** on every key leaves the filter in the
 chain, passing every key on, and `tvwebctl restore-keys` takes it out, deletes
@@ -831,7 +847,12 @@ starts the adapter on demand, so there is no unit to switch off; it shows
 blocked with `applicationManager/blockSystemApp` (`forceBlockSystemApp: false`,
 as webOS 11 requires; a second block is answered "already blocked") and
 released for **As LG has it**, and the press is answered from the log as the
-AI button's is. The adapter's toast is not shortened by `closeToast`, so for
+AI button's is. A TV that will not block the view (a C3 on webOS 11.2.0 answers
+"exist in listLaunchPoint", since the view has a launch point there) is not
+asked again until the server restarts: the refusal is remembered, the block
+recorded before it was asked for is taken back, and the key leaves the saved
+map. The rest of a write stands, the answer carries a `note`, and the Alexa
+button is not offered. The adapter's toast is not shortened by `closeToast`, so for
 4 s from the press toasts are switched off with `notification/disable`, which
 makes the service refuse new ones rather than queue them, and back on with
 `enable`; any other toast in that time is refused too. `remotekeys-toasts-off`
@@ -862,15 +883,38 @@ Other tools edit `/etc/hosts` too: AmazOff points
 lines over each time it is written. Switched off, the table comes down unless
 the file underneath lacks some of them: on a C4 on webOS 10.3.1 that file is on
 the read-only squashfs rootfs, so the table goes back up blocking nothing, and
-stays until the next reboot. A line is the blocker's own if it is a comment, a
-localhost line, a sinkhole (`0.0.0.0` or `::`) or names a host the table
-decides on, and anyone else's otherwise. The last rule is for the Homebrew
-Channel's update block, which points LG's update servers at `127.0.0.1` and
-`::1` and must not outlive update blocking being switched off. At boot,
+stays until the next reboot. A line is never kept if it is a comment, a
+localhost line, or a redirect that names a host the table decides on: the
+Homebrew Channel's update block points LG's update servers at `127.0.0.1` and
+`::1` and must not outlive update blocking being switched off. A sinkhole
+(`0.0.0.0` or `::`) is the table's own in the table's own file, up to the
+`# Kept from /etc/hosts` header, and another tool's after it; in any other file
+every sinkhole is that tool's, as Life's Good Without Spying's and LG App Update
+Blocker's are (they write nothing else), and is kept even where a tier blocks
+the same name, so it outlives the tier being switched off. Before this, every
+sinkhole was dropped, and the Homebrew Channel's update block being on, which
+keeps the table mounted whatever the tiers say, stopped those tools blocking. At boot,
 `50-tvweb` takes them from that boot's `/etc/hosts` before mounting and drops
 the previous boot's, so a tool that is no longer started leaves nothing behind.
+
+Block TV software updates sinkholes `snu`, `nsu`, `snu-dev`, `su`, `su-dev` and
+`su-ssl` under `lge.com`. `nsu` and `snu-dev` come from
+[a guide for a webOS 10.2.1 TV](https://forum.level1techs.com/t/lg-tv-block-mini-how-to/255178),
+not from a capture. `tv.wiselg.com` is left out because on webOS 11 it is the
+Content Store's platform, and `elastic.lgwebostv.com` because nothing found says
+it serves updates.
 The table is written in place rather than replaced, since app jails such as
 Amazon's bind-mount it as their own `tmp/hosts` while it is mounted.
+
+There is no switch for LG's device scans. 0.124.0 and earlier had **Answer
+device scans on the TV**, which put the table up on its own and added a line
+naming each host address of the TV's private IPv4 networks as itself
+(`192.168.2.7<TAB>192.168.2.7`), but the scans never read the table
+([LG's device scans](tv-research.md#lgs-device-scans-webos-922-c2)). The
+daemon deletes its file, `/var/lib/tvweb/local_lookups`, at start. If the
+table is still mounted from before an update, it is rebuilt without those
+lines, or taken down when the ad blocker and update blocking are off. A line
+naming an address as itself is still not carried over as another tool's.
 
 The ads tier includes LG's ad, tracking and diagnostics hosts and a compact
 list of common third-party ad and measurement endpoints. The following are
@@ -878,25 +922,39 @@ list of common third-party ad and measurement endpoints. The following are
 
 | Domain | What it actually serves |
 | :--- | :--- |
-| `ngfts.lge.com`, `aic-ngfts.lge.com` | Content and firmware delivery CDN |
+| `ngfts.lge.com`, `aic-ngfts.lge.com`, `eic-ngfts.lge.com` | Content and firmware delivery CDN; the European host also serves Home search posters |
 | `cdplauncher.lgtvcommon.com`, `lgchhomeapp.lgtvcommon.com` | The Home launcher's recommendations and usage reports; needed by the Content Store after a factory reset |
-| `lgtviot.com` | The ThinQ cloud: the LG ThinQ app can no longer control the TV with it blocked |
-| `ueiwsp.com` | Universal Electronics' identification of devices connected over HDMI-CEC |
+| Home's `homeprv`, `nudge`, `rdl`, `recommend`, `service` and `wiseconfig` under `lgtvcommon.com`, and `pnv`, `wiseresource` and `qcardservice` | Home recommendations, configuration and pairing; the bare hosts and with `aic`, `eic` and `kic`, plus the exact `ruc` names Glasshouse lists |
+| `lgtviot.com`, `api`, `ocp`, `commonpush`, `push`, `sports` and `buddy` under it, and `lgeapi.com` | The ThinQ cloud, API, push, sports and LG account services: the LG ThinQ app can no longer control the TV with them blocked. Bare, with LG's regions (`aic`, `eic`, `kic`, `eu`) and the TV's country (the countries LG is seen using until it is known); OCP and ThinQ also with the region joined by a hyphen (`eic-ocp.lgtviot.com`) |
+| `lgthinq.com`, `connect-client`, `common`, `iotservice`, `service`, `op-lss`, `lss`, `noti`, `prd-api` and `it-service` under it | ThinQ connection, IoT and account services; a hyphenated region (`eic-connect-client.lgthinq.com`) where LG's own names use one |
+| `app.lgwebostv.com`, `lgrecommends.lgappstv.com` | The Content Store's interface and app recommendations; blocking them stops the store opening. Bare and with the TV's country only (their documented variants), with no regions |
+| `eic.lgchhomeapp.lgtvcommon.com`, `app-lgwebos.pluto.tv`, `sp.pluto.tv`, `tags.tiqcdn.com`, `lg-channelplus-eu-beacons.xumo.com`, `lg-channelplus-eu-mds.xumo.com`, `bss.lgechannel.com`, `lgechannel.com` | LG Channels and its Pluto and Xumo dependencies; blocking them may affect Pluto features |
+| `mtalk.google.com`, `device-provisioning.googleapis.com` | Google's [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging/network-configuration) endpoints; apps that use them lose push notifications. Their use on the TV is not established; shared Google hosts such as `clients3.google.com` are left out |
+| `ueiwsp.com`, `www.ueiwsp.com` | Universal Electronics' identification of devices connected over HDMI-CEC |
+| `avsxappcaptiveportal.com` | Amazon's Alexa SDK asks it for `/generate_204` on a timer while Alexa runs, to tell whether the TV is online; blocked, Alexa reads the TV as offline |
 | `lgtvsdp.com` (and `us.`/`gb.`/`eu.`) | Service platform behind the Content Store on webOS 4 |
-| `nextlgsdp.com` (and `us.`/`gb.`/`eu.`) | The same on webOS 9 |
+| `nextlgsdp.com` (and `us.`/`gb.`/`de.`/`eu.`, the macro-regions `af`, `as`, `la`, `me`, `na`, `eu7`, and a `country7` name for the countries LG documents one for: `au`, `br`, `cn`, `hk`, `id`, `il`, `jp`, `kr`, `my`, `sg`, `tw`, `us`, `vn`, `za`; there is no `de7` or `gb7`) | The same on webOS 9 |
+| `ibs.nextlgsdp.com`, `ibsstat.nextlgsdp.com` (bare, with LG's regions and the TV's country) | The `ibis_secure` and `ibis_stat_secure` services of sdx |
+| `tv.wiselg.com` (bare, with LG's regions and the TV's country), `ruc.tv.wiselg.com`, `ngfts.tv.wiselg.com`, `eic-gfts.tv.wiselg.com`, `dev-ruc-ngfts.tv.wiselg.com` | LG's platform on webOS 11, where it also carries the diagnostics report upload (`rdx/10.0.0/`) and app usage statistics, so neither can be blocked on its own there. `ngfts` is the content CDN, `eic-gfts` a regional alias seen on a C4, and `dev-ruc-ngfts` a name in C5 firmware strings with no traffic seen |
 
 `com.webos.appInstallService` names the one its own set installs from:
 `http://GB.lgtvsdp.com` on a B8, `http://GB.nextlgsdp.com` on a C2. The full
 tier adds whatever that file says, so a firmware using neither is still covered.
 
-`wiselg.com` is not on either list, though the full tier still blocks it if
-`appInstallService` names it as its store. On webOS 11 the Content Store's
-first request goes to `<country>.tv.wiselg.com`, and a factory-reset TV asks for
-`ngfts.tv.wiselg.com` during setup
+`wiselg.com` itself is on neither list, but the full tier blocks the
+`tv.wiselg.com` names above, and whatever `appInstallService` names as its store.
+On webOS 11 the Content Store's first request goes to `<country>.tv.wiselg.com`,
+and a factory-reset TV asks for `ngfts.tv.wiselg.com` during setup
 ([Huttunen](https://fabricati-diem.inform.social/post/deshittification-as-a-service-part2-bypassing-the-app-store-gatekeeper/)),
-which suggests it is that release's service platform, in place of the SDP
-hosts. None of the tested TVs runs webOS 11, and Huttunen reports Netflix
-being interrupted after a cold boot with it blocked.
+which is that release's service platform, in place of the SDP hosts: on an
+OLED77C5PUA (webOS 11.2.0) sdx's server list names `<country>.tv.wiselg.com`
+(sign-in, set-up, logging, Home) and `<region>.tv.wiselg.com` (the Content
+Store, search, app usage statistics and the diagnostics report upload, which
+`getRdxServerUrl` gives as `https://AIC.tv.wiselg.com/rdx/10.0.0/`), and the
+clock comes from the same servers (`systemTimeSource` `sdp`). That is Glasshouse's
+measurement, not ours: none of Native Tv's tested TVs runs webOS 11. Huttunen
+reports Netflix being interrupted after a cold boot with the host blocked, so
+the `tv.wiselg.com` names wait for the clock, as `nextlgsdp.com` does.
 
 The `lgtvcommon.com`, `lgtviot.com` and `ueiwsp.com` rows, and
 `smartad.lge.com` on the ads tier, come from the blocklist in
@@ -921,7 +979,9 @@ left out of this expansion.
 
 The TV scans the hosts file during resolution, so this is deliberately a
 small selection rather than the upstream list's tens of thousands of names.
-The privacy regressions cap the built-in table at 24 KiB, check both address
+The privacy regressions cap the built-in table at 24 KiB for a TV whose country is known and, for
+the Everything tier, at 32 KiB before it is (the regional names are then listed for seven countries),
+check both address
 families and protect representative playback and platform hosts. These are
 table checks, not a guarantee that every app tolerates blocking ad requests.
 
@@ -964,8 +1024,56 @@ To prevent this while preserving full platform blocking:
   entirely, and `nextlgsdp.com` is blocked immediately.
 * With an [NTP server](#setting-the-clock-from-ntp) configured, the first answer it
   gives sets the time as `sdp`, which ends the wait at once.
-* An owner's hosts list that names `nextlgsdp.com` or a name under it gets the same wait,
-  on either tier.
+* An owner's hosts list that names `nextlgsdp.com` or `tv.wiselg.com`, or a name under
+  either, gets the same wait, on either tier.
+* On webOS 11 the clock servers are `tv.wiselg.com` (see above), and the same wait covers
+  every name under it and the Content Store's host when `appInstallService` names one under
+  either domain (`us.tv.wiselg.com` on a C5). The ads tier blocks one name under
+  `nextlgsdp.com`, `rdx2.nextlgsdp.com` (with LG's regions and the TV's country), which
+  sdx hands out as its report upload address on a C4 on webOS 10.3.1
+  (`https://US.rdx2.nextlgsdp.com/rdx/9.0.0/`; measured by Glasshouse), so that tier waits
+  for the clock too, and never blocks the clock hosts themselves.
+
+### AirPlay's key check
+
+AirPlay's first pairing after each power-on has the TV's AirPlay daemon ask
+`com.webos.service.mfi` to check the TV's MFi key with LG, through sdx's
+`sdp_airplay` service on `<country>.nextlgsdp.com` (`<country>.tv.wiselg.com` on
+webOS 11). With that blocked, `downloadKey` answers -5 and the daemon waits 10 s,
+longer than the iPhone does, which says "Unable to Connect": a B4 on webOS 10.3.2,
+as reported to Glasshouse (#1434), not measured by Native Tv. The daemon skips
+the check while `/tmp/mfi_key_requested` exists, and a power-on deletes that
+file but not a directory with something in it. So while the table blocks the TV's
+country's clock server (`AdBlockStore::syncAirplayKeyCheck`, run after every
+change to the table, at start, when the TV's country is learnt and when the clock
+wait ends), that path is a directory holding a folder, `nativetv`, of ours; once
+it does not, the folder goes, and the directory if nothing else is in it. A file
+the TV left there is replaced by the directory. The key itself is still read from the TV's
+secure store. Nothing is read or written where no table is mounted.
+
+### The log upload settings
+
+`option.dbgLogUpload` (true from the factory) and `option.faultLogUpload` (false) are read
+by LG's diagnostics uploader, `uploadd`, which refuses to send while either is false;
+PmLogDaemon, prosense and remotediag read `faultLogUpload`. LG's menus have no switch for
+either (`ui.visible: false`). The Privacy tab's **Log uploads to LG** writes them as
+`true` or `false`, which is how LG stores them, where every other switch of the tab is
+`"on"` or `"off"` text (`storeAsBoolean` in `lg_settings.cpp`). The section is `uploads`,
+so `/api/lgsettings?section=uploads` and `/api/privacy` read it, the one-switch-off
+summary lists one that is on under usage reports, and Home Assistant gets no entity for it.
+
+PmLogDaemon writes `dbgLogUpload` at each boot from the answer of sdx's `rdxdev_secure`
+service (the debug log whitelist), so it was true again after every start on an OLED77C5PUA on
+webOS 11.2.0 while LG's `defaultSettings.json` says false; a C2 on webOS 9.2.2 kept both off
+(both Glasshouse's measurements,
+[written up here](tv-research.md#lgs-cloud-and-its-uploads-measured-by-glasshouse-oled77c5pua-webos-112-c4-webos-1031)).
+So a row with `holdsOff` is recorded when the TV takes an off, in
+`lgsettings-held.json` (`{"dbgLogUpload": false}`), and `HttpFrontDoor::reapplyHeldSettings`
+reads each recorded setting and writes the off again when it finds it on: 60 s after the
+daemon starts (`TVWEB_HELD_SETTINGS_DELAY_MS` shortens that for the tests), hourly, and each
+time the TV is switched on. A write that turns it on drops the record, which hands it back
+to LG; nothing is written for a setting that reads off, or where the TV does not report it,
+or with controls off.
 
 ### The owner's hosts list
 
@@ -1147,6 +1255,16 @@ the server's answer, and the service adds the time since then. Native Tv logs
 one line when it starts, one each time it sets the clock, and one at each
 change of error state.
 
+The service can accept a time and leave the clock where it was (a TV
+reported to Glasshouse took every hourly set and stayed about 6940 s out, see
+[the time service's sources](tv-research.md#the-time-services-sources-webos-443-b8-webos-922-c2)).
+So after each set `time/getSystemTime` is read back. A clock still 5 s or more
+from the time given is reported as not taking it, with the source the TV then
+reads from, is counted as an error and not as a set, and is tried again at the
+next hourly sync. The Server tab's status (`/api/update`) carries how far out it
+stayed as `ntp.notTakenS`.
+With no answer from the read-back, the set counts as done.
+
 ---
 
 ## Counting watch time
@@ -1192,14 +1310,21 @@ reports itself on before its screen does, so a TV switched back on after the
 daily limit or bedtime switched it off gets its toast once the screen is on,
 the screen off 10 seconds later, and the TV off after 5 minutes, unless the
 limit has been changed by then. That the limit switched it off is kept in
-`/var/lib/tvweb/screentime.json` until the limit no longer applies or the
-settings are changed, as a C5 (webOS 10.3.1) shuts down fully and starts the
-server again when switched on.
+`/var/lib/tvweb/screentime.json`, with the local day of the daily limit or the
+day its bedtime began (`{"switchedOff":{"bedtime":"2026-11-19"}}`), until the
+limit no longer applies, another day's limit or bedtime does, or the settings
+are changed, as a C5 (webOS 10.3.1) shuts down fully and starts the server
+again when switched on. A TV kept off through the day and switched on in the
+next bedtime gets that bedtime's toast and minute. A marker written without its
+day, as up to 0.126, is dropped at start.
 
 Turning the screen off over LG's screen saver does not hold, so when it is
 showing, Back dismisses it first and the screen goes off 1.5 seconds later.
-Either way, a screen back on 3 seconds after is turned off once more. Checks
-wait meanwhile, as the screen saver closing reports the screen on.
+Either way, a screen still on 3 seconds after is turned off once more, and no
+more, as on LCD sets `turnOffScreen` fails or does nothing. Checks wait
+meanwhile, as the screen saver closing reports the screen on, and go on once
+the screen is off or the second try is over. Changing the limits or stopping
+the server drops a screen-off or power-off under way, Back key press included.
 
 The idle power-off (`screenTime.idleMinutes`) runs in the same enforcer but needs neither the limits switched on nor watch time. The
 enforcer keeps the time of the last sign of activity on the steady clock: a key press that the remote reader
@@ -1209,6 +1334,52 @@ chosen one it shows a toast and switches the TV off a minute later if nothing ha
 screen-time limits' own, so it needs `allowControl` and `allowPower`. The raw presses of some remotes do not reach
 `/dev/input` (see "Native key filters" in [tv-research.md](tv-research.md)), which is why app, input and volume
 changes count too.
+
+## Volume ceiling
+
+`volume_ceiling_enforcer` listens to the `audio` group of the live state, the same
+subscription the Overview's volume reads, so a change from any source arrives as an event:
+the remote's keys, an app, the dashboard, MQTT. It sets the volume back with
+`com.webos.audio/setVolume` when it is over the limit for the TV's local time
+(`service/volume_ceiling.cpp`), one request at a time, and checks again on the next event or
+every 30 s, which catches a night window that starts under a volume already set.
+
+The command goes through the command policy under its own resource, `volume-ceiling`, so that
+it does not collide with a person's `audio-volume` command in the dashboard (a busy resource is
+refused, not queued). A refusal of the kind LG gives an external sound device ("Current Scenario
+doesn't support volume") holds the enforcer off for five minutes. The start-up volume is set 3 s
+after the screen comes on, for the audio service to be up, and once at start-up when `/proc/uptime`
+is under 180 s: a C5 on webOS 10.3.1 shuts down fully and starts the server again as it comes on, so
+it sees no change of power. The TV's clock before 1 January 2026 is taken as unset, and leaves the
+night window out. Nothing is cached: the settings the front door saves are handed to the enforcer
+on the loop.
+
+## Typing into the TV's text fields
+
+`POST /api/keyboard` (`service/keyboard.cpp` maps the request) calls LG's text-input
+service, `com.webos.service.ime`: `insertText` with `{"text", "replace"}`, `deleteCharacters`
+with `{"count"}` and `sendEnterKey`, through the command policy under the resource
+`ime-keyboard`. LG's
+[reference](https://webosose.org/docs/reference/ls2-api/com-webos-service-ime) documents the
+three, with `replace` a boolean, which is how it is sent; that reference's own text for
+`insertText` is a copy of another method's, and a TV was not available to try them, so only
+the stand-in `luna-send` has answered them. Text longer than 256 characters, or with a control
+character (a line break presses Enter in some fields, which is what the enter action is for), is
+refused before it reaches the TV. The TV's refusal, with its `errorText`, comes back as
+`{"ok":false,"error":...}` with status 200, as `/api/control` does. The service also has
+`registerRemoteKeyboard`, which tells when a field gains focus; it is not used, so the page
+cannot tell beforehand whether a field is open.
+
+## Exporting the block list
+
+`GET /api/adblock/export` builds the names with `adBlockExportNames`, which is `adBlockList`
+at the tier (the current level, or ads while off) with the update servers when updates are
+blocked, and formats them with `adBlockExport`. It uses `sdpGraceActive` false, so the
+`nextlgsdp.com` hosts are in the full tier, which the TV itself leaves out for a while after
+a start. A hosts file and a Pi-hole list match exact names, as the TV's table does, so the
+regional names (`gb.info.lgsmartad.com` and the like) are listed one by one; an AdGuard
+rule also matches subdomains. The page's links carry the token as `k=`, as a download
+cannot send a header.
 
 ## Reading the Magic Remote's battery
 
@@ -1240,21 +1411,90 @@ TV-RESEARCH.md has how this was found.
 `service/release_check` fetches
 `github.com/ihtisham1211/native-tv/releases/latest/download/<id>.manifest.json`,
 the file `scripts/build-ipk.py` writes and the Homebrew Channel workflow attaches
-to each published release (a pre-release is never "latest"). The manifest has to
+to each release's draft, before it is published (a pre-release is never "latest"). The manifest has to
 name Native Tv's app id, an `x.y.z` version and a 64-digit SHA-256; the release
 and `.ipk` links are then built from that version, not read from the file. The
 request is libcurl through `AppPackageFetcher`, cancelled after 20 seconds, and
 the manifest is read to 64 KB. A server built from a clone reports its version
 without the `+commit` suffix, and says it was built from source.
 
-The result is only reported, in `/api/update`'s `release` block (the route is
-the shared server status, not an update route): installing stays with the
-Homebrew Channel, because `AppPackagePolicy` refuses Native Tv's own package and
-its SHA-256 comes from the same release as the package, so it detects a corrupted
-download but proves nothing about who published it. The dashboard's **Open
-Homebrew Channel** is `launchApp` on `org.webosbrew.hbchannel`. Installing the
-`.ipk` does not replace the running server either: that happens when the app's
-launch page next runs `install.sh`.
+The result is reported in `/api/update`'s `release` block (the route is the
+shared server status, not an update route), with the state of an update in its
+`update` object. The package's SHA-256 comes from the same release as the
+package, so it detects a corrupted download but proves nothing about who
+published it.
+
+## Installing a release from the Server tab
+
+The `installRelease` action of `/api/control` (an admin action: the PIN's
+session is needed when one is set) starts `service/release_update`'s
+`ReleaseUpdate` on a worker thread, with the version the dashboard asked the
+owner about; it is installed only while it is still what the last check found.
+`daemon/release_update_steps` holds the steps, which the unit tests replace:
+
+1. **Read.** The release's own manifest, `releases/download/v<version>/<id>.manifest.json`
+   (not the latest link, which may have moved), is read by the same libcurl call
+   as the check and must name this app, this version, this version's package file
+   (`<id>_<version>_all.ipk`, which is also the only name it is downloaded as) and
+   the same SHA-256 the check showed.
+2. **Download.** To `/media/developer/temp/nativetv-update` (`TVWEB_UPDATE_STAGING`
+   moves it, for tests), through `AppPackageFetcher::downloadHttps` with its size limit set from the free
+   space (a third of it, at most 256 MB). The progress is the bytes written.
+3. **Verify.** The file's SHA-256 against the manifest's. `AppInstallExecutor`
+   then compares it again, before it calls `dev/install`.
+4. **Install.** `AppInstallExecutor` with `allowNativeTv`, which `AppPackagePolicy`
+   otherwise refuses for Native Tv's own package (the Homebrew Channel's stays
+   refused: `dev/install` strips the root a package's services were given, and
+   this package has none). The staged file is deleted afterwards, as the installer
+   needs the room.
+5. **Apply.** After the app's `payload/tvweb/VERSION` is the new version (waited for
+   up to 30 s, as `dev/install` can finish after luna-send gives up), the app's
+   `payload/install.sh`, found by `/var/lib/tvweb/.from-homebrew-channel`, is started with the argument `update`, in its own
+   process group with its output in `update.log`. It restarts this server,
+   so the step only returns when it did not: the installer's last line says why, and
+   a server it left running reports that it did not restart. A shutdown stops the wait
+   rather than holding the restart.
+
+`install.sh` is where the swap is made safe.
+
+- **One run at a time.** It takes `/var/lib/tvweb/.install.lock` first, a symlink made
+  with `ln -s`, which is atomic and whose target, `pid:boot_id`, says who holds it. A
+  lock whose pid is gone, or is from another boot (a power cut, or a pid since given to
+  something else), is taken over, and only the stale one is removed. A run that finds a
+  live holder answers `{"ok":false,"error":"an install is already running"}`. The traps
+  that release it are set before it is taken, so a signal cannot leave it behind.
+- **The old files are kept.** Before it replaces anything it links the files it is about
+  to replace into `.previous` (hard links, copies where a link cannot be made), which is
+  safe because the new ones go in by rename and leave the old inodes alone. It goes
+  ahead only when all are kept.
+- **Up means kept running.** After the restart it waits for the heartbeat file
+  (`/var/run/tvweb.beat`, which `tvwebctl` removes when it stops a server and the server
+  writes when it has finished starting) for up to a minute. Then, for
+  `TVWEB_UPDATE_SETTLE_SECONDS` (12), it needs the pid in `/var/run/tvweb.pid` to stay
+  the same and alive and the heartbeat to stay there: a daemon that reaches its event loop
+  and dies, or is started again by the watchdog under another pid, is not up.
+- **Putting back.** Without that, or if the files did not take, it puts the kept files
+  back by rename, restarts, and writes the reason to `.update-failed`, which the restored
+  server reads at its next start and shows. Opening the app afterwards does not try again
+  (the launch page runs it with no argument, and it leaves the old server running while
+  `.update-failed` names the version it carries); the server's update passes `update`
+  and does. It is the same script the app's launch page runs, so a package installed by
+  hand is also undone when its server does not start. The data files (`config.json`,
+  `home.json` and the rest) are never among the files it replaces. The new server may
+  have started to change them before it failed, which is the one thing this does not
+  undo.
+
+The staging folder is opened with `O_NOFOLLOW` and checked with `fstat` (the server's own
+user, no group or other write bits) before the package is made in it with `openat`, and
+the same check guards emptying it. The manifest and package come from
+`AppPackageFetcher::downloadHttps`: https only (http only to `127.0.0.1`, for the tests),
+redirects only to https, five at most.
+
+One update runs at a time. While it works an app install is not started or confirmed
+and `restartServer` is refused; an update is not started while an install works or an
+upload is held. An MQTT command cannot start one (`routeMqttControlTopic` and
+`executeMqttControl` both refuse it). `update.log`, `.update-failed` and `.previous` are listed in
+[What the dashboard changes](../administration/tv-changes.md).
 
 `update.check` in `config.json` (off by default; the key the backups already
 carry) switches the daily check on. It reuses `DailyBackupScheduler`: five
@@ -1337,7 +1577,7 @@ The package is hashed as a stream and read as a stream; it is never held in memo
 
 * The `ar` archive must hold exactly `debian-binary`, `control.tar.gz` and `data.tar.gz`, once each, every member inside the file. Odd-length members are padded to even, and the last may omit the pad.
 * Each tarball is gunzipped as a stream and abandoned once it unpacks past its cap: 1 MB for the control tarball, 2 GB for the data tarball. A header checksum is verified on every entry, at most 20,000 entries are read, and `appinfo.json` may be at most 64 KB.
-* Long-name (`L`, `K`), pax (`x`, `g`, `X`) and base-256 size entries are refused rather than interpreted, as are entry types other than files, directories and links, and any path that is absolute or contains `..`. A tar that has data after its end-of-archive blocks is refused, and so is an `ar` member of the tarballs under 18 bytes, which cannot be gzip.
+* A GNU long-name entry (`L` for a path, `K` for a link target, which GNU tar writes for anything over 100 characters) gives the next entry its path or target, and that entry is then checked like any other. One is at most 4,096 bytes; one with nothing after it, two of a kind in a row, or an empty one is refused as a damaged archive. Pax (`x`, `g`, `X`) and base-256 size entries are refused rather than interpreted, as are entry types other than files, directories and links, and any path that is absolute or contains `..`. A tar that has data after its end-of-archive blocks is refused, and so is an `ar` member of the tarballs under 18 bytes, which cannot be gzip.
 * A link (symbolic or hard) is accepted only at least one level inside `usr/palm/{applications,services}/<id>/`, with a target that stays in that `<id>` directory, and no later entry may sit at or below a link's path. The path rules look at names, so a link that left its directory would let a later entry land where they never looked.
 * Only `usr/palm/applications/<id>/` and `usr/palm/services/<name>/` are read. Of the data, only `appinfo.json` is kept, plus the first 20 bytes of binaries in a service or an app's `bin/`, whose ELF `e_machine` is compared with that of `luna-send` or node. `uname -m` is not used, because some models report aarch64 with a 32-bit armhf userspace.
 * Every app and service id must be the package name or begin with it followed by a dot, and none may be under `com.webos.`, `com.palm.` or `com.lge.`, protected, or already present in a system app directory.
@@ -1375,7 +1615,7 @@ Home screen bloatware tile hiding allows built-in or preloaded system apps (whic
 ### Non-Destructive Manifest Bind-Mounts
 1. **Manifest Overrides**: For each hidden app ID, `app_tile_manager` stages a modified `appinfo.json` in `/var/lib/tvweb/appinfo-overrides/<id>.json` with `"visible": false`.
 2. **Multi-Base Probing**: Overrides are bind-mounted over every discovered location for the target app manifest (prioritizing `/media/system/apps/usr/palm/applications` for OTA-updated system apps, followed by `/usr/palm/applications` and flash mounts `/mnt/otncabi` / `/mnt/otycabi`).
-3. **SAM Refresh**: SAM (Surface Application Manager) reads `appinfo.json` only when it scans. It also scans when configd's `profile.blockedAppList` changes, which LG uses to block apps by region, so `sam_rescan_manager` adds an id no app has and then puts the list back exactly as it was: nothing is blocked, and SAM rereads every `appinfo.json`, overlays included, in about 2 s without restarting (on a C2 running webOS 9.2, its pid was unchanged). configd saves the list back as a user-defined value, kept across reboots and with no call to remove it, so it stays at LG's value as of the nudge even if LG's own list later changes with a firmware update or a new country. Each caller then checks SAM reports the change (`getAppInfo` visibility, or the screen saver's type). Where the TV has no such list (webOS 4) or SAM does not catch up, `app_tile_manager` restarts SAM as before (`killall -9 LunaExecutable` and `systemctl kill -s 9 sam.service` on systemd / `initctl restart sam` on Upstart). The boot hook does the same in shell. The restart was the one thing every black-picture report in #366 had in common. sam ignores that list on webOS 10 (a C2 on 10.3.1), where `samrescan.rereadApp` asks it for one app instead with `blockSystemApp` followed by `releaseBlockSystemApp`; the screen saver switch uses that first, tile hiding does not yet.
+3. **SAM Refresh**: SAM (Surface Application Manager) reads `appinfo.json` only when it scans. It also scans when configd's `profile.blockedAppList` changes, which LG uses to block apps by region, so `sam_rescan_manager` adds an id no app has and then puts the list back exactly as it was: nothing is blocked, and SAM rereads every `appinfo.json`, overlays included, in about 2 s without restarting (on a C2 running webOS 9.2, its pid was unchanged). configd saves the list back as a user-defined value, kept across reboots and with no call to remove it, so it stays at LG's value as of the nudge even if LG's own list later changes with a firmware update or a new country. Each caller then checks SAM reports the change (`getAppInfo` visibility, or the screen saver's type). Where the TV has no such list (webOS 4) or SAM does not catch up, `app_tile_manager` restarts SAM as before (`killall -9 LunaExecutable` and `systemctl kill -s 9 sam.service` on systemd / `initctl restart sam` on Upstart). The boot hook does the same in shell. The restart was the one thing every black-picture report in #366 had in common. sam ignores that list on webOS 10 (a C2 on 10.3.1), where `samrescan.rereadApp` asks it for one app instead with `blockSystemApp` followed by `releaseBlockSystemApp`; the screen saver switch uses that first, tile hiding does not yet. An app is never blocked where sam has no `releaseBlockSystemApp`: a release of the app is asked first, which changes nothing where it is not blocked, and an "Unknown method" answer, or none, blocks nothing and leaves the caller to fall back. The answer is kept for the next app.
 
 ### Cold Boot vs. Quick Start+ (Standby)
 - **Normal Usage (Quick Start+)**: LG webOS defaults to Quick Start+ (Active Standby / Suspend-to-RAM). When the TV is powered off and on with the remote, the Linux kernel, active bind-mounts, and SAM remain running in memory. The overrides remain intact, and hidden tiles never appear.
@@ -1421,13 +1661,23 @@ overlay and the layout is one recognised from #612's dumps, and only once
 feature off, or `tvwebctl restore-home` before uninstalling, deletes the webOS
 9 file or takes the webOS 10 overlay away, and restarts the home app.
 
+## TV themes
+
+A theme is a palette plus `look` values (`native-tv/design/themes/<id>.json` over `tokens.json`); `tools/gen_tokens.py` writes them as `Palette` structs and the references `color::`, `alpha::` and `look::` that every screen reads, so a screen's code does not know the theme. `kit::useTheme(id)` copies a palette into the one in use. It also writes `core/themes.hpp`, the list of ids and names that the daemon and the client's Settings share.
+
+The daemon keeps the theme in `config.json` as `tvTheme: {id, suggested}` and changes it with `/api/control` `setTvTheme` (an id the list does not have is refused). It is read fresh from the config file, not from the copy loaded at start, and appears in `/api/update` (with the list, for the phone's Server tab), `/api/caps` (for the client's first frame), the Home catalogue (the read an open client repeats, so a change from the phone arrives) and the setup state (the TV's Settings row). `suggestTvTheme` is added to the catalogue, until answered, when the panel is OLED (the config's `panel`, the panel type marker, or the model the stats collector read) and the theme is still the default.
+
+The client applies the theme in `Application::followTheme`, from caps and from every catalogue answer, through the optimistic layer so a choice still being saved is not undone by a read made before it. The picker (`ui/theme_screen.cpp`) saves with `optimistic().set` and puts the old theme back on a refused save or an unconfirmed Keep sheet. The drift moves the scene in `Application::buildFrame`, with the pointer hits.
+
 ## Native Tv Home
 
 `home_orchestrator` and the `home_*_manager` modules run a home screen of Native Tv's own in place of LG's, opt-in
-from the dashboard's Home tab (webOS 9; webOS 10 and 11 with `allowExperimentalHome`). The screens are the native client's
-(`nativetv-tv`, run as the Native Tv tile's app `com.tvweb.dashboard`, the one native app sam is told of, which opens the dashboard unless a screen is named). LG's Home's place is held by a small web app with no screen, whose files are
-`assets/home-app/index.html` and its icons: it asks sam to open the client at its Home screen, and is black until the client is in
-front. The page `assets/google-tv/pages/home/index.html` is still in the tree, and nothing opens it.
+from the dashboard's Home tab (webOS 9 and 10; webOS 11 unless `allowExperimentalHome` is false). Native Tv Home is the native
+client itself (`nativetv-tv`), which sam starts under LG's Home's own id, so the Home key opens it as it opens LG's Home: pressed on
+Native Tv Home it changes no window, and from an input Home is on screen 390 ms after the press with nothing in between (an
+OLED83C6HUP, webOS 11.2.0; [research](tv-research.md#native-tv-home-as-lgs-home-c6-webos-1120)). Earlier releases held the place
+with a black web page that opened the client as the Native Tv tile's app, and the TV showed that page for 105-115 ms at every
+press, a black blink. There is no web page for Home; the client's Home screen is all of it.
 
 Where Native Tv Home cannot start, the server starts without it and
 logs why, rather than not starting at all (on a G5 a missing Home module had
@@ -1438,10 +1688,19 @@ Home's place with no server to serve it. The Home routes are not served, and uni
 keeps the server, since it cannot tell whether Native Tv Home holds LG's
 Home's place.
 
-Switched on, that app runs under LG's Home's own id. `home_takeover_stager`
-stages it in `/var/lib/tvweb/home-takeover` with an `appinfo.json` naming
-`com.webos.app.home` (type `web`, `visible` false, `appCategory` `["home"]`
-as LG's has it), bind-mounts the directory over
+Switched on, `home_takeover_stager` stages it in `/var/lib/tvweb/home-takeover`:
+the client's files from the dashboard app's payload (`assets/dashboard-app`,
+the executable with its libraries, assets and licences, without that app's
+manifest and installer), a start script, `nativetv-home`, and an
+`appinfo.json` naming `com.webos.app.home` (type `native`, `main`
+`nativetv-home`, `visible` false, `appCategory` `["home"]` as LG's has it).
+sam starts a native app under LG's Home's id itself, as root, without the
+jailer and with no `APPID` in its environment; LG's SDL names the window from
+`APPID`, and without it the window is never shown, so the script sets it and
+`exec`s the client. The client opens on its Home screen, as for any launch
+that does not name another (`platform/client_launch.cpp`; sam's parameters
+carry `nid` `com.webos.app.home` and `launchType` `homeKey`), and registers
+with sam, so later presses reach it as relaunches. The manager bind-mounts the directory over
 `/usr/palm/applications/com.webos.app.home`, and has sam read it again
 (`sam_rescan_manager`): with the nudge on webOS 9, and with a block and release
 of the one app on webOS 10, which ignores the nudge. On webOS 10 the Home
@@ -1450,22 +1709,35 @@ button opens the default app of the `home` category, which sam takes from that
 ([research](tv-research.md#native-tv-home-on-webos-10-g5-webos-1031)).
 A server finding it mounted with a manifest sam has not read, as after an
 upgrade or an interrupted reread, checks sam's copy and has it read again. If sam
-does not report the home category, LG's Home is put back and the switch fails.
+does not report the app as native, started by `nativetv-home`, in the home
+category, LG's Home is put back and the switch fails.
+The native client in that place has been tried on webOS 11.2.0 only. webOS 9
+and 10 take the same steps; LG's Home is a native app there too (webOS 9's
+own, webOS 10's a Flutter runner), and earlier releases put a web page in its
+place on both, so the mount, the reread and stopping the old instance are
+the tried part, and sam starting a native app under the id is not.
 Everything on the TV that means Home opens that id: the
 Home button (surface-manager, `hotKey`), Back out of the last app (sam's
 `last_input_handler`), waking on Home (`bootManager`), so all of them open
 Native Tv Home, with nothing to correct afterwards and no setting changed
 ([research](tv-research.md#replacing-lgs-home-under-its-id-webos-922-g3)).
-The staged files are rewritten at every server start, so a new release reaches
-the page without a remount; the view reloads itself when the server's build
-changes.
+The staged copy is brought in line with the release's client at every
+takeover, server starts included, without a remount. A file whose size, time
+and mode match its source is taken as current; any other is compared and, if
+it differs, replaced by rename, so a client running from the copy keeps the
+files it mapped. What the copy does not have (an earlier release's web page
+and its picture) is deleted, and the manifest is written last. A Native Tv
+Home still running from replaced files is stopped unless it is in front; one
+in front runs them until it next starts.
 
 The order matters. sam tells a native app from a web one by the manifest it
 last read, and switching it while the old instance runs leaves it unable to
 close that instance or start the new one, with the screen black. So the mount
 changes and sam reads it first, and only then is the old instance stopped:
-LG's process is killed, or the web page is killed through WebAppMgr's
-`killApp` (`closeByAppId` only sends it to the background). Where that
+LG's process is killed, an earlier release's web page is ended through
+WebAppMgr's `killApp` (`closeByAppId` only sends it to the background), and
+giving the place back ends Native Tv Home's process
+(`HomeScreenManager::stopNativeTvHome`, found by its executable and `APPID`). Where that
 instance was in front, sam's `last_input_handler` opens Home again about a
 second later, as the new app.
 
@@ -1507,8 +1779,9 @@ taken. The Home key itself is answered
 earlier still, by the remote key filter (`remote_keys_reconciler`), which the
 compositor loads from configd before any startup hook: while
 `nativetv.remoteKeys` carries `starting`, a Home press is kept from LG's
-filters, press and release, and the filter asks sam for LG's Home's type; while
-it is not yet `web` it shows `starting` as a toast, and once it is, it opens
+filters, press and release, and the filter asks sam for LG's Home's manifest;
+until sam runs Native Tv Home under the id (`main` `nativetv-home`) it shows
+`starting` as a toast, and once it does, it opens
 Home and leaves later presses to LG's filters for the rest of the boot. A
 `genericTimer` set in the filter's `init()` ends the hold 90 s after the filter
 loads, so a TV where Native Tv no longer runs, with `starting` left in
@@ -1523,49 +1796,64 @@ the remote-button worker, and the native client failing, below) unmount and open
 the last does not come back by itself. The next app in front, or a
 short press of Home on LG's Home, mounts it again. The app in front comes from
 the live state's `application` group, which Native Tv Home starts itself
-while it is on, as the MQTT bridge starts the groups only with a broker. The stub waits on
-black; being LG's Home's app, it cannot open LG's Home itself, so the server does, when the client has failed.
+while it is on, as the MQTT bridge starts the groups only with a broker. Native Tv Home, being
+LG's Home's app, cannot open LG's Home itself, so the server does, when it has failed.
 `tvwebctl stop`, and the watchdog after a third restart in ten minutes, run
 `nativetv-daemon --release-home`, which unmounts without switching Native Tv
 Home off, so the server takes the place again when it runs.
 A failed layout restore retains its backup and reports failure for a later retry.
 
-**The client has to hold Home.** The stub has no page to fall back to, so nothing takes LG's Home's place
-for a client that cannot run, and LG's Home comes back for one that cannot stay up.
+**The client has to hold Home.** Nothing takes LG's Home's place for a client that cannot run, and LG's Home
+comes back for one that cannot stay up.
 
-- *The app.* Only an app sam was told of can be launched, and the install tells it of the tile's app,
-  `com.tvweb.dashboard`, alone (a copy only staged in the apps folder, as `com.tvweb.native` was, is refused:
-  "Luna service rejected the command"). The owner can take the tile off the home screen, so
-  `homeClientRegistration` asks sam (`getAppInfo`, which answers an unknown id with "Invalid appId") at every switch-on
-  and start, ahead of any kept probe verdict. `com.tvweb.native` is deleted at start.
+- *One client.* The Native Tv tile (LG's launcher, the Homebrew Channel's tile) opens the same client as an app of
+  its own, `com.tvweb.dashboard`. Native Tv Home does not need that app: it is staged from the payload, whether the
+  tile is on the home screen or not. While Native Tv Home holds the place, the orchestrator closes the tile's client
+  (`closeByAppId`) whenever Native Tv Home comes to the front, so the TV keeps one client running, Home's (sam refuses
+  the close of an app that is not running, "no valid life handler"); Home's own Native Tv card opens
+  Settings in Home's client (`catalogueRow`, below). `com.tvweb.native`, the developer client earlier builds staged, is
+  deleted at start.
 - *The probe.* `nativetv-tv --probe` (platform/probe.hpp) opens the client's window and context, draws one frame and reads a
-  pixel back. `home_probe_gate` runs it, through `jailer` as `deploy.py` starts the client where there is one, with a
-  15 s limit, and exit 10 and 11 tried again (the display may still be coming up). The orchestrator's `supported` is the webOS
-  version, the app and the probe; the switch-on route probes afresh, the server's start and the boot hook's `--takeover-home` use a
+  pixel back. `home_probe_gate` runs `assets/dashboard-app/nativetv-tv`, the copy Home is staged from, as sam runs Home: as
+  root, without the jailer, with `XDG_RUNTIME_DIR=/tmp/xdg` and no `APPID`, so its window is never shown (exit 0 on the C6,
+  webOS 11.2.0). It has a 15 s limit, and exit 10 and 11 are tried again (the display may still be coming up). The
+  orchestrator's `supported` is the webOS version and the probe; the switch-on route probes afresh, the server's start and the boot hook's `--takeover-home` use a
   kept verdict. A refusal at the switch-on is an error with the reason; at start it gives LG's Home the place
   and leaves Home switched on (`nativeHome.cause` is `client`), where a webOS version that is not offered still switches
   Home off. `/var/lib/tvweb/native-probe.json` keeps ok, 12 and 13 for the client file's size and time and the firmware.
-- *The watch.* The daemon cannot see the process, so the foreground app tells it. The client leaves the front for LG's Home (the stub,
-  which starts it again) or for nothing, and sam's running list read at once no longer has it: an exit. The Home key also takes it out of
-  the front, but it stays listed. The stub in front 15 s after it came, with the client not in front: an exit, and one more each
-  15 s it stays. 0.4 s after the stub came, if it is still in front, the server opens the client itself, as the stub does: the stub's
-  own launch reaches sam a few ms before its window is in front, when the client still is, and sam does nothing for it, so on the
-  Home key this is what brings a running client back (measured on a B3: black for 2.6 s while this waited 2.5 s). A refusal (sam does not know the app) gives LG's Home back at once, not three exits
-  later. Another app coming to the front, standby, a screen that is off, LG's Home opened on purpose and a takeover that is not in
-  place are not watched. `home_crash_breaker` gives LG's Home back at the third exit within two minutes, as `tvwebctl stop` does
+- *The watch.* The daemon cannot see the process, so the foreground app tells it. Native Tv Home leaves the front for an input,
+  which sam puts in front when the app in front is gone, and sam's running list read at once no longer has it: an exit. An input
+  chosen from Home leaves Home listed. An app opened from Home also takes it out of the front, and sam may close Home behind it
+  (seen once, as YouTube started); that is not counted. The live state drops an empty foreground app, so a front with nothing in
+  it is never seen, and a client that dies before its window is shown, or that sam starts again in its own place, changes no
+  foreground app and is not counted: the probe is what keeps a client that cannot draw out. Standby, a screen that is off, LG's
+  Home opened on purpose and a takeover that is not in place are not watched. `home_crash_breaker` gives LG's Home back at the third exit within two minutes, as `tvwebctl stop` does
   (`--release-home`: home.json is left as it is), clears the Home key's starting notice and puts LG's auto launch back. The
   escape's return and the wake open find it halted; the server's restart, or switching Home on or off, starts it over.
 - *The registration.* sam can only send a running native app its `relaunch` over the connection the app opens with
   `registerNativeApp`; LG's SDL does it when `SDL_HINT_WEBOS_REGISTER_APP` is set, which the client does in `main.cpp`
   before `SDL_Init`, but only for the client sam starts: a bounded run (`--duration-ms`, `--time`: the E2E cases and
   `scripts/tv-screenshot.sh`) is started by hand under the jailer, and sam keeps the registration of such a run after it
-  exits, so the next launch of the app found a client that was gone and started none (the Home key stayed on the stub).
-  Without the registration a launch of the client behind the stub left the stub in front for good: the log showed the
-  launch at 0, 15 and 30 s, and no window change.
-- *The Home key.* It reaches LG's filters and opens `com.webos.app.home`, the stub, which asks for the client's Home screen again each time
-  it is shown (`visibilitychange`, `webOSRelaunch`) and never while hidden. The client is meant to go to its Home screen on any launch or
-  return to the front, so that it does not depend on sam passing the new parameters to a client that is running. The app is also the
-  tile's, so Home's recent apps leave it out, as they do the other apps that are Home itself. Its tile in the apps rows is the client itself, so `catalogueRow` (domain/home.cpp) makes OK on it the client's `dashboard` route, Settings, instead of an `/api/home/open` launch: sam would be asked for the app already in front and nothing would change.
+  exits, so the next launch of the app found a client that was gone and started none. Without the registration a launch of
+  the running client changed nothing: the web page earlier releases put in LG's Home's place stayed in front, and the log
+  showed the launch at 0, 15 and 30 s with no window change.
+- *The preload manager.* On webOS 10 and later it launches `com.webos.app.home` now and then, which with Native Tv Home under
+  that id brings it in front of the app being watched (upstream Glasshouse measured three launches in 90 s during a 4K
+  stream on a B4, webOS 10.3.2; we have not seen it). While Native Tv Home has the place,
+  `HomeTakeoverLifecycleManager::holdLgHomePreload` tells the preload manager not to keep LG's Home loaded
+  (`setPreloadPolicy`, `isEnabled` false), after a takeover that worked, and lets it again (`isEnabled` true) after a release
+  that sam took, unless the process has already been told so since its last hold (a hold made by the boot hook's process is not
+  known, so a process's first release always sends it). After the unmount a release has sam read the manifest again unless
+  `getAppInfo` shows LG's (no answer counts as not), since sam keeps Native Tv Home's and would start a script that is gone; when
+  sam still does not show LG's after the reread, the release fails and keeps the hold, and sent again it finds nothing mounted,
+  rereads and lets LG's Home back. The policy is the preload manager's own and is lost
+  when it restarts, so the orchestrator (where the lifecycle manager says the TV needs it) sends it again each minute and when
+  the screen comes on, while Native Tv Home is mounted and LG's Home is not open on purpose, under the same lock as the switch. A cold
+  start where the preload manager starts after the server can see LG's Home preloaded once, until the next minute. A TV that
+  refuses it (a C5, webOS 11.2.0, did every time upstream) is asked each minute and the log says so once.
+- *The Home key.* It reaches LG's filters and opens `com.webos.app.home`, Native Tv Home: a relaunch of the running client, or
+  a cold start, with Home on screen about 0.5 s after the press. Home's recent apps leave out the tile's app, as they do the other
+  apps that are Home itself. Its tile in the apps rows is the client itself, so `catalogueRow` (domain/home.cpp) makes OK on it the client's `dashboard` route, Settings, instead of an `/api/home/open` launch: sam would be asked for the app already in front and nothing would change.
 
 Earlier builds made a separate app, `com.tvweb.home`, the TV's Home
 through `defaultApps.home`, the start-up app settings and the remote key
@@ -1591,39 +1879,31 @@ takes the other's, and the view's next heartbeat brings the new `layoutVersion`.
 keys, so profiles cannot nest; there are at most five, with names of up to 20 characters and colours from the kit's six.
 `/api/home` and `/api/home/catalogue` carry `profiles` and `profile`.
 
-A row set to Last opened (`sort` in `home.json`) is ordered by
-`home-recent.json`, the time each tile id was last opened. sam's foreground
-app gives apps and HDMI inputs, an input as `hdmiN`, which counts for every
-device on it; a device's own tile records that device and keeps the input
-switch it causes from counting for the others. Live TV's channel is read from
-`utp.boot/getLastChannelId` when Live TV leaves the foreground, since changing
-channel within it changes nothing in front, and when the catalogue is asked
-for while Live TV is still in front: on a G3 the view asks about 0.2 s before
-sam names it. The catalogue waits for that read. Only rows set to Last opened are
-recorded, and a row going back to its own order is forgotten.
-
-The apps row's third order, By kind (`sort.app: "kind"`), groups the apps by a
-table in `service/app_kinds.cpp`: an app's id, then its title keyed as the icon
+The apps are always grouped by kind (the layout has no `sort`: a document or a body that still carries one is read without
+it, and nothing is recorded of what was opened last). The grouping uses a table in `service/app_kinds.cpp`: an app's id, then its title keyed as the icon
 pack keys titles, then LG's own id prefixes, else `other`. The catalogue gives
 each app its `kind` and lists `kinds` (key and label) in the layout's `kinds`
 order, which `/api/home/layout` saves after dropping unknown keys and appending
 missing ones; the TV client builds one row per non-empty kind from them, and a
 long press on a row of the Apps screen moves it, posting the new `kinds`.
 
-Editing the apps (a long press on an app of Home's apps row or the Apps grid) saves in one `/api/home/layout` request: `order.app`
-(`orderAfterMove` in `domain/home.cpp`, which leaves the hidden apps where they were), `sort.app: "custom"` unless the apps are by
-kind, and `hidden.app` (Home's row) or `hidden.appsTab` (the Apps page) when one was hidden or shown. The two lists are independent:
+A long press on an app of Home's apps row, or of the Apps page when it has one kind, opens the app's menu. Each change from it is
+one `/api/home/layout` request: Move sends `order.app` when the app is put down (`orderAfterMove` in `domain/home.cpp`, which
+leaves the hidden apps where they were), and Hide sends the whole `hidden.app` (Home's row) or `hidden.appsTab` (the Apps page)
+list with the app added. While an earlier request is unanswered a hide is refused with a message, since `execute` drops a
+write while one is pending. The two lists are independent:
 `home_profiles.cpp` keeps `hidden.appsTab` next to `hidden.app`, seeds it from `hidden.app` the first time a layout without it is
 normalised (so what was hidden, LG's promotions included, stays hidden on the Apps page), and gives a reset and a new profile the
 same defaults in both. The client's `catalogueRow` leaves out the list that applies (`hiddenIds`: `app`, `dev`, `ch` or
 `appsTab`; a catalogue with no `appsTab` falls back to `app`, as the seed does). `appsRow(…, withHidden, list)` lists the hidden
-apps of that list, flagged, last, and is used while editing, Home's row with `app` and the Apps page with `appsTab`. The order and
-the sort are shared by both. An app hidden under Hide home screen system apps is dropped from the catalogue itself
+apps of that list, flagged, last: the Apps page's kind card shows them, and the app menu offers Hidden apps when there are any,
+Home's row with `app` and the Apps page with `appsTab`. The order
+is shared by both. An app hidden under Hide home screen system apps is dropped from the catalogue itself
 (`homeCatalogueApps` skips launch points that are not visible), so it is on neither list's page whatever the lists say. The client
 applies the saved values to its copy of the catalogue at once, and the next read replaces them.
 
 The client reads OK and Back by the rule webOS uses for the Home button's long press ([remote keys](#remote-control-keys-and-the-home-launcher-across-webos-versions)): both act when
-released, unless held for 650 ms, when OK calls `Application::longPress` (editing the apps or lifting a kind's row) and Back
+released, unless held for 650 ms, when OK calls `Application::longPress` (an app's menu or lifting a kind's row) and Back
 calls `Application::longBack` (the recent apps) once and the release is swallowed. Key repeats are ignored for both. A tap of
 Back never opens the recent apps: on Home it goes to the first tab, up to the first row and the bar and stops there
 (`Application::back`). Scripts run by the end-to-end cases hold the keys with `{"longPress": true}` and `{"longBack": true}`.
@@ -1712,16 +1992,18 @@ The debloating engine (`background_services`, kept by `services_keeper`) switche
 
 * **Symptom When Disabled**: On an OLED65C4PUA (webOS 10.3.1, firmware 33.31.68), the native Plex app showed video stretched vertically. Switching the service back on and rebooting restored the aspect ratio (#374).
 * **Why Disabling Offers No Benefit**: It saves about 3 MB of RAM. The Always Ready screen itself is switched off with the **Always Ready** setting under **Advanced &rarr; Power** (`lifeOnScreenMode`), which leaves the daemon in place.
-* **Migration**: `services.init()` drops both retired IDs (`RETIRED`) from `disabled_services.json`, removes their masks under `/run/systemd/transient`, starts them and rewrites the boot hook. The reported Plex fault cleared only after a reboot with the service running.
+* **Migration**: at start the services keeper drops both retired IDs from `disabled_services.json`, removes their masks under `/run/systemd/transient`, starts them and rewrites the boot hook. The reported Plex fault cleared only after a reboot with the service running.
 ---
 
 ## Screensaver Staging & Boot Persistence
 
+The one- and two-minute idle timers run on the daemon's event loop. Remote key presses, app changes and audio changes restart the countdown. At expiry the timer checks that the live power, app and playback state still allow the TV's `turnOnScreenSaver` request. This leaves LG's `option.screenSaverTimer` at a firmware-supported value.
+
 Custom QML screensavers are staged in `/var/lib/tvweb/screensaver` and bind-mounted over `/usr/palm/applications/com.webos.app.screensaver`.
 
 * **Cold Boot vs Quick Start+**: On Quick Start+ suspend-to-RAM, active bind-mounts persist in memory. On a cold boot (such as after the 4-hour OLED Pixel Cleaning cycle or extended standby on webOS 9 and 10), `/var/lib/webosbrew/init.d/50-tvweb` re-applies the bind-mount if `/var/lib/tvweb/screensaver/.tvweb-screensaver` is present.
-* **Making sam read the new manifest**: sam reads an `appinfo.json` only when it scans, and where LG's screen saver is Flutter (webOS 10 and later) ours changes the app's `type`, so sam has to read it again or the launch goes to the wrong runner. `ScreensaverControl` (`screensaver_control`) and the boot hook try two things in turn: `applicationManager/blockSystemApp` followed by `releaseBlockSystemApp` for the one app (`samrescan.rereadApp`; the block adds `"forceBlockSystemApp": false` where the TV's `applicationManager.blockSystemApp.schema` names it, as webOS 11.2 requires; on a C5 on webOS 10.3.1 sam reported the new type within the second and kept its pid), then the configd nudge below (webOS 9). They never restart sam, the restart behind the black-picture reports in #366, which they used to fall back to. A switch to one of ours that sam has not taken is undone (unmounted, staged files cleared) and answered with an error, and a switch back to LG's is answered as taking effect from the next restart; the boot hook unmounts ours likewise. A running screen saver is relaunched after either, since neither stops it. The release goes out even when the block got no answer, which may still have been a block sam made, and on a TV whose stock screen saver is not QML the boot hook releases it once at every boot, so a run cut short between the two calls cannot leave it blocked. Custom screen savers are on by default on webOS 10 and 11 (#768) and stay held back on webOS 12 and later unless `allowExperimentalScreensavers` is set; the version is read from `/etc/issue`.
-* **Reverting to Stock**: When the user selects "LG default" (`stock`), `screensavers.setScreensaver('stock')` unmounts the live overlay and deletes `.tvweb-screensaver` along with all staged files. Without this cleanup, the boot hook would see the stale marker file on cold boot and re-mount the previously staged screensaver. `screensavers.init()` also auto-heals any orphaned marker files if the live screensaver is currently stock.
+* **Making sam read the new manifest**: sam reads an `appinfo.json` only when it scans, and where LG's screen saver is Flutter (webOS 10 and later) ours changes the app's `type`, so sam has to read it again or the launch goes to the wrong runner. `ScreensaverControl` (`screensaver_control`) and the boot hook try two things in turn: `applicationManager/blockSystemApp` followed by `releaseBlockSystemApp` for the one app (`SamRescanManager::rereadApp`; the block adds `"forceBlockSystemApp": false` where the TV's `applicationManager.blockSystemApp.schema` names it, as webOS 11.2 requires; on a C5 on webOS 10.3.1 sam reported the new type within the second and kept its pid), then the configd nudge below (webOS 9); nothing is blocked where sam has no release, so a TV with only the block goes to the nudge. They never restart sam, the restart behind the black-picture reports in #366, which they used to fall back to. A switch to one of ours that sam has not taken is undone (unmounted, staged files cleared) and answered with an error, and a switch back to LG's is answered as taking effect from the next restart; the boot hook unmounts ours likewise. A running screen saver is relaunched after either, since neither stops it. The release goes out even when the block got no answer, which may still have been a block sam made, and on a TV whose stock screen saver is not QML the boot hook releases it once at every boot, so a run cut short between the two calls cannot leave it blocked. Custom screen savers are on by default on webOS 10 and 11 (#768) and stay held back on webOS 12 and later unless `allowExperimentalScreensavers` is set; the version is read from `/etc/issue`.
+* **Reverting to Stock**: When the user selects "LG default" (`stock`), `ScreensaverManager::restoreStock()` unmounts the live overlay and deletes `.tvweb-screensaver` along with all staged files. Without this cleanup, the boot hook would see the stale marker file on cold boot and re-mount the previously staged screensaver. `ScreensaverManager::reconcileStartup()` also clears any orphaned staged files at start if the live screensaver is stock.
 
 ---
 
@@ -1735,16 +2017,6 @@ A failed Home restore persists `restorePending` with the guard stopped; both das
 
 ## Home content views
 
-`pages/home/content.js` owns title details and the full-screen search/profile
-editor; `shared/keyboard.js` owns the QWERTY component. `home.js` routes remote
-keys to the active view, suspends the idle carousel and retains the mounted
-Home selection. Details reuse `carousel`, `button`, `card` and `overlay`;
-search and profile naming add `field`, `keyboard` and `chip`. Results show
-four cards per page, details at most twelve similar titles, and related-title
-navigation retains at most eight views. Physical input and pointer actions
-share the same editor state. Profile names use the existing
-`POST /api/home/profile` rename action.
-
 `GET /api/home/discover` adds `titlesEnabled`, independent of a YouTube-only
 feed. Its rows are the three TMDB trending lists of the week (`trending/all/week`,
 `trending/movie/week`, `trending/tv/week`) and, with Netflix links on, a
@@ -1753,8 +2025,8 @@ order, at most 16, asked once each (the lookup is the one details uses, and is
 kept for then).
 
 `GET /api/home/details?type=movie|tv&id=…` and
-`GET /api/home/search?q=…` delegate through `home.js` to `home-content.js`.
-The transport is the existing server `getJson`; details append
+`GET /api/home/search?q=…` are answered by `HomeContent`
+(`native-tv/src/service/home_content.cpp`), which fetches over libcurl; details append
 `credits,videos,similar,external_ids`. TV runtime uses episode runtime.
 YouTube trailers require an eleven-character video ID. Queries are 2–80
 characters; IDs and types are validated before transport.

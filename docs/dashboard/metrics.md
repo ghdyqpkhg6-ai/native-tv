@@ -1,3 +1,7 @@
+---
+description: "Live telemetry from an LG webOS TV: SoC temperature, per-core CPU load, memory and swap, Wi-Fi signal, network throughput and the HDMI mode a device negotiated."
+---
+
 # Telemetry and diagnostics
 
 The **Metrics** readings, `/?tab=metrics`, sit under the controls on the **Overview** section, and expose information about what the TV is doing and what hardware it contains — most of which is absent from its own settings menu.
@@ -39,3 +43,7 @@ and Prometheus `nativetv_watch_seconds_total`.
 Time is counted while the server runs, so a TV switched off at the wall or
 before the server has started is not counted, and a power cut loses up to the
 last 10 minutes.
+
+![Metrics readings on the Overview: Processor, Temperature, Memory and Network cards, then the HDMI inputs and This TV](../screenshots/metrics.png)
+
+*The Metrics readings, under the controls on the Overview, from the emulator's stand-in readings.*

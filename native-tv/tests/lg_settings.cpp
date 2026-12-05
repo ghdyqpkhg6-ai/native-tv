@@ -47,7 +47,20 @@ int main() {
         assert(twenty.valid && twenty.category == "option" && twenty.key == "screenSaverTimer" &&
                twenty.storedValue.string() == "20");
         // Any other time, such as 2 or 4, stops the screen saver coming at all on a C5.
+        assert(!lgSettingWrite(Json::parse(R"({"id":"screenSaverTimer","value":"1"})")).valid);
+        assert(!lgSettingWrite(Json::parse(R"({"id":"screenSaverTimer","value":"2"})")).valid);
         assert(!lgSettingWrite(Json::parse(R"({"id":"screenSaverTimer","value":"4"})")).valid);
+        assert(shortScreenSaverMinutes(Json::numeric(1)) == 1);
+        assert(shortScreenSaverMinutes(Json::text("2")) == 2);
+        assert(shortScreenSaverMinutes(Json::flag(true)) == 0);
+        assert(shortScreenSaverMinutes(Json::numeric(2.1)) == 0);
+        const Json rows = withShortScreenSaverChoices(r["rows"], 2);
+        assert(rows[0]["value"].string() == "2");
+        const Json choices = rows[0]["choices"];
+        std::vector<std::string> values;
+        for (const Json &choice : choices.items()) values.push_back(choice["value"].string());
+        assert((values == std::vector<std::string>{"1", "2", "3", "10", "20", "30"}));
+        assert(withShortScreenSaverChoices(Json::array(), 1).size() == 0);
     }
     // 1. Only the rows the TV has come back, one read per category of the section.
     // A B8-like TV: no screen saver ads, no smart tips, no Content Recommendation.
@@ -209,6 +222,52 @@ int main() {
         }
         const Json current = Json::parse(R"({"min":0,"max":20})");
         assert(lgSettingsRestoreWrite("blackStabilizer", Json::numeric(7), current).storedValue.dump() == "7");
+    }
+
+    // What the TV may upload to LG: stored as true or false, read from the `option` category, and
+    // an off is one LG's own start-up writes back on (upstream Glasshouse's test-lgsettings.js).
+    {
+        assert((lgSettingsCategories({"uploads"}) == std::vector<std::string>{"option"}));
+        assert((lgSettingsKeys("option", {"uploads"}) ==
+                std::vector<std::string>{"dbgLogUpload", "faultLogUpload"}));
+        assert((lgSettingsCategories({"promotions", "uploads"}) ==
+                std::vector<std::string>{"general", "other", "option"}));
+        const Json r = response({"promotions", "uploads"},
+            R"({"option":{"dbgLogUpload":true,"faultLogUpload":false,"livePromotion":"off"}})");
+        assert((ids(r) == std::vector<std::string>{"livePromotion", "dbgLogUpload", "faultLogUpload"}));
+        assert(row(r, "dbgLogUpload")["section"].string() == "uploads");
+        assert(row(r, "dbgLogUpload")["type"].string() == "switch");
+        assert(row(r, "dbgLogUpload")["on"].boolean() && !row(r, "faultLogUpload")["on"].boolean());
+        assert(!row(r, "livePromotion")["on"].boolean());
+        // A TV without the key has no row; the promotions section alone never asks for them.
+        assert((ids(response({"uploads"}, R"({"option":{"dbgLogUpload":true}})")) ==
+                std::vector<std::string>{"dbgLogUpload"}));
+        assert(ids(response({"promotions"}, R"({"option":{"dbgLogUpload":true}})")).empty());
+        // A string is not a boolean: the row reads as off rather than as on.
+        assert(!row(response({"uploads"}, R"({"option":{"dbgLogUpload":"on"}})"), "dbgLogUpload")["on"].boolean());
+
+        const LgSettingWrite off = lgSettingWrite(Json::parse(R"({"id":"dbgLogUpload","on":false})"));
+        assert(off.handled && off.valid && off.category == "option" && off.key == "dbgLogUpload");
+        assert(off.storedValue.isBoolean() && !off.storedValue.boolean());
+        assert(off.holdsOff && !off.switchedOn && !off.greyable);
+        const LgSettingWrite on = lgSettingWrite(Json::parse(R"({"id":"faultLogUpload","on":true})"));
+        assert(on.valid && on.storedValue.isBoolean() && on.storedValue.boolean());
+        assert(on.holdsOff && on.switchedOn);
+        // A promotions switch is still "on" or "off" text, and holds nothing.
+        const LgSettingWrite promotion = lgSettingWrite(Json::parse(R"({"id":"homePromotion","on":false})"));
+        assert(promotion.storedValue.string() == "off" && !promotion.holdsOff && !promotion.switchedOn);
+
+        LgHeldSetting held;
+        assert(lgHeldSetting("dbgLogUpload", held));
+        assert(held.id == "dbgLogUpload" && held.category == "option" && held.key == "dbgLogUpload" &&
+               held.off.isBoolean() && !held.off.boolean());
+        assert(lgHeldSetting("faultLogUpload", held));
+        assert(!lgHeldSetting("homePromotion", held) && !lgHeldSetting("systemPin", held));
+
+        // A backup carries them as booleans too, and is written as the TV stores them.
+        const LgSettingWrite restored = lgSettingsRestoreWrite("dbgLogUpload", Json::flag(false), Json::object());
+        assert(restored.valid && restored.storedValue.isBoolean() && !restored.storedValue.boolean() &&
+               restored.holdsOff);
     }
 
     // The input names the HDMI rows are shown under.

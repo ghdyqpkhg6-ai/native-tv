@@ -11,8 +11,11 @@
 #           file transfer, so the bundle is sent down the connection as text
 #           and decoded on the TV.
 #
-# Deployment needs bash, Python 3 and an ARM native runtime build on the host;
-# the TV needs no internet connection.
+# Deployment needs bash, Python 3, tar, base64 and fold, and the ARM build of the
+# server and TV app (native-tv/build.py --sdk ...) on the host; ssh, nc and curl
+# are used when present (without ssh it uses telnet, without nc it probes the
+# telnet port with bash alone, without curl it skips the final check). The TV
+# needs no internet connection.
 #
 # Usage: ./deploy.sh <tv-ip> [--no-persist] [--telnet] [--app|--no-app] [--native-build=DIR]
 #   --no-persist  skip the boot hook, so the server does not come back after
@@ -74,31 +77,34 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-n
 STAGE=/var/lib/tvweb/.deploy     # on the TV; beside the install so moves are renames
 
 FILES="tvwebctl assets/ui.html assets/favicon.svg \
-assets/ui/theme.css assets/ui/ui.css assets/ui/core.js assets/ui/theme.js assets/ui/format.js assets/ui/readouts.js \
+assets/pwa/manifest.webmanifest assets/pwa/sw.js assets/pwa/icon-192.png assets/pwa/icon-512.png assets/pwa/icon-maskable-512.png \
+assets/ui/theme.css assets/ui/ui.css assets/ui/i18n.js assets/ui/core.js assets/ui/theme.js assets/ui/format.js assets/ui/readouts.js \
 assets/ui/server.js assets/ui/controls.js assets/ui/privacy.js assets/ui/lgsettings.js assets/ui/game.js \
-assets/ui/system.js assets/ui/history.js assets/ui/ssh.js assets/ui/screentime.js assets/ui/apps.js assets/ui/install.js assets/ui/home.js assets/ui/tabs.js assets/ui/servicemenu.js \
+assets/ui/system.js assets/ui/history.js assets/ui/ssh.js assets/ui/screentime.js assets/ui/volumelimit.js assets/ui/keyboard.js assets/ui/report.js assets/ui/apps.js assets/ui/install.js assets/ui/home.js assets/ui/tabs.js assets/ui/servicemenu.js \
 assets/ui/oled.js assets/ui/screensavers.js assets/ui/mqtt.js assets/ui/tools.js assets/ui/search-aliases.js assets/ui/search.js assets/ui/main.js \
 assets/dashboard-app/appinfo.json assets/dashboard-app/packageinfo.json \
 assets/dashboard-app/install-app.sh \
 assets/dashboard-app/assets/icon80.png assets/dashboard-app/assets/icon130.png \
-assets/home-app/appinfo.json assets/home-app/index.html assets/home-app/packageinfo.json \
-assets/home-app/assets/icon80.png assets/home-app/assets/icon130.png \
 assets/splash-app/appinfo.json assets/splash-app/packageinfo.json \
 assets/splash-app/assets/icon80.png assets/splash-app/assets/icon130.png \
 assets/early-service/install.sh assets/early-service/early-start.sh \
+assets/i18n/ar.json assets/i18n/es.json assets/i18n/fr.json assets/i18n/hu.json assets/i18n/it.json \
+assets/i18n/pl.json assets/i18n/pt.json assets/i18n/pt-br.json assets/i18n/ru.json \
 assets/fonts/Roboto-Regular.woff assets/fonts/Roboto-Medium.woff assets/fonts/LICENSE-Roboto.txt \
 assets/fonts/GoogleSansFlex-Display.ttf assets/fonts/GoogleSansFlex-Regular.ttf assets/fonts/GoogleSansFlex-Medium.ttf assets/fonts/LICENSE-GoogleSansFlex-OFL.txt \
 assets/app-icons/app-icons.pack assets/app-icons/LICENSE-DashboardIcons.txt \
-assets/google-tv/shared/common.css assets/google-tv/shared/common.js assets/google-tv/shared/qr.js assets/google-tv/shared/keyboard.js \
-assets/google-tv/shared/key-done.svg assets/google-tv/shared/key-space.svg assets/google-tv/shared/key-left.svg assets/google-tv/shared/key-right.svg assets/google-tv/shared/key-delete.svg assets/google-tv/shared/key-shift.svg \
-assets/google-tv/pages/dashboard/index.html assets/google-tv/pages/dashboard/dashboard.css assets/google-tv/pages/dashboard/dashboard.js \
-assets/google-tv/pages/home/index.html assets/google-tv/pages/home/home.css assets/google-tv/pages/home/home.js assets/google-tv/pages/home/quick.js assets/google-tv/pages/home/content.js \
+assets/google-tv/shared/common.css assets/google-tv/shared/common.js assets/google-tv/shared/qr.js \
 assets/google-tv/pages/setup/index.html assets/google-tv/pages/setup/setup.css assets/google-tv/pages/setup/setup.js \
 assets/google-tv/pages/setup-phone/index.html assets/google-tv/pages/setup-phone/setup-phone.css assets/google-tv/pages/setup-phone/setup-phone.js \
 assets/screensavers/clock.qml assets/screensavers/fireworks.qml \
 assets/screensavers/starfield.qml assets/screensavers/vitals.qml assets/screensavers/star.png \
 assets/screensavers/bokeh.qml assets/screensavers/bokeh.png \
-assets/screensavers/harmonograph.qml assets/screensavers/black.qml"
+assets/screensavers/harmonograph.qml assets/screensavers/black.qml \
+assets/screensavers/clock-date.qml assets/screensavers/filament.qml \
+assets/screensavers/currents.qml assets/screensavers/veils.qml \
+assets/screensavers/incense.qml assets/screensavers/murmuration.qml \
+assets/screensavers/vortex.qml assets/screensavers/neo.qml \
+assets/screensavers/tesseract.qml assets/screensavers/tesseract.js"
 
 for t in tar base64 fold; do
   command -v "$t" >/dev/null 2>&1 && continue
@@ -106,6 +112,10 @@ for t in tar base64 fold; do
   echo "and Git Bash window on Windows has one, so try one of those." >&2
   exit 1
 done
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "Can't install: this computer has no 'python3' command, which builds the install bundle." >&2
+  exit 1
+fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -154,7 +164,18 @@ elif [ -f "$DIR/config.json" ]; then
 fi
 # ustar is the plainest format, and both the GNU tar on webOS 4 and the BusyBox
 # tar on webOS 9 read it. COPYFILE_DISABLE stops macOS adding its ._ files.
-( cd "$WORK/b" && COPYFILE_DISABLE=1 tar --format=ustar -cf "$WORK/bundle.tar" . )
+# ustar holds owner and group IDs up to 2097151, and a Mac account from a
+# directory server can have a larger group ID (1149420193, seen by upstream
+# Glasshouse), which made tar refuse every entry. Every entry is written as
+# root, which the TV ignores anyway when it unpacks with -o. GNU tar and the tar
+# on macOS 15.4 or later take --owner and --group; the one on macOS 10.15 to 15.3
+# (libarchive before 3.7.3) takes --uid and --gid instead, and the one on macOS
+# 10.14 or older neither, so there the IDs stay as they are.
+make_bundle() { ( cd "$WORK/b" && COPYFILE_DISABLE=1 tar --format=ustar "$@" -cf "$WORK/bundle.tar" . ); }
+pack_bundle() {
+  make_bundle --owner=0 --group=0 2>/dev/null || make_bundle --uid=0 --gid=0 2>/dev/null || make_bundle
+}
+pack_bundle
 
 SUM=""
 if command -v md5sum >/dev/null 2>&1; then
@@ -262,8 +283,13 @@ deploy_ssh() {
 
 # ---------------------------------------------------------------- telnet
 # Does anything answer on this port within six seconds? A connection to an
-# address nothing is using would otherwise hang for over a minute.
+# address nothing is using would otherwise hang for over a minute. nc is asked
+# first where the host has it: on macOS, bash's own /dev/tcp open fails now and
+# then with "No route to host" on an address nc connects to.
 answers() {
+  if command -v nc >/dev/null 2>&1 && nc -z -w 6 "$TV" "$1" >/dev/null 2>&1; then
+    return 0
+  fi
   ( exec 3<>"/dev/tcp/$TV/$1" ) 2>/dev/null &
   p=$!
   for _ in 1 2 3 4 5 6; do
@@ -295,7 +321,16 @@ EOF
   echo "installing on $TV over telnet ..."
 
   # bash can open a network connection itself, so no telnet program is needed.
-  exec 3<>"/dev/tcp/$TV/23"
+  # The open fails now and then on macOS ("No route to host") where the next
+  # try connects, so it gets three.
+  for attempt in 1 2 3; do
+    { exec 3<>"/dev/tcp/$TV/23"; } 2>/dev/null && break
+    if [ "$attempt" = 3 ]; then
+      echo "Couldn't open a telnet connection to $TV." >&2
+      exit 1
+    fi
+    sleep 1
+  done
   cat <&3 > "$WORK/raw" &      # read while writing, so neither side can stall
   reader=$!
   sleep 1

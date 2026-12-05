@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/kit/focus.hpp"
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -14,84 +15,129 @@ constexpr float clamp(float value, float low, float high) {
     return value < low ? low : value > high ? high : value;
 }
 
-// Top bar.
-constexpr Rect avatar() {
-    return {canvas::safeX, layout::navTop + (layout::navH - layout::circle) / 2, layout::circle,
-            layout::circle};
+// Where a theme with drift sits its whole scene, in whole pixels, at a minute of the day: an orbit
+// of the given radii whose axes have periods of 20 and 13 minutes, so the path does not close and
+// no edge rests on one pixel row for long. Whole pixels keep text sharp; the fastest axis moves
+// at most 3 px between two minutes. Radii of 0 give no drift.
+struct Drift {
+    float x, y;
+};
+inline Drift driftAt(int minuteOfDay, float radiusX, float radiusY) {
+    const double turn = 6.283185307179586;
+    return {static_cast<float>(std::round(radiusX * std::sin(turn * minuteOfDay / 20.0))),
+            static_cast<float>(std::round(radiusY * std::sin(turn * minuteOfDay / 13.0)))};
 }
-constexpr float tabsLeft() {
-    return canvas::safeX + layout::circle + layout::avatarGap;
+
+// Top bar. A theme sets its height, top and the size of its round buttons; with look::barCentred
+// the tabs sit in a capsule at the middle of the bar instead of after the avatar.
+inline Rect avatar() {
+    return {canvas::safeX, look::barTop + (look::barH - look::barButton) / 2, look::barButton,
+            look::barButton};
+}
+inline float tabsLeft() {
+    return canvas::safeX + look::barButton + layout::avatarGap;
 }
 constexpr float tabWidth(float textWidth) {
     return textWidth + 2 * layout::tabPad;
 }
-// Tabs touch; each is its text plus the pad on both sides.
+// Tabs touch; each is its text plus the pad on both sides. Centred, they are centred as a group.
 inline std::vector<Rect> tabRects(const std::vector<float> &textWidths) {
     std::vector<Rect> rects;
     float x = tabsLeft();
+    if (look::barCentred) {
+        float total = 0;
+        for (float width : textWidths)
+            total += tabWidth(width);
+        x = (canvas::width - total) / 2;
+    }
     for (float width : textWidths) {
-        rects.push_back({x, layout::navTop, tabWidth(width), layout::navH});
+        rects.push_back({x, look::barTop, tabWidth(width), look::barH});
         x += tabWidth(width);
     }
     return rects;
 }
 // The pill spans two independently animated edges.
-constexpr Rect pill(float left, float right) {
-    return {left, layout::navTop, right - left, layout::navH};
+inline Rect pill(float left, float right) {
+    return {left, look::barTop, right - left, look::barH};
 }
-constexpr Rect clock() {
-    return {canvas::width - canvas::safeX - layout::clockW,
-            layout::navTop + (layout::navH - type::clock.line) / 2, layout::clockW,
-            type::clock.line};
+inline Rect brand() {
+    return {canvas::width - canvas::safeX - layout::brandW,
+            look::barTop + (look::barH - type::labelL.line) / 2, layout::brandW, type::labelL.line};
 }
-constexpr Rect settingsButton() {
-    return {clock().x - layout::clockGap - layout::circle,
-            layout::navTop + (layout::navH - layout::circle) / 2, layout::circle, layout::circle};
+inline Rect clock() {
+    return {brand().x - layout::brandGap - layout::clockW,
+            look::barTop + (look::barH - type::clock.line) / 2, layout::clockW, type::clock.line};
+}
+inline Rect settingsButton() {
+    return {clock().x - layout::clockGap - look::barButton,
+            look::barTop + (look::barH - look::barButton) / 2, look::barButton, look::barButton};
 }
 
-// Hero block, bottom-left of Home.
-constexpr Rect heroSource() {
-    return {canvas::safeX, layout::heroSourceTop, layout::heroW, layout::heroSourceH};
+// Hero block, bottom-left of Home. A page laid out on a dock (`dock`, home::onDock) puts it at the
+// theme's look::heroTop, near the top; the other pages of that theme keep it where it is.
+inline Rect heroSource(bool dock = false) {
+    return {canvas::safeX, dock ? look::heroTop : layout::heroSourceTop, layout::heroW,
+            layout::heroSourceH};
 }
-constexpr Rect heroTitle() {
-    return {canvas::safeX, heroSource().y + layout::heroSourceH + layout::heroTitleGap,
+inline Rect heroTitle(bool dock = false) {
+    return {canvas::safeX, heroSource(dock).y + layout::heroSourceH + layout::heroTitleGap,
             layout::heroW, layout::heroTitleH};
 }
-constexpr Rect heroSubtitle() {
-    return {canvas::safeX, heroTitle().y + layout::heroTitleH + layout::heroSubGap, layout::heroW,
-            layout::heroSubH};
+inline Rect heroSubtitle(bool dock = false) {
+    return {canvas::safeX, heroTitle(dock).y + layout::heroTitleH + layout::heroSubGap,
+            layout::heroW, layout::heroSubH};
 }
 // Two lines of description, or an app's key hint, under the facts.
-constexpr Rect heroDescription() {
-    return {canvas::safeX, heroSubtitle().y + layout::heroSubH + layout::heroDescGap,
+inline Rect heroDescription(bool dock = false) {
+    return {canvas::safeX, heroSubtitle(dock).y + layout::heroSubH + layout::heroDescGap,
             layout::heroDescW, layout::heroDescH};
 }
 // Pagination slots end at the right margin.
-constexpr Rect dotSlot(int index, int count = layout::dotSlots) {
+inline Rect dotSlot(int index, int count = layout::dotSlots, bool dock = false) {
     return {canvas::width - canvas::safeX - count * layout::dotSlotW + index * layout::dotSlotW,
-            layout::dotsTop, layout::dotSlotW, layout::dotSlotH};
+            dock ? look::dotsTop : layout::dotsTop, layout::dotSlotW, layout::dotSlotH};
 }
 
 // Home rows: label, then items 36 px below, 212 px per row.
-constexpr float rowLabelY(int row) {
-    return layout::rowsTop + layout::rowPitch * row;
+// The first row sits at the theme's look::homeTop: under the hero (layout::rowsTop) for a theme with
+// a feed, near the top for one without.
+inline float rowLabelY(int row) {
+    return look::homeTop + look::rowPitch * row;
 }
-constexpr float rowItemsY(int row) {
+inline float rowItemsY(int row) {
     return rowLabelY(row) + layout::rowLabelH + layout::rowLabelGap;
 }
-constexpr Rect rowLabel(int row) {
+inline Rect rowLabel(int row) {
     return {canvas::safeX, rowLabelY(row), canvas::width - canvas::safeX, layout::rowLabelH};
 }
-constexpr Rect card(int row, int index) {
+// A theme with a dock (look::dock) sits Home's rows on look::dockTop, one look::dockPitch apart. The
+// first row, the dock itself, rests on a glass capsule; the rows after it carry no label unless they
+// are the feed's.
+inline float dockItemsY(int row) {
+    return look::dockTop + look::dockPitch * row;
+}
+inline float dockLabelY(int row) {
+    return dockItemsY(row) - layout::rowLabelH - layout::rowLabelGap;
+}
+inline Rect dockCapsule() {
+    return {canvas::safeX / 2, look::dockTop - look::dockPad, canvas::width - canvas::safeX,
+            look::appH + 2 * look::dockPad};
+}
+// The stack offset while focus is on `row`: the dock rests at 0; one row down the page rises by
+// look::dockRise, so the dock is the top row of the grid, and then by a pitch per row.
+inline float dockStackTarget(int row) {
+    return row <= 0 ? 0 : -(look::dockRise + look::dockPitch * (row - 1));
+}
+inline Rect card(int row, int index) {
     return {canvas::safeX + index * (layout::cardW + layout::cardGap), rowItemsY(row),
             layout::cardW, layout::cardH};
 }
-constexpr Rect inputTile(int row, int index) {
+inline Rect inputTile(int row, int index) {
     return card(row, index);
 }
-constexpr Rect appCircle(int row, int index) {
-    return {canvas::safeX + index * (layout::appD + layout::appGap), rowItemsY(row), layout::appD,
-            layout::appD};
+inline Rect appCircle(int row, int index) {
+    return {canvas::safeX + index * (look::appW + layout::appGap), rowItemsY(row), look::appW,
+            look::appH};
 }
 // Width of a row's content, without the trailing gap.
 constexpr float rowContentWidth(int count, float itemWidth, float gap) {
@@ -105,8 +151,8 @@ inline float rowScrollTarget(int focus, int count, float itemWidth, float gap) {
     return -clamp((focus - keep) * pitch, 0, room);
 }
 // Vertical snap: the whole stack moves one row pitch per content row; the bar keeps it at 0.
-constexpr float stackTarget(int contentRow) {
-    return contentRow <= 0 ? 0 : -layout::rowPitch * contentRow;
+inline float stackTarget(int contentRow) {
+    return contentRow <= 0 ? 0 : -look::rowPitch * contentRow;
 }
 // Everything the stack offset `y` (<= 0) drives while the rows scroll over the hero.
 // scrimOpacity multiplies alpha::scrimStrong, so the veil tops out at .86 * .84.
@@ -114,9 +160,9 @@ struct HeroParallax {
     float textY, textAlpha, artY, scrimOpacity;
 };
 constexpr float scrimMaxOpacity = .84f;
-constexpr HeroParallax heroParallax(float y) {
+inline HeroParallax heroParallax(float y) {
     return {y * .5f, 1 - focus::clamp01(-y / 150), y * .12f,
-            focus::clamp01(-y / layout::rowPitch) * scrimMaxOpacity};
+            focus::clamp01(-y / look::rowPitch) * scrimMaxOpacity};
 }
 
 // Page heads (Live, Settings, the catalogue). The Apps page has none: it starts at layout::appsTop.

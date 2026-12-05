@@ -8,10 +8,12 @@ namespace nativetv {
 namespace daemon {
 namespace {
 
-// A file is listed here when it leaves the repository.
+// A file is listed here when it leaves the repository. assets/i18n/ is not
+// listed: it holds the dashboard's dictionaries now (the Node release's
+// assets/i18n.js loader is gone; this one's is assets/ui/i18n.js).
 const char *const kFiles[] = {
     "assets/dashboard.html", "assets/home.html", "assets/home-tv.html", "assets/setup.html",
-    "assets/setup-phone.html", "assets/qr.js", "assets/i18n.js", "assets/i18n/es.json",
+    "assets/setup-phone.html", "assets/qr.js", "assets/i18n.js",
     "assets/fonts/Manrope.ttf", "assets/fonts/Manrope-Regular.ttf",
     "assets/fonts/Manrope-SemiBold.ttf", "assets/fonts/Outfit.ttf",
     "assets/fonts/Outfit-Light.ttf", "assets/fonts/Outfit-Regular.ttf",
@@ -28,9 +30,23 @@ const char *const kFiles[] = {
     "assets/google-tv/pages/home.html", "assets/google-tv/pages/setup.html",
     "assets/google-tv/pages/setup-phone.html", "assets/google-tv/pages/kit/index.html",
     "assets/google-tv/pages/kit/kit.css", "assets/google-tv/pages/kit/kit.js",
+    "assets/google-tv/pages/dashboard/index.html", "assets/google-tv/pages/dashboard/dashboard.css",
+    "assets/google-tv/pages/dashboard/dashboard.js",
+    // The Home page and the keyboard it loaded: Native Tv Home is the native client's.
+    "assets/google-tv/pages/home/index.html", "assets/google-tv/pages/home/home.css",
+    "assets/google-tv/pages/home/home.js", "assets/google-tv/pages/home/quick.js",
+    "assets/google-tv/pages/home/content.js", "assets/google-tv/shared/keyboard.js",
+    "assets/google-tv/shared/key-delete.svg", "assets/google-tv/shared/key-done.svg",
+    "assets/google-tv/shared/key-left.svg", "assets/google-tv/shared/key-right.svg",
+    "assets/google-tv/shared/key-shift.svg", "assets/google-tv/shared/key-space.svg",
     "assets/ui/update.js", "lib/updater.js",
     // The dashboard tile was a web page before it became the native client.
     "assets/dashboard-app/index.html",
+    // The web stand-in that held LG's Home's place and opened the client; Native
+    // Tv Home is the client itself now, staged from assets/dashboard-app.
+    "assets/home-app/appinfo.json", "assets/home-app/index.html",
+    "assets/home-app/packageinfo.json", "assets/home-app/assets/icon80.png",
+    "assets/home-app/assets/icon130.png",
     // The Node server of the releases before the daemon was the whole server.
     "tvweb.js", "lib/adblock-domains.js", "lib/apps.js", "lib/backup.js", "lib/children.js",
     "lib/config_lock.js", "lib/controls.js", "lib/devtools.js", "lib/fetch.js",
@@ -49,12 +65,12 @@ const char *const kFiles[] = {
     "lib/state.js", "lib/syslog.js", "lib/telemetry.js", "lib/timers.js", "lib/topics.js",
     "lib/util.js", "lib/version.js"};
 // Emptied by the removals above; removed only if nothing else is in them.
-const char *const kFolders[] = {"assets/i18n", "assets/google-tv/components",
-                                "assets/google-tv/pages/kit", "lib"};
+const char *const kFolders[] = {"assets/google-tv/components", "assets/google-tv/pages/kit",
+                                "assets/google-tv/pages/dashboard", "assets/google-tv/pages/home",
+                                "assets/home-app/assets", "assets/home-app", "lib"};
 
 // The developer client, com.tvweb.native, which only deploy.py ever put on the
-// TV and which sam was never told of. The Home stub opens the Native Tv tile's
-// app (com.tvweb.dashboard) instead.
+// TV and which sam was never told of.
 const char *const kApps[] = {"com.tvweb.native"};
 
 int removeEntry(const char *path, const struct stat *, int, struct FTW *) {

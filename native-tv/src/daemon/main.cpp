@@ -44,12 +44,16 @@
 #include "daemon/screen_time_enforcer.hpp"
 #include "daemon/state_node_bridge.hpp"
 #include "daemon/state_subscriptions.hpp"
+#include "daemon/volume_ceiling_enforcer.hpp"
 #include "daemon/syslog_forwarder.hpp"
 #include "domain/names.hpp"
+#include "domain/say_translation.hpp"
 #include "platform/client_config.hpp"
+#include "service/home_status.hpp"
 #include "service/piccap.hpp"
 #include "service/adblock_store.hpp"
 #include "service/history_recorder.hpp"
+#include "service/lg_settings.hpp"
 #include "service/oled_care.hpp"
 #include "service/remote_keys.hpp"
 #include "service/release_check.hpp"
@@ -887,6 +891,12 @@ int main(int argc, char **argv) {
         for (const std::string &warning : loaded.warnings)
             logger.warning(warning);
 
+        // The dashboard's dictionaries, beside its scripts, each read when a
+        // dashboard first uses its language; with none, every message goes out
+        // in English.
+        if (const size_t languages = nativetv::say::loadTranslations(assetsRoot + "/i18n"))
+            logger.info("strings: " + std::to_string(languages) + " dashboard language(s) available");
+
         const bool nativeMqttShadowRequested =
             environmentEnabled("TVWEB_NATIVE_MQTT_SHADOW");
         const bool nativeMqttProductionRequested =
@@ -952,6 +962,7 @@ int main(int argc, char **argv) {
             std::make_shared<std::atomic<bool>>(false);
         std::unique_ptr<service::HistoryRecorder> historyRecorder;
         std::unique_ptr<ScreenTimeEnforcer> screenTimeEnforcer;
+        std::unique_ptr<VolumeCeilingEnforcer> volumeCeilingEnforcer;
         // What the remote's reader thread tells about key presses: set once the enforcer exists.
         std::atomic<ScreenTimeEnforcer *> screenTimeActivity{nullptr};
         std::unique_ptr<SyslogForwarder> syslogForwarder;
@@ -1116,9 +1127,8 @@ int main(int argc, char **argv) {
                 children, systemRoot, dataDirectory(), procRoot,
                 loaded.config.document["allowHomeLayout"].boolean()));
             homeTakeoverManager.reset(new HomeTakeoverManager(
-                children, assetsRoot + "/home-app",
-                dataDirectory() + "/home-takeover", systemRoot,
-                loaded.config.port));
+                children, assetsRoot + "/dashboard-app",
+                dataDirectory() + "/home-takeover", systemRoot));
             samRescanManager.reset(new SamRescanManager(commandPolicy, children,
                                                         systemRoot, &logger));
             homeTakeoverLifecycleManager.reset(new HomeTakeoverLifecycleManager(
@@ -1163,7 +1173,7 @@ int main(int argc, char **argv) {
                     return 3;
                 }
                 if (!homeScreenManager->supportsTakeover(
-                        loaded.config.document["allowExperimentalHome"].boolean())) {
+                        service::experimentalHomeAllowed(loaded.config.document))) {
                     logger.info("Home takeover skipped: firmware is unsupported or experimental Home is disabled");
                     return 4;
                 }
@@ -1183,11 +1193,10 @@ int main(int argc, char **argv) {
                 if (firmware.isString())
                     context.firmwareVersion = firmware.string();
                 if (takeoverHome) {
-                    // The stub that takes LG's Home's place has no page of its own to
-                    // show, so sam has to know the client and it has to be able to draw.
+                    // Native Tv Home is the native client: it has to be able to draw.
                     HomeProbeGate probeGate(children, homeProbeOptions(loaded.config.document,
-                                                                       systemRoot, dataDirectory()),
-                                            [&luna]() { return homeClientRegistration(luna); });
+                                                                       systemRoot, dataDirectory(),
+                                                                       assetsRoot));
                     const Json probe = probeGate.verdict(false);
                     if (!probe["ok"].boolean()) refusal = probe;
                 }
@@ -1382,7 +1391,10 @@ int main(int argc, char **argv) {
                 logger.warning("native MQTT shadow requires TVWEB_NATIVE_STATE=1");
             if (nativeMqttProductionRequested && !nativeStateConfigured)
                 logger.warning("native MQTT production requires TVWEB_NATIVE_STATE=1");
-            if (nativeMqttProductionRequested && nativeStateConfigured && !mqttEnabled)
+            // A start with no Node asks for MQTT production on every TV, so only MQTT switched
+            // on without a broker is worth a warning.
+            if (nativeMqttProductionRequested && nativeStateConfigured && !mqttEnabled &&
+                loaded.config.document["mqtt"]["enabled"].boolean())
                 logger.warning("native MQTT production requires an enabled broker with a host");
             if (nativeRemoteInputConfigured && !nativeStateConfigured)
                 logger.warning("native remote input bridge requires TVWEB_NATIVE_STATE=1");
@@ -1668,13 +1680,13 @@ int main(int argc, char **argv) {
                                 remoteHomeHoldTimer)
                                 remoteHomeHoldTimer->onKeyEvent(event.pressed);
                             const char *type = event.type == RemoteButtonEventType::HomeKey
-                                ? "home" : event.type == RemoteButtonEventType::ColorButton
+                                ? "home" : event.type == RemoteButtonEventType::Button
                                     ? "button" : "key";
                             if (event.type != RemoteButtonEventType::Key)
                                 stateBridge->publishRemoteInput(type, event.code,
                                                                event.pressed, event.button);
                         }
-                        if (event.type != RemoteButtonEventType::ColorButton ||
+                        if (event.type != RemoteButtonEventType::Button ||
                             !event.pressed || !mqttShadowClient || !mqttShadowTopics)
                             return;
                         Json payload = Json::object();
@@ -1751,8 +1763,12 @@ int main(int argc, char **argv) {
                 if (event.group == "power" && event.key == "systemOn" &&
                     event.value.isBoolean() && event.value.boolean()) {
                     (void)loop.scheduleAfter(std::chrono::milliseconds(20000), refreshHomeTitles);
+                    // And what LG's own start-up switched on again.
                     (void)loop.submitBlocking([&frontDoor]() {
-                        if (frontDoor) frontDoor->resendPreload();
+                        if (frontDoor) {
+                            frontDoor->resendPreload();
+                            frontDoor->reapplyHeldSettings();
+                        }
                     });
                 }
                 if (syslogForwarder && event.group == "power" && event.key == "state")
@@ -1776,14 +1792,31 @@ int main(int argc, char **argv) {
                     std::string(nativeStateEnabled) != "1")
                     throw std::runtime_error(
                         "native screen-time enforcement requires native state and history");
+                ScreenTimeTimings timings;
+                timings.idleSaverInputAvailable = [&remoteButtonsReader, nativeRemoteInputConfigured]() {
+                    return nativeRemoteInputConfigured && remoteButtonsReader && remoteButtonsReader->running();
+                };
+                timings.idleSaverStateLive = [&stateSubscriptions]() {
+                    return stateSubscriptions->isLive("power") && stateSubscriptions->isLive("application") &&
+                           stateSubscriptions->isLive("media");
+                };
                 screenTimeEnforcer.reset(new ScreenTimeEnforcer(
                     loop, stateSubscriptions->cache(), *historyRecorder, luna,
                     dataDirectory(), procRoot, systemRoot,
                     loaded.config.document["screenTime"], loaded.config.allowControl,
-                    loaded.config.allowPower, &logger, ScreenTimeTimings(),
+                    loaded.config.allowPower, &logger, timings,
                     &commandPolicy));
                 screenTimeActivity.store(screenTimeEnforcer.get());
+                const int shortSaver = service::shortScreenSaverMinutes(
+                    loaded.config.document["screensaverIdleMinutes"]);
+                if (shortSaver && !screenTimeEnforcer->setIdleScreensaverMinutes(shortSaver))
+                    logger.warning("screensaver: could not apply idle start time");
             }
+            if (stateSubscriptions)
+                volumeCeilingEnforcer.reset(new VolumeCeilingEnforcer(
+                    loop, stateSubscriptions->cache(), luna, procRoot,
+                    loaded.config.document["volumeCeiling"], loaded.config.allowControl,
+                    &logger, VolumeCeilingTimings(), &commandPolicy));
             HttpProxy proxy(std::move(proxyOptions), nodeFreeHooks);
             HttpProxyOptions handoffProxyOptions;
             handoffProxyOptions.port = nodeHandoffPort;
@@ -1811,7 +1844,7 @@ int main(int argc, char **argv) {
                                               samRescanManager.get(),
                                               appTileManager.get(), {}, {},
                                               homeTakeoverLifecycleManager.get(),
-                                              &loop));
+                                              &loop, volumeCeilingEnforcer.get()));
             if (nodeFreeHooks) {
                 nodeFreeHooks->restart = [&frontDoor](bool checkOnly, int &status, std::string &body,
                                                       std::string &error) {
@@ -2025,11 +2058,13 @@ int main(int argc, char **argv) {
                 (void)loop.scheduleAfter(std::chrono::milliseconds(30000), enforce);
                 (void)loop.scheduleEvery(std::chrono::minutes(5), enforce);
             }
-            (void)loop.submitBlocking([&tvAppManager, &logger, fromHbc = access(
+            (void)loop.submitBlocking([&tvAppManager, &frontDoor, &logger, fromHbc = access(
                 (dataDirectory() + "/.from-homebrew-channel").c_str(), F_OK) == 0]() {
                 if (!tvAppManager) return;
                 const Json result = fromHbc ? tvAppManager->run("retire")
                                             : tvAppManager->refreshInstalled();
+                if (frontDoor && (result["retired"].boolean() || result["refreshed"].boolean()))
+                    frontDoor->noteInstalledAppsChanged();
                 if (fromHbc && result["retired"].boolean())
                     logger.info("tvapp: old tile removed; Homebrew Channel replaces it");
                 else if (!fromHbc && result["refreshed"].boolean() && result["ok"].boolean())
@@ -2039,7 +2074,7 @@ int main(int argc, char **argv) {
             const char *nativeStateEnabled = std::getenv("TVWEB_NATIVE_STATE");
             if (nativeStateEnabled && std::string(nativeStateEnabled) == "1") {
                 if (!loop.post([&loop, &luna, &stateSubscriptions, &historyRecorder, &remoteBattery,
-                                &screenTimeEnforcer, &mqttShadowClient,
+                                &screenTimeEnforcer, &volumeCeilingEnforcer, &mqttShadowClient,
                                 &mqttShadowAvailability,
                                 &nativeRemoteKeysReconciler,
                                 &mqttShadowTopics, &mqttShadowPublisher,
@@ -2059,6 +2094,8 @@ int main(int argc, char **argv) {
                             &historyRecorder;
                         std::unique_ptr<ScreenTimeEnforcer> *screenTimeRef =
                             &screenTimeEnforcer;
+                        std::unique_ptr<VolumeCeilingEnforcer> *volumeCeilingRef =
+                            &volumeCeilingEnforcer;
                         std::unique_ptr<RemoteKeysReconciler> *remoteKeysRef =
                             &nativeRemoteKeysReconciler;
                         Logger *loggerRef = &logger;
@@ -2067,7 +2104,8 @@ int main(int argc, char **argv) {
                         const std::shared_ptr<std::function<void()>> startStateGroups =
                             std::make_shared<std::function<void()>>();
                         *startStateGroups = [subscriptionsRef, batteryRef, historyRef,
-                                             screenTimeRef, remoteKeysRef, loggerRef, stateGroupsStarted,
+                                             screenTimeRef, volumeCeilingRef, remoteKeysRef, loggerRef,
+                                             stateGroupsStarted,
                                              mqttEnabled]() {
                             if (*stateGroupsStarted)
                                 return;
@@ -2081,6 +2119,8 @@ int main(int argc, char **argv) {
                                 (*historyRef)->start((*subscriptionsRef)->snapshot());
                             if (*screenTimeRef)
                                 (void)(*screenTimeRef)->start();
+                            if (*volumeCeilingRef)
+                                (void)(*volumeCeilingRef)->start();
                             if (*remoteKeysRef && !(*remoteKeysRef)->start())
                                 loggerRef->warning(
                                     "remotekeys: native reapplication manager could not start");
@@ -2443,7 +2483,7 @@ int main(int argc, char **argv) {
         const EventLoop::TimerId signalPoll =
             loop.scheduleEvery(EventLoop::Milliseconds(250),
             [&loop, &stateSubscriptions, &historyRecorder, &screenTimeEnforcer,
-             &remoteBattery, &gameFrameRate, &adBlockManager,
+             &volumeCeilingEnforcer, &remoteBattery, &gameFrameRate, &adBlockManager,
              &dailyBackupScheduler, &releaseCheckScheduler, &mqttShadowClient, &mqttShadowPublisher,
              &mqttShadowTelemetryPublisher, &remoteButtonsReader,
              &remoteHomeHoldTimer,
@@ -2477,6 +2517,8 @@ int main(int argc, char **argv) {
                     // of orderly shutdown.
                     if (screenTimeEnforcer)
                         screenTimeEnforcer->stop();
+                    if (volumeCeilingEnforcer)
+                        volumeCeilingEnforcer->stop();
                     if (remoteBattery)
                         remoteBattery->stop();
                     if (gameFrameRate)

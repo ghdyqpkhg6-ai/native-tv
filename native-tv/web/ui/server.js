@@ -67,6 +67,7 @@ function renderServerStatus(d) {
     if (document.activeElement !== portInput && !portInput.dataset.dirty) portInput.value = d.daemon.port;
   }
   if (d.backupDaily) renderBackupDaily(d.backupDaily, writable);
+  renderTvTheme(d.tvTheme, d.tvThemes, writable);
   if (d.release !== undefined) renderRelease(d.release, d.releaseCheck, writable);
   const hlRow = q('exp-homelayout-row');
   if (hlRow) {
@@ -160,6 +161,13 @@ async function toggleExpTileHiding() {
 // the server is kept while off, so switching back on needs no retyping.
 let ntpEditing = false;
 
+// How far out the clock is, as a person would say it: 1 h 56 min, 12 min, 40 s.
+function ntpOut(s) {
+  if (s < 60) return t('server.ntp.outS', '{s} s', { s });
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? t('server.ntp.outHM', '{h} h {m} min', { h, m }) : t('server.ntp.outM', '{m} min', { m });
+}
+
 function renderNtp(n, cfg, writable) {
   const toggle = q('ntp-toggle'), form = q('ntp-form'), status = q('ntp-status'), input = q('ntp-server');
   if (!toggle) return;
@@ -185,7 +193,11 @@ function renderNtp(n, cfg, writable) {
   }
   if (!on || !n) { status.hidden = true; return; }
   status.hidden = false;
-  if (n.error) {
+  if (n.notTakenS != null) {
+    status.classList.add('row-err');
+    status.textContent = t('server.ntp.notTaken', 'The TV is not taking the time from the server, so its clock is still {out} out. Native Tv tries again every hour.',
+      { out: ntpOut(Math.abs(n.notTakenS)) });
+  } else if (n.error) {
     status.classList.add('row-err');
     status.textContent = t('server.ntp.failing', 'The time server has not answered, so the TV keeps the time it has. {error}', { error: n.error });
   } else {
@@ -392,17 +404,36 @@ function renderBackupDaily(daily, writable) {
   }
 }
 
-// Whether GitHub has a newer release. It only reports: the Homebrew Channel installs it.
+// The update that has been started, as the server last reported it, and the page's wait for its result.
+let releaseSeen = null;
+let releaseWatch = 0;
+const RELEASE_UPDATE_WORKING = ['downloading', 'verifying', 'installing', 'restarting'];
+
+function releaseProgress(u) {
+  const vars = { version: u.version, mb: ((u.receivedBytes || 0) / 1048576).toFixed(1) };
+  return u.state === 'downloading'
+    ? (u.receivedBytes
+      ? t('server.release.update.downloading', 'Downloading version {version}\u2026 {mb} MB', vars)
+      : t('server.release.update.starting', 'Asking GitHub for version {version}\u2026', vars))
+    : u.state === 'verifying' ? t('server.release.update.verifying', 'Checking the download against the checksum of the release\u2026')
+    : u.state === 'installing' ? t('server.release.update.installing', 'Installing the package on the TV\u2026')
+    : t('server.release.update.restarting', 'Restarting the server. This page reloads when it is back.');
+}
+
+// Whether GitHub has a newer release, and, for a server that came from the app package, installing it.
 function renderRelease(r, daily, writable) {
   q('release-row').hidden = q('release-daily-row').hidden = !r;
   if (!r) return;
+  releaseSeen = r;
   updateToggle('release-daily', {
     cls: daily ? 'good' : 'idle',
     label: daily ? t('common.on', 'On') : t('common.off', 'Off'),
     on: !!daily, disabled: !writable
   });
+  const u = r.update || {};
+  const working = RELEASE_UPDATE_WORKING.indexOf(u.state) >= 0;
   const check = q('release-check');
-  check.disabled = !writable || r.checking;
+  check.disabled = !writable || r.checking || working;
   check.textContent = r.checking ? t('server.release.checking', 'Checking\u2026') : t('server.release.check', 'Check for updates');
   const vars = {
     current: r.current, latest: r.latest ? r.latest.version : '', error: r.error || '',
@@ -413,17 +444,64 @@ function renderRelease(r, daily, writable) {
     : r.error ? t('server.release.failed', 'Could not check: {error}. This TV has {current}.', vars)
     : t('server.release.never', 'Not checked yet. This TV has {current}.', vars);
   if (r.error && r.latest) line += ' ' + t('server.release.failedLater', 'The latest check failed: {error}.', vars);
-  q('release-status').textContent = line;
+  // The last update's failure stays beside the release it was for, until it is tried again.
+  if (u.state === 'failed' && r.latest && u.version === r.latest.version)
+    line += ' ' + t('server.release.update.failed', 'The update to version {version} failed: {error}', { version: u.version, error: u.error || '' });
+  q('release-status').textContent = working ? releaseProgress(u) : line;
+  const install = q('release-install');
+  install.hidden = !r.available || !!u.unavailable;
+  install.disabled = !writable || working;
+  install.dataset.version = r.latest ? r.latest.version : '';
+  install.textContent = t('server.release.install', 'Install version {latest}', vars);
   const offer = q('release-offer');
   offer.hidden = !r.available;
-  q('release-hbc').hidden = !r.available || r.fromSource;
   if (!r.available) return;
-  offer.innerHTML = `<div>${esc(r.fromSource
-    ? t('server.release.source', 'This server was built from a git checkout. Pull the release and deploy it again.')
-    : t('server.release.how', 'On the TV, open the Homebrew Channel and update Native Tv. If it is not listed there, install the .ipk.'))}</div>` +
+  offer.innerHTML = `<div>${esc(u.unavailable
+    ? u.unavailable
+    : t('server.release.how', 'Installing downloads the package from GitHub, checks it against the checksum of the release, replaces the Native Tv app on the TV and restarts the server. Settings are kept, and a server that does not start is put back as it was.'))}</div>` +
     `<div><a href="${esc(r.latest.releaseUrl)}" target="_blank" rel="noopener">${esc(t('server.release.notes', 'Release notes'))}</a>` +
     ` &middot; <a href="${esc(r.latest.ipkUrl)}" target="_blank" rel="noopener">${esc(t('server.release.ipk', 'Download the .ipk'))}</a></div>` +
     `<div class="rel-sha">${esc(t('server.release.sha', 'SHA-256 {hash}', { hash: r.latest.sha256 }))}</div>`;
+}
+
+async function installRelease() {
+  const b = q('release-install');
+  const version = b.dataset.version;
+  if (!version || !confirm(t('server.release.install.confirm',
+    'Install version {latest}?\n\nThe package is downloaded from GitHub and checked against the checksum of the release. The Native Tv app on the TV closes while its package is replaced, the server restarts and the settings are kept. If the new server does not start, the old one is put back.',
+    { latest: version }))) return;
+  b.disabled = true;
+  const r = await sendCommand('installRelease', version);
+  if (r && r.ok) {
+    renderServerStatus(r);
+    watchReleaseUpdate(version);
+  } else {
+    loadServerStatus();
+  }
+}
+
+// Follows an update to its end. The server goes away while it restarts, so a
+// failed request is not an answer: the update is over when the server reports the
+// new version, or says it failed, and the page then reloads to take the new scripts.
+function watchReleaseUpdate(version) {
+  const mine = ++releaseWatch;
+  const started = Date.now();
+  const poll = async () => {
+    if (mine !== releaseWatch) return;
+    await loadServerStatus();
+    const r = releaseSeen;
+    if (r && r.current === version) {
+      q('release-status').textContent = t('server.release.update.done', 'Updated to version {version}. Reloading\u2026', { version });
+      setTimeout(() => location.reload(), 1500);
+    } else if (r && r.update && r.update.state === 'failed') {
+      return;
+    } else if (Date.now() - started > 5 * 60 * 1000) {
+      q('release-status').textContent = t('server.release.update.lost', 'The server has not answered for five minutes. Check the TV; the server can be restarted with tvwebctl restart over SSH.');
+    } else {
+      setTimeout(poll, 1500);
+    }
+  };
+  setTimeout(poll, 1000);
 }
 
 async function checkRelease() {
@@ -438,6 +516,35 @@ async function toggleReleaseCheck() {
   const b = q('release-daily');
   b.disabled = true;
   const r = await sendCommand('setReleaseCheck', !b.dataset.on);
+  if (r && r.ok) renderServerStatus(r); else loadServerStatus();
+}
+
+// The names and summaries are the themes' own, from the TV; the rest of the row is keyed text.
+function renderTvTheme(current, themes, writable) {
+  const row = q('tvtheme-row');
+  const sel = q('tvtheme-sel');
+  if (!row || !sel || !Array.isArray(themes) || !themes.length) return;
+  if (sel.options.length !== themes.length || themes.some((theme, i) => sel.options[i].value !== theme.id)) {
+    sel.innerHTML = '';
+    themes.forEach(theme => {
+      const option = document.createElement('option');
+      option.value = theme.id;
+      option.textContent = theme.name;
+      option.translate = false;
+      sel.appendChild(option);
+    });
+  }
+  sel.value = current;
+  sel.disabled = !writable;
+  const shown = themes.find(theme => theme.id === current);
+  q('tvtheme-summary').textContent = shown ? shown.summary : '';
+  row.hidden = false;
+}
+
+async function chooseTvTheme() {
+  const sel = q('tvtheme-sel');
+  sel.disabled = true;
+  const r = await sendCommand('setTvTheme', sel.value);
   if (r && r.ok) renderServerStatus(r); else loadServerStatus();
 }
 
@@ -489,14 +596,15 @@ async function toggleNetworkDebugger() {
 /*
  * Offered here because an in-place update installs no app: it copies files and
  * runs nothing, so without this the only way to get the tile is to re-run
- * deploy.sh. Hidden where the TV will not take an unsigned app.
+ * deploy.sh. Hidden where the TV will not take an unsigned app, and on a
+ * Homebrew Channel install, where the package keeps the app (`managed`).
  */
 let tvAppBusy = false;
 
 function renderTvApp(d) {
   const row = q('tvapp-row');
   if (!row) return;
-  row.hidden = !(d && d.supported);
+  row.hidden = !(d && d.supported) || !!d.managed;
   updateToggle('tvapp-btn', {
     cls: d.installed ? 'good' : 'idle',
     label: d.installed ? t('server.tvApp.added', 'Added') : t('server.tvApp.notAdded', 'Not added'),

@@ -1,6 +1,9 @@
 #include "service/backup.hpp"
+#include "core/themes.hpp"
+#include "domain/say.hpp"
 #include "domain/names.hpp"
 #include "service/screen_time.hpp"
+#include "service/volume_ceiling.hpp"
 
 #include <cerrno>
 #include <algorithm>
@@ -144,6 +147,7 @@ bool validSetting(const std::string &section, const std::string &key,
         return value.isBoolean();
     if (section == "backup" && key == "daily") return value.isBoolean();
     if (section == "update" && key == "check") return value.isBoolean();
+    if (section == "tvTheme" && key == "id") return value.isString() && findTheme(value.string());
     if (section == "screenTime") {
         if (key == "enabled") return value.isBoolean();
         if (key == "dailyMinutes") return validMinutes(value, 0);
@@ -166,6 +170,7 @@ bool validSetting(const std::string &section, const std::string &key,
         if (key == "appAction") return validAction(value, true);
         if (key == "apps") return validScreenTimeApps(value);
     }
+    if (section == "volumeCeiling") return volumeCeilingValidField(key, value);
     return false;
 }
 
@@ -178,8 +183,12 @@ std::vector<std::string> backupSettingKeys(const std::string &section) {
     if (section == "screenTime")
         return {"enabled", "dailyMinutes", "idleMinutes", "saverMinutes", "saverVideo",
                 "bedtimeStart", "bedtimeEnd", "action", "appAction", "apps"};
+    if (section == "volumeCeiling")
+        return {"enabled", "maxVolume", "nightMaxVolume", "nightStart", "nightEnd",
+                "startupVolume"};
     if (section == "prometheus") return {"enabled"};
     if (section == "update") return {"check"};
+    if (section == "tvTheme") return {"id"};
     return {};
 }
 
@@ -293,7 +302,7 @@ Json safeConfig(const Json &config) {
     Json result = Json::object();
     const std::string sections[] = {
         "logging", "syslog", "ntp", "history", "backup", "screenTime",
-        "prometheus", "update"
+        "volumeCeiling", "prometheus", "update", "tvTheme"
     };
     for (const std::string &section : sections) {
         const Json source = config[section];
@@ -430,7 +439,7 @@ Json planBackupRestoreApps(const Json &apps, const Json &installedIds,
     if (missing.size()) {
         if (!catalogAvailable) {
             toInstall = missing;
-            resultCatalogError = catalogError.empty() ? "catalog unavailable" : catalogError;
+            resultCatalogError = catalogError.empty() ? say::msg("srv.repo.unavailable", "catalog unavailable") : catalogError;
         } else {
             for (const Json &app : missing.items()) {
                 if (catalog.find(app["id"].string()) != catalog.end())

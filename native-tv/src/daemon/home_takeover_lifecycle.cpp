@@ -2,11 +2,14 @@
 
 #include "daemon/home_screen_manager.hpp"
 #include "daemon/home_takeover_manager.hpp"
+#include "daemon/home_takeover_stager.hpp"
 #include "daemon/luna.hpp"
 #include "daemon/sam_rescan_manager.hpp"
+#include "service/preload.hpp"
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -32,7 +35,9 @@ std::string readFile(const std::string &path) {
                        std::istreambuf_iterator<char>());
 }
 
-bool blockBeforeNudge(const std::string &systemRoot) {
+// The major version /etc/issue names ("webOS TV 10.3.2"), or starfish-release
+// where it does not; 0 where neither does.
+int webosMajor(const std::string &systemRoot) {
     std::string issue = readFile(rooted(systemRoot, "/etc/issue"));
     if (issue.empty()) issue = readFile(rooted(systemRoot, "/etc/issue.net"));
     std::smatch match;
@@ -43,10 +48,12 @@ bool blockBeforeNudge(const std::string &systemRoot) {
             rooted(systemRoot, "/etc/starfish-release"));
         static const std::regex releaseVersion(
             "release[[:space:]]+([0-9]+)", std::regex_constants::icase);
-        if (!std::regex_search(release, match, releaseVersion)) return false;
+        if (!std::regex_search(release, match, releaseVersion)) return 0;
     }
-    return match[1].str() == "10" || match[1].str() == "11";
+    return std::atoi(match[1].str().c_str());
 }
+
+bool blockBeforeNudge(int major) { return major == 10 || major == 11; }
 
 Json failure(const std::string &message) {
     Json result = Json::object();
@@ -110,7 +117,23 @@ HomeTakeoverLifecycleManager::HomeTakeoverLifecycleManager(
     HomeScreenManager &homeScreen, HomeTakeoverManager &takeover,
     SamRescanManager &samRescan, LunaClient &luna, std::string systemRoot)
     : homeScreen_(homeScreen), takeover_(takeover), samRescan_(samRescan),
-      luna_(luna), blockFirst_(blockBeforeNudge(systemRoot)) {}
+      luna_(luna) {
+    const int major = webosMajor(systemRoot);
+    blockFirst_ = blockBeforeNudge(major);
+    preloadHold_ = major >= 10;
+}
+
+bool HomeTakeoverLifecycleManager::holdLgHomePreload(bool hold) {
+    if (!preloadHold_) return false;
+    // A hold whose answer did not come back may still have been applied.
+    if (hold) preloadMayBeHeld_ = true;
+    LunaReply reply;
+    const bool told =
+        lunaCall(luna_, "com.webos.service.preloadmanager/setPreloadPolicy",
+                 service::preloadPolicyRequest(kHomeId, !hold), reply);
+    if (!hold && told) preloadMayBeHeld_ = false;
+    return told;
+}
 
 bool HomeTakeoverLifecycleManager::appInfo(Json &info) {
     Json payload = Json::object();
@@ -124,15 +147,51 @@ bool HomeTakeoverLifecycleManager::appInfo(Json &info) {
     return true;
 }
 
+// sam's reading of the app under LG's Home's id: Native Tv Home's manifest
+// (native, started by its script), the web stand-in earlier releases staged in
+// its place, or else LG's own.
+namespace {
+bool nativeTvHomeManifest(const Json &info) {
+    return info["type"].isString() && info["type"].string() == "native" &&
+           info["main"].isString() && info["main"].string() == kHomeStartScript;
+}
+
+bool ownManifest(const Json &info) {
+    return nativeTvHomeManifest(info) ||
+           (info["type"].isString() && info["type"].string() == "web");
+}
+} // namespace
+
 bool HomeTakeoverLifecycleManager::manifestAccepted(bool nativeTvManifest) {
     Json info;
     if (!appInfo(info) || !info["type"].isString()) return false;
-    const bool isWeb = info["type"].string() == "web";
-    if (!nativeTvManifest) return !isWeb;
+    if (!nativeTvManifest) return !ownManifest(info);
     const Json category = info["appCategory"];
-    return isWeb && category.isArray() && category.items().size() == 1 &&
-           category.items()[0].isString() &&
+    return nativeTvHomeManifest(info) && category.isArray() &&
+           category.items().size() == 1 && category.items()[0].isString() &&
            category.items()[0].string() == "home";
+}
+
+std::string HomeTakeoverLifecycleManager::foregroundApp() {
+    LunaReply reply;
+    if (!lunaCall(luna_, "com.webos.applicationManager/getForegroundAppInfo",
+                  Json::object(), reply))
+        return std::string();
+    return reply.response["appId"].string();
+}
+
+// Whatever ran under LG's Home's id before sam read the manifest that is there
+// now, ended once sam has read it: a process sam no longer has the manifest of
+// left a launch hanging for 8 s and the screen black (a G3, webOS 9.2.2). The
+// web stand-in of earlier releases is ended through WebAppMgr; a native Native
+// Tv Home is a process of its own.
+void HomeTakeoverLifecycleManager::stopEarlierInstances() {
+    Json payload = Json::object();
+    payload.set("appId", Json::text(kHomeId));
+    LunaReply ignored;
+    (void)lunaCall(luna_, "com.palm.webappmanager/killApp", payload, ignored);
+    bool stopped = false;
+    (void)homeScreen_.stopNativeTvHome(stopped);
 }
 
 bool HomeTakeoverLifecycleManager::waitForManifest(bool nativeTvManifest) {
@@ -164,10 +223,9 @@ void HomeTakeoverLifecycleManager::rollbackTakeover(
     const CommandPolicyContext &context) {
     (void)homeScreen_.startLayout(false);
     (void)takeover_.release();
-    Json info;
-    if (appInfo(info) && info["type"].isString() &&
-        info["type"].string() == "web")
-        (void)reread(false, context);
+    if (!manifestAccepted(false)) (void)reread(false, context);
+    bool stopped = false;
+    (void)homeScreen_.stopNativeTvHome(stopped);
 }
 
 Json HomeTakeoverLifecycleManager::takeover(
@@ -175,9 +233,21 @@ Json HomeTakeoverLifecycleManager::takeover(
     std::lock_guard<std::mutex> lock(mutex_);
     const Json mounted = takeover_.takeover();
     if (!mounted["ok"].boolean()) return mounted;
-    if (!manifestAccepted(true) && !reread(true, context)) {
+    const bool reading = !manifestAccepted(true);
+    if (reading && !reread(true, context)) {
         rollbackTakeover(context);
         return failure("sam did not take Native Tv Home as Home");
+    }
+    if (reading) {
+        // sam had LG's manifest (its process is stopped below) or the web
+        // stand-in of an earlier release.
+        stopEarlierInstances();
+    } else if (mounted["changed"].boolean() && foregroundApp() != kHomeId) {
+        // A new release's client: one started from the files it replaced is
+        // stopped, so the next Home press starts this one. One in front is left
+        // to be replaced at its next start.
+        bool stopped = false;
+        (void)homeScreen_.stopNativeTvHome(stopped);
     }
 
     const Json layout = homeScreen_.startLayout(blankStartLayout);
@@ -194,6 +264,8 @@ Json HomeTakeoverLifecycleManager::takeover(
         rollbackTakeover(context);
         return failure(error.empty() ? "could not stop LG's Home" : error);
     }
+    // Best effort: a refusal is the caller's to see, where it sends it again.
+    (void)holdLgHomePreload(true);
     return mounted;
 }
 
@@ -209,15 +281,19 @@ Json HomeTakeoverLifecycleManager::release(
     const Json released = takeover_.release();
     if (!released["ok"].boolean()) return released;
 
-    Json info;
-    if (appInfo(info) && info["type"].isString() &&
-        info["type"].string() == "web" && !reread(false, context))
+    // sam keeps the manifest it read, so it reads it again unless it shows LG's
+    // own: a getAppInfo that timed out or failed says nothing, and a sam left
+    // with Native Tv Home's manifest after the unmount starts a script that is
+    // gone, so the Home key does nothing until a reboot. A failed reread is
+    // the caller's to see; a release sent again finds the unmount done and
+    // rereads.
+    if (!manifestAccepted(false) && !reread(false, context))
         return failure("sam did not take LG's Home back");
 
-    Json payload = Json::object();
-    payload.set("appId", Json::text(kHomeId));
-    LunaReply ignored;
-    (void)lunaCall(luna_, "com.palm.webappmanager/killApp", payload, ignored);
+    stopEarlierInstances();
+    // Also after an earlier release that unmounted but stopped at the reread
+    // and so left the hold in place.
+    if (preloadMayBeHeld_) (void)holdLgHomePreload(false);
     return released;
 }
 } // namespace daemon

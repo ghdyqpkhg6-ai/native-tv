@@ -167,6 +167,12 @@ class AdBlockFrontDoorTests(unittest.TestCase):
                 self.assertTrue(result["ok"])
                 self.assertFalse(result["tvUpdatesBlocked"])
 
+                # "Answer device scans on the TV" is gone: an old dashboard tab's request is refused.
+                status, result = request("/api/control", {"action": "localLookups", "value": "on"})
+                self.assertEqual(status, 200)
+                self.assertEqual(result, {"ok": False, "error": "unknown action"})
+                self.assertFalse((data / "local_lookups").exists())
+
                 status, result = request("/api/adblock/custom", "{bad json")
                 self.assertEqual(status, 400)
                 self.assertFalse(result["ok"])

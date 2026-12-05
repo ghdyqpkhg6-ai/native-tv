@@ -30,8 +30,11 @@ struct ScreenTimeTimings {
     EventLoop::Milliseconds verify{3000};
     EventLoop::Milliseconds keyPress{50};
     EventLoop::Milliseconds powerSettle{1500};
+    EventLoop::Milliseconds idleSaverMinute{60000};
     std::function<int64_t()> wallNowMs;
     std::function<double()> steadyNowMs; // for the idle power-off; the steady clock when unset
+    std::function<bool()> idleSaverInputAvailable;
+    std::function<bool()> idleSaverStateLive;
 };
 
 // Runs the screen-time policy on the daemon loop using the native state and
@@ -63,6 +66,8 @@ class ScreenTimeEnforcer {
     std::string saverVideo() const;
     // The TV app closed the saver (a key was pressed): the app that was open before it comes back.
     void closeSaver();
+    bool idleScreensaverAvailable() const;
+    bool setIdleScreensaverMinutes(int minutes);
 
   private:
     struct Assessment {
@@ -70,6 +75,8 @@ class ScreenTimeEnforcer {
         bool screenOn = false;
         int64_t localClockMs = 0;
         std::string day;
+        // Which daily limit or bedtime tv is: the local day it counts, or the one its bedtime began.
+        std::string tvWindow;
         std::string key;
         Json today;
         service::ScreenTimeDue tv;
@@ -85,7 +92,8 @@ class ScreenTimeEnforcer {
     void warnSoon(const Assessment &assessment);
     void warnOnce(const std::string &id, const std::string &message);
     void toast(const std::string &message);
-    void run(const std::string &action, const std::string &id);
+    void run(const std::string &action, const std::string &id,
+             const std::string &window = std::string());
     void powerOff();
     void checkIdle();
     void cancelIdle();
@@ -95,9 +103,14 @@ class ScreenTimeEnforcer {
     void startSaver(const std::string &previousApp);
     void launchApp(const std::string &appId, const std::string &action);
     void activityOnLoop();
+    void updateIdleScreensaver(bool activity);
+    void cancelIdleScreensaver();
+    bool canStartIdleScreensaver() const;
     double idleNow() const;
     int idleMinutes() const;
     void turnScreenOff();
+    void screenOffAttempt(uint64_t generation, bool retryIfOn);
+    void sendScreenOff(uint64_t generation, bool retryIfOn);
     void launchHome();
     bool command(const std::string &action, const std::string &uri,
                  const Json &payload, const std::string &resource,
@@ -106,6 +119,8 @@ class ScreenTimeEnforcer {
     void injectKey(unsigned code, EventLoop::Milliseconds press,
                    std::function<void(bool)> callback);
     bool writeKeyEvent(unsigned code, int value);
+    void cancelKeyPress();
+    void cancelActions();
     std::string inputDevicePath() const;
     bool screenIsOn() const;
     void afterSwitchedOff(const service::ScreenTimeDue &due, bool screenOn);
@@ -140,7 +155,10 @@ class ScreenTimeEnforcer {
     bool pendingBlanking_ = false;
     std::string pendingId_;
     std::string warnedDay_;
-    std::map<std::string, bool> switchedOff_;
+    // The limit that switched the TV off, by id, with its window (Assessment::tvWindow).
+    std::map<std::string, std::string> switchedOff_;
+    // Bumped by stop() and apply(): a reply or timer of an action started before is dropped.
+    uint64_t actionGeneration_ = 0;
     std::map<std::string, bool> warned_;
     EventLoop::TimerId checkTimer_ = 0;
     EventLoop::TimerId pendingTimer_ = 0;
@@ -151,6 +169,9 @@ class ScreenTimeEnforcer {
     EventLoop::TimerId powerTimer_ = 0;
     EventLoop::TimerId keyTimer_ = 0;
     EventLoop::TimerId idleTimer_ = 0;
+    EventLoop::TimerId idleSaverTimer_ = 0;
+    int idleSaverMinutes_ = 0;
+    bool idleSaverEligible_ = false;
     double lastActivityMs_ = 0;
     // Fork: the screen saver. `saverShowing_` and `saverVideo_` are read from the HTTP threads.
     EventLoop::TimerId saverTimer_ = 0;
@@ -160,6 +181,8 @@ class ScreenTimeEnforcer {
     std::string saverPreviousApp_;
     mutable std::mutex saverMutex_;
     std::string saverVideo_;
+    // The power state before the latest change, compacted ("screensaver").
+    std::string lastPowerState_;
     int keyFd_ = -1;
     unsigned keyCode_ = 0;
     std::function<void(bool)> keyCallback_;

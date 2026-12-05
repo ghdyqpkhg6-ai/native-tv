@@ -58,6 +58,51 @@ DecodedImage decodeImage(const std::string &bytes, int width, int height, ImageF
     if (bytes.empty() || bytes.size() > (16u << 20) || width <= 0 || height <= 0 || width > 4096 ||
         height > 4096)
         return result;
+    if (fit == ImageFit::Extend) {
+        DecodedImage inner = decodeImage(bytes, width, height, ImageFit::Contain);
+        // A picture as wide as the box, or one that cannot reach its height, has nothing to extend.
+        if (inner.rgba.empty() || inner.width >= width || inner.height != height)
+            return inner;
+        result.width = width;
+        result.height = height;
+        result.rgba.resize(static_cast<size_t>(width) * height * 4);
+        const int left = (width - inner.width) / 2, right = left + inner.width;
+        // How far in from an edge a rounded icon's see-through corner can reach (a squircle's curve
+        // is up to a quarter of its width): a row that is solid only further in than this (a glyph
+        // on a clear background) has no edge to carry out.
+        const int corner = std::max(3, inner.width / 3), inset = inner.width / 40;
+        std::vector<uint8_t> line(static_cast<size_t>(inner.width) * 4);
+        for (int y = 0; y < height; ++y) {
+            std::copy_n(&inner.rgba[static_cast<size_t>(y) * inner.width * 4], line.size(), line.begin());
+            // The edge colour is the first solid pixel in from a side, taken a few pixels further in:
+            // the outermost one is often a lighter rim or a resampling overshoot that, carried out,
+            // shows as a pale strip beside the icon (the Native Tv icon). The see-through corner
+            // before it is filled with that colour too, so it leaves no notch where the band meets
+            // the icon.
+            uint8_t colour[2][4];
+            for (int side = 0; side < 2; ++side) {
+                auto pixelAt = [&](int i) { return &line[(side == 0 ? i : inner.width - 1 - i) * 4]; };
+                int solid = 0;
+                while (solid < corner && pixelAt(solid)[3] < 250)
+                    ++solid;
+                if (solid == corner) {
+                    std::copy_n(pixelAt(0), 4, colour[side]); // nothing solid near the edge
+                    continue;
+                }
+                const uint8_t *inside = pixelAt(std::min(solid + inset, corner - 1));
+                std::copy_n(inside[3] >= 250 ? inside : pixelAt(solid), 4, colour[side]);
+                for (int i = 0; i < solid; ++i)
+                    std::copy_n(colour[side], 4, pixelAt(i));
+            }
+            uint8_t *out = &result.rgba[static_cast<size_t>(y) * width * 4];
+            for (int x = 0; x < width; ++x) {
+                const uint8_t *from = x < left ? colour[0] : x >= right ? colour[1] : &line[(x - left) * 4];
+                std::copy_n(from, 4, out + x * 4);
+            }
+        }
+        result.opaque = inner.opaque;
+        return result;
+    }
     SDL_RWops *stream = SDL_RWFromConstMem(bytes.data(), static_cast<int>(bytes.size()));
     if (!stream)
         return result;

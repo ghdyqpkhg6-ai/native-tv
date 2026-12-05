@@ -7,6 +7,7 @@ void Application::route(const std::string &path) {
     confirmId_.clear();
     services_.cancel("menu");
     state_.qr.clear();
+    addressWaiting_ = false;
     clearPicture();
     bool fromRecents = isRecents();
     const std::string origin = screen_ ? currentRoute_ : state_.screen == Screen::Home ? "home" : "";
@@ -21,7 +22,7 @@ void Application::route(const std::string &path) {
         if (path != "home:resume")
             state_.home.navigation = false;
     }
-    if (path == "search" && !state_.discover["titlesEnabled"].boolean())
+    if (path == "search" && !state_.titleSearch())
         return;
     if (path != "refresh" && path.compare(0, 8, "install-") != 0 && path != "theme" &&
         path.compare(0, 4, "sub:") != 0) {
@@ -106,13 +107,34 @@ void Application::route(const std::string &path) {
         motion_.set("rcx", 0);
         motion_.play("rec", Tween(0, 1, kit::motion::ms::fast, Easing::out()));
     } else if (path == "qr:address") {
+        // The address is asked for again: the caps read when the client opened can predate the
+        // dashboard being opened to the network (setup or Settings) or the TV's network address
+        // (a client opened at boot), and an origin missing from them made a code of just "/".
         state_.screen = Screen::Qr;
-        state_.qr = state_.caps["origin"].string() + "/";
-        if (state_.caps.has("key"))
-            state_.qr += "?k=" + encode(state_.caps["key"].string());
+        state_.menu = MenuState();
+        state_.menu.rows.push_back(option("Reading the address…", Command()));
+        addressWaiting_ = true; // refresh() below sends the read
     }
     rebuildMenu();
     refresh();
+    dirty_ = true;
+}
+void Application::showAddress() {
+    addressWaiting_ = false;
+    state_.menu = MenuState();
+    state_.qr.clear();
+    // The server sends an origin only while the dashboard is open to the network and the TV has
+    // an address; the key only to this TV.
+    const std::string origin = state_.caps["origin"].string();
+    if (!origin.empty()) {
+        state_.qr = origin + "/";
+        if (state_.caps.has("key"))
+            state_.qr += "?k=" + encode(state_.caps["key"].string());
+    } else
+        state_.menu.rows.push_back(
+            option("No address", Command(), "",
+                   "The web dashboard is not open to the home network, or the TV has no network "
+                   "address yet. Back returns to Settings."));
     dirty_ = true;
 }
 void Application::execute(const Command &command) {
@@ -176,10 +198,17 @@ void Application::back() {
         flow_.tabPending = false;
         // A tap of Back only goes back: out of moving, to the first tab from any other, up the
         // first tab to its top row and its bar, where it stops. The recent apps are Back held.
-        if (state_.home.arranging)
-            homeArrangeCancel();
+        if (state_.home.arranging) {
+            if (state_.home.carrying || state_.home.carryingKind) {
+                state_.home.carrying = state_.home.carryingKind = false; // Back puts it down; another finishes
+                homeFocus();
+                dirty_ = true;
+            } else
+                homeArrangeDone();
+        } else if (state_.home.appMenu)
+            homeAppMenuClose(); // nothing changes
         else if (state_.home.editing)
-            homeEditDone(false);
+            homeEditDone();
         else if (state_.home.tab != 0 || flow_.pendingTab > 0) {
             state_.home.navigation = false;
             state_.home.nav = 0;

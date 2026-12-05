@@ -22,6 +22,13 @@ int main() {
     try {
         Json parsed = Json::parse("{\"title\":\"Café 🌿\",\"items\":[1,true,null]}");
         check(parsed["title"].string() == "Café 🌿", "JSON preserves Unicode");
+        // Strict mode, with text json-c 0.18 mistakes for control characters: every length of UTF-8
+        // sequence, an escaped quote and backslash before it, and an escape already there.
+        Json mixed = Json::parse("{\"a\":\"\\\"é\\\\ € 𝄞 \\u0041\",\"é\":2}");
+        check(mixed["a"].string() == "\"é\\ € 𝄞 A" && mixed["é"].number() == 2,
+              "Non-ASCII text parses whether it is in a string or a key, beside escapes");
+        check(!Json::parse("{\"a\":\"é\",}").isObject() && !Json::parse("{\"a\":\"é\"}/**/").isObject(),
+              "Strict mode still refuses a trailing comma and a comment beside non-ASCII text");
         check(parsed["items"].size() == 3, "JSON arrays remain bounded and indexable");
         check(!Json::parse("{broken").valid(), "Malformed JSON is rejected");
         check(!Json::parse(std::string(8 * 1024 * 1024 + 1, 'x')).valid(),
@@ -68,6 +75,32 @@ int main() {
         auto flat = homeRows("home", byKind, Json(), Json());
         check(flat.size() == 1 && flat[0].cards.size() == 3 && flat[0].cards[0].id == "b",
               "Home's apps row follows the kinds' order");
+        // A theme with a dock: Search and Settings take the last places of the first six, and the apps
+        // run six to a row.
+        Json nine = Json::parse(
+            R"({"apps":[{"id":"a1","title":"A1"},{"id":"a2","title":"A2"},{"id":"a3","title":"A3"},{"id":"a4","title":"A4"},{"id":"a5","title":"A5"},{"id":"a6","title":"A6"},{"id":"a7","title":"A7"},{"id":"a8","title":"A8"},{"id":"a9","title":"A9"}],"devices":[{"id":"hdmi1","name":"Console","port":1}],"channels":[],"order":{"app":["a1","a2","a3","a4","a5","a6","a7","a8","a9"],"dev":["hdmi1"],"ch":[]},"layout":{"rows":["app","dev"],"hidden":{"app":[]},"showLgHome":false},"sources":{"channels":0}})");
+        auto docked = dockRows(homeRows("home", nine, Json(), Json()), true);
+        check(docked.size() == 2 && docked[0].key == "app" && docked[0].title == "Your apps" &&
+                  docked[0].cards.size() == 6 && docked[0].cards[3].id == "a4" &&
+                  docked[0].cards[4].id == "tool:search" && docked[0].cards[5].id == "tool:settings" &&
+                  docked[1].key == "app" && docked[1].title.empty() && docked[1].cards.size() == 5 &&
+                  docked[1].cards[0].id == "a5" && docked[1].cards[4].id == "a9",
+              "A dock holds the first four apps, Search and Settings, and the apps run six to a row");
+        check(docked[0].cards[4].kind == "app" && docked[0].cards[4].command.route == "search" &&
+                  docked[0].cards[5].command.route == "quick",
+              "Search and Settings open what the bar's buttons open, and are focused like apps");
+        auto noSearch = dockRows(homeRows("home", nine, Json(), Json()), false);
+        check(noSearch[0].cards.size() == 6 && noSearch[0].cards[4].id == "a5" &&
+                  noSearch[0].cards[5].id == "tool:settings" && noSearch[1].cards[0].id == "a6",
+              "Without title search the dock holds five apps and Settings");
+        auto fewApps = dockRows(homeRows("home", catalogue, Json(), Json()), true);
+        check(fewApps.size() == 1 && fewApps[0].cards.size() == 3 && fewApps[0].cards[0].id == "a" &&
+                  fewApps[0].cards[1].id == "tool:search",
+              "With fewer apps than the dock holds, Search and Settings follow them");
+        std::vector<CardRow> noApps = {CardRow()};
+        noApps[0].key = "trending";
+        check(dockRows(noApps, true).size() == 1 && dockRows(noApps, true)[0].key == "trending",
+              "A Home with no apps row is left as it is");
         // The Apps page and Home's row have their own hidden apps (`hidden.appsTab` and `hidden.app`):
         // a kind whose apps are all hidden on the page loses its row there, and nothing carries over.
         Json hiddenByKind = Json::parse(
@@ -80,14 +113,14 @@ int main() {
               "An app hidden on the Apps page is still on Home's row");
         Json hiddenGrid = hiddenByKind;
         hiddenGrid.set("layout", Json::parse(
-            R"({"rows":["app"],"hidden":{"app":["c"],"appsTab":["a"]},"sort":{"app":"custom"},"showLgHome":false})"));
+            R"({"rows":["app"],"hidden":{"app":["c"],"appsTab":["a"]},"showLgHome":false})"));
         auto gridRows = homeRows("apps", hiddenGrid, Json(), Json());
-        check(gridRows.size() == 1 && gridRows[0].cards.size() == 2 &&
-                  gridRows[0].cards[0].id == "b" && gridRows[0].cards[1].id == "c",
-              "The Apps grid leaves out what the Apps page hides, and keeps what only Home hides");
+        check(gridRows.size() == 2 && gridRows[0].cards.size() == 1 && gridRows[1].cards.size() == 1 &&
+                  gridRows[0].cards[0].id == "b" && gridRows[1].cards[0].id == "c",
+              "The Apps page leaves out what it hides, and keeps what only Home hides");
         homeApps = homeRows("home", hiddenGrid, Json(), Json());
-        check(homeApps[0].cards.size() == 2 && homeApps[0].cards[0].id == "a" &&
-                  homeApps[0].cards[1].id == "b",
+        check(homeApps[0].cards.size() == 2 && homeApps[0].cards[0].id == "b" &&
+                  homeApps[0].cards[1].id == "a",
               "Home's row leaves out what Home hides, and keeps what only the Apps page hides");
         CardRow pageShown = appsRow(hiddenGrid, Json(), false, "appsTab"),
                 pageListed = appsRow(hiddenGrid, Json(), true, "appsTab"),
@@ -100,7 +133,7 @@ int main() {
         // A catalogue from before the Apps page had a list hides there what Home hides.
         Json oldCatalogue = hiddenByKind;
         oldCatalogue.set("layout", Json::parse(
-            R"({"rows":["app"],"hidden":{"app":["b"]},"sort":{"app":"custom"},"showLgHome":false})"));
+            R"({"rows":["app"],"hidden":{"app":["b"]},"showLgHome":false})"));
         check(homeRows("apps", oldCatalogue, Json(), Json())[0].cards.size() == 2,
               "Without an Apps page list the page hides what Home hides");
         Json movedOrder = Json::parse(R"(["a","h","b","c"])");

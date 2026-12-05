@@ -25,6 +25,8 @@ kit::Enter textEnter(const Motion &motion, int index) {
             static_cast<float>(value >= 0 ? 18 * value : 8 * value)};
 }
 Color appColor(const Card &card) {
+    if (card.id.compare(0, 5, "tool:") == 0) // Search and Settings on a dock: not an app's colour
+        return kit::rgb(0x34343C);
     std::string value = card.data["color"].string();
     if (!value.empty() && value[0] == '#')
         value.erase(0, 1);
@@ -119,6 +121,7 @@ kit::Hero heroOf(const Frame &frame) {
     }
     hero.wallAlpha = static_cast<float>(motion.value("wall"));
     hero.stackY = static_cast<float>(motion.value("sy"));
+    hero.dock = !home.tabs.empty() && home::onDock(home.tabs[home.tab].key);
     hero.source = home.art.text.source;
     hero.title = home.art.text.title;
     hero.facts = home.art.text.facts;
@@ -162,22 +165,31 @@ void drawTopBar(kit::Paint paint, const Frame &frame, int pageTab) {
     bar.selected = home.navigation && home.nav < home.tabs.size() ? static_cast<int>(home.nav)
                                                                   : pageTab;
     bar.pillAlpha = bar.selected < 0 ? 0.0f : 1.0f;
+    bar.barFocused = home.navigation && home.nav < home.tabs.size();
     bar.settingsSelected = pageTab < 0 && !home.navigation;
     bar.pillLeft = static_cast<float>(motion.value("pill:0"));
     bar.pillRight = static_cast<float>(motion.value("pill:1"));
-    bar.pillHot = static_cast<float>(motion.value("pill:hot"));
     bar.avatarFocus = static_cast<float>(motion.value("f:av"));
     bar.settingsFocus = static_cast<float>(motion.value("f:gr"));
     bar.clock = clockText(state);
+    // A theme with a dock rests Home's bar as a pill and brings the bar in while focus is on it.
+    bar.compact = state.screen == Screen::Home && pageTab >= 0 && pageTab == static_cast<int>(home.tab) &&
+                  home.tab < home.tabs.size() && home::onDock(home.tabs[home.tab].key);
+    bar.reveal = bar.compact ? static_cast<float>(motion.value("bar")) : 1.0f;
+    // The pill goes with the page: it is not over the grid once the dock has risen to its top.
+    if (bar.compact)
+        bar.enter.alpha *= kit::focus::clamp01(1 + static_cast<float>(motion.value("sy")) / 150);
     kit::topBar(paint, bar);
-    if (state.discover["titlesEnabled"].boolean()) {
+    if (state.titleSearch() && bar.reveal > .002f) {
+        paint.scene.pushOpacity(bar.reveal);
         kit::RoundButton search;
         Rect gear = kit::geometry::settingsButton();
-        search.rest = {gear.x - layout::circle - 24, gear.y, layout::circle, layout::circle};
+        search.rest = {gear.x - kit::look::barButton - 24, gear.y, kit::look::barButton, kit::look::barButton};
         search.id = "tool:2";
         search.icon = "search";
         search.focus = static_cast<float>(motion.value("f:sr"));
         kit::roundButton(paint, search);
+        paint.scene.popOpacity();
     }
     if (state.catalogue["layout"]["picture"].boolean() && !home.editing)
         paint.glyphs.text(paint.scene, {800, 136, 1040, kit::type::labelM.line},
@@ -192,16 +204,20 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
     const HomeState &home = state.home;
     const Motion &motion = frame.motion;
     const float stack = static_cast<float>(motion.value("sy")) + top;
-    const bool appNames = state.catalogue["layout"]["appNames"].boolean(true);
-    // On the Apps page every circle carries its name; on Home only the focused one does.
-    const bool namedApps = home.tabs[home.tab].key == "apps";
+    // Every circle carries its name on the Apps page, and on Home while App names is on.
+    const bool namedApps = home::namesShown(home.tabs[home.tab].key, state.catalogue["layout"]);
+    // A theme with a dock lays Home out on it (home_layout.hpp): its tiles name themselves on focus,
+    // and the first row, which rests on the glass capsule, never does.
+    const bool dock = home::onDock(home.tabs[home.tab].key);
     for (size_t ri = 0; ri < home.rows.size(); ++ri) {
         const CardRow &row = home.rows[ri];
         // Fork: the app bar draws its own rows (home_bar.cpp); a strip's videos stand above it.
         if (home::barRow(row, namedApps) || row.key == "tabs")
             continue;
         const float shift = home::videoRow(row) && home::strip() ? home::videoRowShift(ri) : 0;
-        float labelY = kit::geometry::rowLabelY(static_cast<int>(ri)) + stack + shift;
+        float labelY = (dock ? kit::geometry::dockLabelY(static_cast<int>(ri))
+                             : kit::geometry::rowLabelY(static_cast<int>(ri))) + stack + shift;
+        const bool dockRow = dock && ri == 0 && home::isApps(row) && !home.editing;
         // Rows well above the bar or below the screen are not drawn at all.
         if (labelY > kit::canvas::height + 40 || labelY + 260 < 100)
             continue;
@@ -212,19 +228,47 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
             const float left = kit::canvas::safeX - kPad;
             float right = kit::canvas::width - kit::canvas::safeX + kPad / 2;
             if (!row.cards.empty()) {
-                const Rect last = home::item(row, ri, row.cards.size() - 1, namedApps);
-                const float overhang = namedApps ? (layout::appGapNamed - 8) / 2 : 0;
+                const Rect last = home::item(row, ri, row.cards.size() - 1, namedApps, dock);
+                const float overhang = namedApps ? (kit::look::appGapNamed - 8) / 2 : 0;
                 right = std::min(right, last.x + last.w + overhang + kPad +
                                             static_cast<float>(motion.value(home::id("rx", ri))));
-                right = std::max(right, left + 480);
+                right = std::max(right, left + 800);
             }
             const float height = layout::rowLabelH + layout::rowLabelGap +
-                                 (home::isApps(row) ? layout::appD + 56 : layout::cardH + 12);
+                                 (home::isApps(row) ? kit::look::appH + 56 : layout::cardH + 12);
             Node &slab = paint.scene.shape({left, labelY - 12, right - left, height + 36},
                                            kit::color::surface2, kit::radius::lg);
             slab.ring = {1, 0, kit::alpha::outline};
             slab.shadow = {0, kit::elevation::raised.dy, kit::elevation::raised.blur, 0,
                            {0, 0, 0, .5f}};
+            // The card's buttons in its top right corner, level with the row's name: Hide (Show,
+            // on a hidden app) for the focused app, Move kind, which picks the card up, and Done.
+            // Up from the apps reaches them; the pointer clicks them.
+            const bool focusedHidden = home.column < row.cards.size() && row.cards[home.column].hidden;
+            kit::PillButton done, move, hide;
+            done.rest = {right - 20 - 150, labelY - 4, 150, 48};
+            done.id = "arrange:done";
+            done.label = "Done";
+            done.icon = "check";
+            done.focus = static_cast<float>(motion.value("f:ad"));
+            move.rest = {done.rest.x - 16 - 196, labelY - 4, 196, 48};
+            move.id = "arrange:move";
+            move.label = home.carryingKind ? "Put down" : "Move kind";
+            move.icon = "arrowup";
+            move.focus = static_cast<float>(motion.value("f:am"));
+            hide.rest = {move.rest.x - 16 - 140, labelY - 4, 140, 48};
+            hide.id = "arrange:hide";
+            hide.label = focusedHidden ? "Show" : "Hide";
+            hide.icon = focusedHidden ? "eye" : "eyeoff";
+            hide.focus = static_cast<float>(motion.value("f:ah"));
+            kit::pillButton(paint, hide);
+            kit::pillButton(paint, move);
+            kit::pillButton(paint, done);
+        }
+        if (dockRow) {
+            paint.scene.pushTransform(Transform::translate(0, stack));
+            kit::dockCapsule(paint, enterOf(motion, home::id("ER", ri)));
+            paint.scene.popTransform();
         }
         const bool tiled = home::tiles(row, namedApps);
         const bool ribbon = tiled && home::style() == home::Style::Ribbon;
@@ -247,19 +291,30 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
         }
         kit::Row label;
         label.index = static_cast<int>(ri);
-        label.label = home.editing && ri == home.row && home::isApps(row) ? "Moving apps" : row.title;
+        label.label = home.editing && ri == home.row && home::isApps(row) && home.column < row.cards.size()
+                          ? "Moving " + row.cards[home.column].title
+                          : row.title;
+        if (home.arranging && home.carrying && ri == home.row && home.column < row.cards.size())
+            label.label = "Moving " + row.cards[home.column].title;
         label.dim = static_cast<float>(motion.value(home::id("rd", ri)));
         label.enter = enterOf(motion, home::id("ER", ri));
         // The next row's name is not shown cut by the screen's edge: it fades in as it rises.
         label.enter.alpha *=
             kit::focus::clamp01((kit::canvas::height - 40 - labelY) / 48);
-        paint.scene.pushTransform(Transform::translate(0, stack + shift));
-        if (!ribbon) // the Ribbon's focused tile carries its own name
+        // The dock's rows of apps carry no title; the feed's rows keep theirs. The Ribbon's focused
+        // tile carries its own name.
+        if (!(dock && home::isApps(row) && !home.editing) && !ribbon) {
+            // The label sits where the row's own pitch puts it, not where a Google TV row's would.
+            const float dockShift = dock ? kit::geometry::dockLabelY(static_cast<int>(ri)) -
+                                               kit::geometry::rowLabelY(static_cast<int>(ri))
+                                         : 0;
+            paint.scene.pushTransform(Transform::translate(0, stack + shift + dockShift));
             kit::row(paint, label);
-        paint.scene.popTransform();
+            paint.scene.popTransform();
+        }
         const float scroll = static_cast<float>(motion.value(home::id("rx", ri)));
         for (size_t ci = 0; ci < row.cards.size(); ++ci) {
-            Rect rest = home::item(row, ri, ci, namedApps);
+            Rect rest = home::item(row, ri, ci, namedApps, dock);
             rest.x += scroll;
             rest.y += stack;
             if (rest.x + rest.w < -140 || rest.x > kit::canvas::width + 140)
@@ -273,7 +328,7 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
                 panel.rest = rest;
                 panel.id = id;
                 panel.name = card.title;
-                panel.showName = appNames || ribbon;
+                panel.showName = namedApps || ribbon;
                 panel.icon = card.id == "lg-home" ? "home" : "apps";
                 panel.image = card.image;
                 panel.color = appColor(card);
@@ -289,13 +344,16 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
                 kit::AppCircle circle;
                 circle.rest = rest;
                 circle.id = id;
-                circle.name = appNames || namedApps ? card.title : "";
-                circle.icon = card.id == "lg-home" ? "home" : "apps";
+                circle.name = dockRow ? "" : namedApps || dock ? card.title : "";
+                circle.icon = card.id == "lg-home"         ? "home"
+                              : card.id == "tool:search"   ? "search"
+                              : card.id == "tool:settings" ? "settings"
+                                                           : "apps";
                 circle.image = card.image;
                 circle.color = appColor(card);
-                circle.named = namedApps;
-                if (namedApps)
-                    circle.nameWidth = layout::appD + layout::appGapNamed - 8;
+                circle.named = namedApps && !dock;
+                if (namedApps && !dock)
+                    circle.nameWidth = kit::look::appW + kit::look::appGapNamed - 8;
                 circle.focus = focus;
                 circle.enter = enter;
                 if (card.hidden) // hidden from Home: listed only while the apps are edited
@@ -303,6 +361,18 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
                 if (home.arranging && ri != home.row) // the rows behind the lifted one
                     circle.enter.alpha *= .55f;
                 kit::appCircle(paint, circle);
+            } else if (home::isPanel(row)) {
+                kit::InfoCard info;
+                info.rest = rest;
+                info.id = id;
+                info.title = card.title;
+                info.value = card.data["value"].string();
+                info.unit = card.data["unit"].string();
+                info.caption = card.subtitle;
+                info.bar = static_cast<float>(card.data["bar"].number(-1));
+                info.focus = focus;
+                info.enter = enter;
+                kit::infoCard(paint, info);
             } else if (row.key == "dev" || row.key == "ch") {
                 kit::InputTile tile;
                 tile.rest = rest;
@@ -335,9 +405,8 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
     }
 }
 
-// While the apps are edited the Apps page makes room, above its first row, for the button that
-// hides the focused app.
-constexpr float kEditLift = 64;
+// The top of the hint keys at the foot of the page.
+constexpr float kHintTop = 998;
 // The hint keys on a band of ink, so a row that reaches the bottom passes under them.
 void hintBand(kit::Paint paint, const std::vector<kit::Hint> &hints) {
     Node &band = paint.scene.shape({0, 900, kit::canvas::width, 180}, kit::color::ink);
@@ -349,47 +418,61 @@ void hintBand(kit::Paint paint, const std::vector<kit::Hint> &hints) {
     band.gradient.at[1] = .5f;
     band.gradient.color[2] = kit::focus::withAlpha(kit::color::ink, 0);
     band.gradient.at[2] = 1;
-    kit::hintBar(paint, {kit::canvas::safeX, 998, 0, 30}, hints);
+    kit::hintBar(paint, {kit::canvas::safeX, kHintTop, 0, 30}, hints);
 }
 
-// The Apps page: the same circles as Home's apps row, larger, with their names, six to a row.
-// It has no head: the first row starts under the bar.
-void grid(kit::Paint paint, const Frame &frame) {
+// Where the focused item rests on screen, as rows() places it, before its focus scale.
+Rect focusedItem(const Frame &frame) {
     const HomeState &home = frame.state.home;
-    const Motion &motion = frame.motion;
-    if (home.rows.empty())
+    const std::string &tab = home.tabs[home.tab].key;
+    const bool dock = home::onDock(tab);
+    Rect rest = home::item(home.rows[home.row], home.row, home.column,
+                           home::namesShown(tab, frame.state.catalogue["layout"]), dock);
+    rest.x += static_cast<float>(frame.motion.value(home::id("rx", home.row)));
+    rest.y += static_cast<float>(frame.motion.value("sy")) +
+              (tab == "apps" ? layout::appsTop - kit::look::homeTop : 0);
+    return rest;
+}
+
+// The focused app's menu (a long press on it): below the app, clear of its name, where it fits
+// above the hint keys; above the app otherwise.
+void appMenu(kit::Paint paint, const Frame &frame) {
+    const HomeState &home = frame.state.home;
+    if (!home.appMenu || home.row >= home.rows.size() ||
+        home.column >= home.rows[home.row].cards.size())
         return;
-    const CardRow &row = home.rows[0];
-    const float lift = kEditLift * static_cast<float>(motion.value("lift"));
-    const float scroll = static_cast<float>(motion.value("gy")) + lift;
-    // Rows that scroll away disappear under the bar rather than over it.
-    const float clipTop = kit::layout::appsTop + lift - 16;
-    bool clipped = scroll - lift < -.5f;
-    if (clipped)
-        paint.scene.pushClip({0, clipTop, kit::canvas::width, kit::canvas::height});
-    for (size_t i = 0; i < row.cards.size(); ++i) {
-        Rect rest = kit::geometry::appTile(static_cast<int>(i));
-        rest.y += scroll;
-        if (rest.y > kit::canvas::height + 40 || rest.y + rest.h < clipTop - 44)
-            continue;
-        const Card &card = row.cards[i];
-        kit::AppCircle circle;
-        circle.rest = rest;
-        circle.id = home::hit(0, i);
-        circle.name = card.title;
-        circle.icon = card.id == "lg-home" ? "home" : "apps";
-        circle.image = card.image;
-        circle.color = appColor(card);
-        circle.named = true;
-        circle.nameWidth = layout::tilePitchX - 40;
-        circle.focus = static_cast<float>(motion.value(home::id("f", 0, i)));
-        circle.enter = enterOf(motion, home::id("EC", 0, i));
-        if (card.hidden) // hidden from the Apps page: listed only while its apps are edited
-            circle.enter.alpha *= .4f;
-        kit::appCircle(paint, circle);
+    const bool onApps = home.tabs[home.tab].key == "apps";
+    std::vector<kit::MenuItem> items;
+    for (size_t i = 0; i < home.appMenuItems.size(); ++i) {
+        const std::string &key = home.appMenuItems[i];
+        kit::MenuItem item;
+        item.id = "appmenu:" + std::to_string(i);
+        item.icon = key == "move" ? "arrowright" : key == "hide" ? "eyeoff" : "eye";
+        item.label = key == "move"   ? "Move"
+                     : key == "hide" ? (onApps ? "Hide from Apps" : "Hide from Home")
+                                     : "Hidden apps";
+        item.focus = static_cast<float>(frame.motion.value(home::id("f:mi", i)));
+        items.push_back(item);
     }
-    if (clipped)
-        paint.scene.popClip();
+    const Rect size = kit::menuSize(paint, items);
+    const Rect app = focusedItem(frame);
+    // The focused circle and the name under it, at their focus scale.
+    const float middle = app.y + app.h / 2, scale = kit::motion::scale::app;
+    const float bottom =
+        middle + (app.h / 2 + kit::layout::appNameGap + kit::type::labelM.line) * scale;
+    const float top = middle - app.h / 2 * scale;
+    kit::PopupMenu menu;
+    menu.items = items;
+    menu.appear = static_cast<float>(frame.motion.value("appmenu"));
+    menu.y = bottom + kit::space::x16;
+    if (menu.y + size.h > kHintTop - kit::space::x16) {
+        menu.y = top - kit::space::x16 - size.h;
+        menu.above = true;
+    }
+    menu.x = std::max(kit::canvas::safeX,
+                      std::min(app.x + app.w / 2 - size.w / 2,
+                               kit::canvas::width - kit::canvas::safeX - size.w));
+    kit::popupMenu(paint, menu);
 }
 
 // The Apps page with its apps grouped by kind: rows as on Home from under the bar, which pass
@@ -397,15 +480,32 @@ void grid(kit::Paint paint, const Frame &frame) {
 void appRows(kit::Paint paint, const Frame &frame) {
     const HomeState &home = frame.state.home;
     const Motion &motion = frame.motion;
-    const float lift = kEditLift * static_cast<float>(motion.value("lift"));
     bool clipped = motion.value("sy") < -.5;
     if (clipped)
-        paint.scene.pushClip({0, layout::appsTop + lift - 16, kit::canvas::width, kit::canvas::height});
-    rows(paint, frame, layout::appsTop - layout::rowsTop + lift);
+        paint.scene.pushClip({0, layout::appsTop - 16, kit::canvas::width, kit::canvas::height});
+    rows(paint, frame, layout::appsTop - kit::look::homeTop);
     if (clipped)
         paint.scene.popClip();
-    if (home.arranging)
-        hintBand(paint, {{"", "Move"}, {"OK", "Save"}, {"Back", "Cancel"}});
+    if (home.arranging) {
+        const bool hidden = home.row < home.rows.size() && home.column < home.rows[home.row].cards.size() &&
+                            home.rows[home.row].cards[home.column].hidden;
+        if (home.carryingKind)
+            hintBand(paint, {{"Up/Down", "Move kind"}, {"OK", "Put down"}});
+        else if (home.carrying)
+            hintBand(paint, {{"Left/Right", "Move app"}, {"OK", "Put down"}});
+        else if (home.arrangeFocus)
+            hintBand(paint, {{"Left/Right", "Choose"},
+                             {"OK", home.arrangeFocus == 1   ? (hidden ? "Show app" : "Hide app")
+                                    : home.arrangeFocus == 2 ? "Move kind"
+                                                             : "Done"},
+                             {"Down", "Back to the apps"},
+                             {"Back", "Done"}});
+        else
+            hintBand(paint, {{"Left/Right", "Select"},
+                             {"OK", "Pick up"},
+                             {"Up", "Hide, move kind, done"},
+                             {"Back", "Done"}});
+    }
 }
 
 void banner(kit::Paint paint, float amount) {
@@ -442,6 +542,9 @@ void drawHome(kit::Paint paint, const Frame &frame) {
     // Fork: the layouts home_styles.cpp draws lay their own light over the wallpaper; without one,
     // Home's soft wall and aurora stand in for it.
     const bool styledPage = home::styled() && !apps;
+    // The Apps page, and a page with nothing to show, wash in the neutral colour: the tint is the last
+    // hero's, which they would otherwise keep.
+    const Color wash = apps || home.rows.empty() ? neutralWash() : home.art.wallTint;
     if (live.valid()) {
         scene.background = {0, 0, 0, 0};
     } else if (styledPage) {
@@ -452,16 +555,16 @@ void drawHome(kit::Paint paint, const Frame &frame) {
                 kit::aurora(paint, seconds, 1, home.art.wallTint, stack);
         }
     } else if (style == home::Style::Classic) {
-        kit::classicWall(paint, home.art.wallTint);
+        kit::classicWall(paint, wash);
     } else {
         if (style == home::Style::Glass && !hasWallpaper)
             kit::glassWall(paint);
         wallpaper(scene, home, kit::wallpaperDrift(seconds, stack));
         if (style != home::Style::Ribbon || !hasWallpaper)
-            kit::ambientWall(paint, (1 - wall) * (style == home::Style::Glass ? .5f : 1), home.art.wallTint);
+            kit::ambientWall(paint, (1 - wall) * (style == home::Style::Glass ? .5f : 1), wash);
         // The aurora lives on the wall and the wallpaper, under any art: a film's picture covers it.
         if (style != home::Style::Ribbon)
-            kit::aurora(paint, seconds, 1 - wall, home.art.wallTint, stack);
+            kit::aurora(paint, seconds, 1 - wall, wash, stack);
         kit::motes(paint, seconds, 1 - wall);
     }
     if (styledPage) {
@@ -486,18 +589,24 @@ void drawHome(kit::Paint paint, const Frame &frame) {
         kit::Hero none = heroOf(frame);
         none.wallAlpha = wall;
         kit::heroWall(paint, none);
-        kit::auroraFloor(paint, seconds, wall, home.art.wallTint);
-        if (home.grid)
-            grid(paint, frame);
-        else
-            appRows(paint, frame);
+        kit::auroraFloor(paint, seconds, wall, wash);
+        appRows(paint, frame);
+    } else if (!kit::look::discover) {
+        // No feed, so no hero and no dots: the rows start near the top.
+        rows(paint, frame);
+        if (home.rows.empty())
+            paint.glyphs.text(scene, {kit::canvas::safeX, 400, 1600, kit::type::body.line},
+                              !state.catalogue.valid() ? "Loading Home…" : "No items to show. Open Settings to arrange Home.",
+                              kit::type::body, kit::color::onSurface2);
     } else {
         kit::Hero hero = heroOf(frame);
         kit::heroWall(paint, hero);
         // Over the hero's shade at the bottom, where the rows sit, never over the picture.
         kit::auroraFloor(paint, seconds, wall, home.art.wallTint);
-        kit::heroText(paint, hero);
-        if (home.spotlight.size() > 1) {
+        // The hero's lines and dots belong to the rows under them: with none, the last ones would stay.
+        if (!home.rows.empty())
+            kit::heroText(paint, hero);
+        if (home.spotlight.size() > 1 && !home.rows.empty()) {
             kit::Pagination dots;
             dots.count = static_cast<int>(home.spotlight.size());
             for (int i = 0; i < dots.count; ++i)
@@ -507,32 +616,23 @@ void drawHome(kit::Paint paint, const Frame &frame) {
             dots.alpha = hero.text[2].alpha * parallax.textAlpha *
                          static_cast<float>(motion.value("dots"));
             dots.y = parallax.textY;
+            dots.dock = hero.dock;
             kit::pagination(paint, dots);
         }
         rows(paint, frame);
-        if (home.rows.empty())
+        if (home.rows.empty()) {
+            const bool live = home.tabs[home.tab].key == "live";
             paint.glyphs.text(scene, {kit::canvas::safeX, 800, 1600, kit::type::body.line},
-                              state.catalogue.valid() ? "No items to show. Open Settings to arrange Home."
-                                                      : "Loading Home…",
+                              !state.catalogue.valid() ? "Loading Home…"
+                              : live ? "No channels added yet. Add some on the dashboard's Native Tv Home tab."
+                                     : "No items to show. Open Settings to arrange Home.",
                               kit::type::body, kit::color::onSurface2);
+        }
     }
-    if (home.editing && home.row < home.rows.size() && home.column < home.rows[home.row].cards.size()) {
-        // Editing the apps: the button above the page hides the focused app, or shows it again when
-        // it was one of the hidden ones; Red does the same.
-        const bool hidden = home.rows[home.row].cards[home.column].hidden;
-        // Home's row and the Apps page each have their own hidden apps.
-        const bool onApps = home.tabs[home.tab].key == "apps";
-        const std::string label = hidden ? (onApps ? "Show on Apps" : "Show on Home")
-                                         : (onApps ? "Hide from Apps" : "Hide from Home");
-        hintBand(paint, {{"", "Move"}, {"OK", "Done"}, {"Red", label}});
-        kit::PillButton hide;
-        hide.rest = {kit::canvas::width - kit::canvas::safeX - 380, 136, 380, 56};
-        hide.id = "edit:hide";
-        hide.label = label;
-        hide.icon = hidden ? "eye" : "eyeoff";
-        hide.focus = static_cast<float>(motion.value("f:eh"));
-        kit::pillButton(paint, hide);
-    }
+    if (home.appMenu)
+        hintBand(paint, {{"Up/Down", "Choose"}, {"OK", "Select"}, {"Back", "Close"}});
+    else if (home.editing)
+        hintBand(paint, {{"Left/Right", "Move"}, {"OK", "Done"}});
     // Fork: Ambient's top bar fades away with its dock, leaving the wallpaper and the clock.
     const float barShown = styledPage && style == home::Style::Ambient
                                ? 1 - std::min(1.0f, std::max(0.0f, static_cast<float>(motion.value("bar:hide"))))
@@ -543,6 +643,7 @@ void drawHome(kit::Paint paint, const Frame &frame) {
         drawTopBar(paint, frame, static_cast<int>(home.tab));
     if (barShown < 1)
         scene.popOpacity();
+    appMenu(paint, frame);
     // The video's credit, which its artist's terms ask for, under the clock.
     if (live.valid() && !live["credit"].string().empty())
         paint.glyphs.text(scene, {960, 100, 960 - kit::canvas::safeX, kit::type::labelS.line},

@@ -60,18 +60,24 @@ struct TopBar {
     int selected = 0;
     // The pill's two edges are animated separately so it stretches toward its target.
     float pillLeft = 0, pillRight = 0;
-    float pillHot = 0;   // 0..1: focus is on the bar, so the pill turns from rest to focus fill
     float pillAlpha = 1; // fades out while Settings or Setup is showing
     float avatarFocus = 0, settingsFocus = 0;
     bool settingsSelected = false;
+    bool barFocused = false; // focus is on a tab: a ring theme draws it around the selected one
     std::string clock;
+    // A theme with a dock rests Home's bar as one glass pill, the clock and the profile; `reveal`
+    // (0..1) brings the whole bar in over it while focus is on the bar.
+    bool compact = false;
+    float reveal = 1;
     Enter enter;
 };
 // Tab boxes for the bar's tabs, so the view can aim the pill's springs at them.
 std::vector<Rect> tabRects(const Glyphs &glyphs, const std::vector<std::string> &tabs);
 // Hits are "nav:avatar", "nav:tab:<i>" and "nav:settings".
 void topBar(Paint paint, const TopBar &bar);
-void tabPill(Paint paint, float left, float right, float hot, float alpha = 1);
+void tabPill(Paint paint, float left, float right, float alpha = 1, bool barFocused = false);
+// The glass the first row of a theme with a dock rests on (geometry::dockCapsule).
+void dockCapsule(Paint paint, const Enter &enter);
 
 struct RoundButton {
     Rect rest;
@@ -79,7 +85,7 @@ struct RoundButton {
     std::string icon;    // Material icon, or
     std::string text;    // a letter (the avatar)
     bool avatar = false; // gradient fill instead of `fill`
-    Color fill = color::surface3; // opaque: the icon keeps its contrast over bright art
+    Color fill = color::navButton; // opaque: the icon keeps its contrast over bright art
     Color ink = color::onSurface;
     float focus = 0; // fill fades to focus fill, ink to on-focus, scale to 1.12
     Enter enter;
@@ -104,6 +110,7 @@ struct Hero {
     std::string source, title, facts, description, image, hint;
     // Source row, title and the lines under it enter one after another (spec 5.3).
     Enter text[3];
+    bool dock = false; // the page is laid out on a theme's dock: text at the top, a lighter shade
 };
 // The artwork, tints, legibility scrims and the veil that rises with the rows.
 void heroWall(Paint paint, const Hero &hero);
@@ -125,6 +132,7 @@ struct Pagination {
     std::vector<float> current; // per slot, 0..1: dot turns into the progress track
     float progress = 0;
     float alpha = 1, y = 0; // y: parallax offset
+    bool dock = false;      // the dots sit where the dock's page puts them
 };
 void pagination(Paint paint, const Pagination &dots);
 
@@ -200,6 +208,17 @@ struct InputTile {
     Enter enter;
 };
 void inputTile(Paint paint, const InputTile &tile);
+
+// A card with a figure, a caption and a bar: the panel's hours, or its Pixel Refresher, on a Home
+// that has no feed (OLED Care's).
+struct InfoCard {
+    Rect rest;
+    std::string id, title, value, unit, caption;
+    float bar = -1; // 0..1, or -1 for no bar
+    float focus = 0;
+    Enter enter;
+};
+void infoCard(Paint paint, const InfoCard &card);
 
 // ---- Apps and Live ------------------------------------------------------------------------------
 

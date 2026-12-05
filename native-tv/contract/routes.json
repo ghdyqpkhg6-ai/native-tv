@@ -4,8 +4,8 @@
   "source": "native-tv/src/daemon/http_frontdoor.cpp",
   "authClasses": {
     "public": "No credential is required.",
-    "token": "For /api routes, Bearer or ?k is accepted when a token is configured; an unset token leaves the route open, and a request from the TV loopback address is accepted. Route notes call out stronger per-action checks. Once an admin PIN is set, the routes that install, remove or restart things, and the reboot, power-off, port and network-debugger actions of /api/control, also need an unlocked admin session (X-Admin-Session, from /api/admin/unlock), whatever the peer, the TV itself included.",
-    "loopback-TV": "The request must originate from 127.0.0.1 or ::1, except the setup demo mode. The route also passes through the general /api token gate.",
+    "token": "For /api routes, Bearer or ?k is accepted when a token is configured; an unset token leaves the route open, and a request from the TV loopback address is accepted when its Host is localhost or a loopback address (a DNS-rebinding name from loopback is not). Route notes call out stronger per-action checks. Once an admin PIN is set, the routes that install, remove or restart things, and the reboot, power-off, port, network-debugger, release-install and TV-app add/remove actions of /api/control, also need an unlocked admin session (X-Admin-Session, from /api/admin/unlock), whatever the peer, the TV itself included.",
+    "loopback-TV": "The request must originate from 127.0.0.1 or ::1 and name localhost or a loopback address in Host, except the setup demo mode. The route also passes through the general /api token gate.",
     "handoff-code": "The phone must present the active one-time code generated on the TV; it expires after ten minutes or when setup ends."
   },
   "routes": [
@@ -37,7 +37,7 @@
       "notes": "The daemon serves the TV pages from the packaged Google TV assets, inlining the sections each page names in data-sections, so the TV gets one response; the native setup handoff assembles its phone page from the same assets."
     },
     {
-      "paths": ["/assets/dashboard.html", "/assets/setup.html", "/assets/home.html"],
+      "paths": ["/assets/dashboard.html", "/assets/setup.html"],
       "methods": ["GET", "HEAD"],
       "auth": "public",
       "csrf": "not applicable",
@@ -70,7 +70,7 @@
       "csrf": "not applicable",
       "bodyLimit": {"max": 0, "unit": "bytes"},
       "owner": "native",
-      "notes": "Native capabilities, network origin and TV-only token disclosure; Node keeps its copy for rollback."
+      "notes": "Native capabilities, network origin and TV-only token disclosure (a loopback peer whose Host is localhost or a loopback address); Node keeps its copy for rollback. It carries `tvTheme`, the TV theme the client draws its first frame in."
     },
     {
       "paths": ["/api/screensaver"],
@@ -88,7 +88,7 @@
       "csrf": "not applicable",
       "bodyLimit": {"max": 0, "unit": "bytes"},
       "owner": "native",
-      "notes": "The shared server-status response, built in the daemon from config, the ad-block, devtools, Home layout, screen saver and history managers the NTP and syslog forwarders and the release check (the newest GitHub release, asked for only on request or by the opt-in daily check). The daemon block reports the daemon's own uptime, pid, port and resident size; the JavaScript heap fields are null. Other methods get a 405 JSON error; Node answered every method."
+      "notes": "The shared server-status response, built in the daemon from config, the ad-block, devtools, Home layout, screen saver and history managers the NTP and syslog forwarders and the release check (the newest GitHub release, asked for only on request or by the opt-in daily check, with the state of an update that was started from the Server tab in its `update` object). The daemon block reports the daemon's own uptime, pid, port and resident size; the JavaScript heap fields are null. Other methods get a 405 JSON error; Node answered every method. It also names the TV theme (`tvTheme`) and the themes there are (`tvThemes`)."
     },
     {
       "paths": ["/api/tvapp"],
@@ -268,7 +268,7 @@
       "csrf": "not applicable",
       "bodyLimit": {"max": 0, "unit": "bytes"},
       "owner": "native",
-      "notes": "The daemon builds setup state from native config, marker files, interface state and Luna. A secret-guarded loopback Node context supplies live MQTT status, cached hostname and first-setup identity; the active native handoff URL takes precedence over the legacy Node fallback URL. It also names the TV's `model`, from which the TV client suggests the main profile's name (names::tvDefaultName). ?demo retains the dry-run response."
+      "notes": "The daemon builds setup state from native config, marker files, interface state and Luna. A secret-guarded loopback Node context supplies live MQTT status, cached hostname and first-setup identity; the active native handoff URL takes precedence over the legacy Node fallback URL. It also names the TV's `model`, from which the TV client suggests the main profile's name (names::tvDefaultName). ?demo retains the dry-run response. `tvTheme` is the TV theme, for the TV's Settings row, and `version` the display version (build.json's commit after a + when it matches), for its Version row."
     },
     {
       "paths": ["/api/setup"],
@@ -331,7 +331,7 @@
       "csrf": "POST uses JSON body guard and same-origin Origin/Host comparison when Origin is present",
       "bodyLimit": {"max": 8192, "unit": "JS string code units"},
       "owner": "native",
-      "notes": "Mutations additionally require a configured token and allowControl. Public-key parsing, SHA256 fingerprints, atomic 0600 file replacement, and password-after-reboot reporting preserve the legacy route; Node remains the rollback handler."
+      "notes": "Mutations additionally require a configured token, presented by the request itself (Bearer or ?k, from the TV too), and allowControl. Public-key parsing, SHA256 fingerprints, atomic 0600 file replacement, and password-after-reboot reporting preserve the legacy route; Node remains the rollback handler."
     },
     {
       "paths": ["/api/screentime"],
@@ -350,6 +350,42 @@
       "bodyLimit": {"max": 8192, "unit": "JS string code units"},
       "owner": "native",
       "notes": "When controls are enabled, the daemon validates the JSON body, same-origin and size guards, patches the existing config.json screenTime section under the shared config lock, applies the merged settings to native enforcement, and asks Node to reload its in-memory config. When controls are disabled it forwards the original POST to Node for the established localized refusal response."
+    },
+    {
+      "paths": ["/api/volumelimit"],
+      "methods": ["non-POST"],
+      "auth": "token",
+      "csrf": "not applicable",
+      "bodyLimit": {"max": 0, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Reads the volumeCeiling settings from the live config. HEAD suppresses the response body."
+    },
+    {
+      "paths": ["/api/volumelimit"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "POST uses JSON body guard and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 256, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Requires allowControl (403 otherwise). Validates the partial settings, patches the config.json volumeCeiling section under the shared config lock and applies the merged settings to the native volume ceiling enforcer."
+    },
+    {
+      "paths": ["/api/keyboard"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "POST uses JSON body guard and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 4096, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Requires allowControl (403 otherwise). Validates a text, delete or enter request and sends it to the TV's text-input service (com.webos.service.ime) through the command policy; the TV's refusal, such as no text field being open, comes back as ok false with its text. Other methods get 405."
+    },
+    {
+      "paths": ["/api/adblock/export"],
+      "methods": ["non-POST"],
+      "auth": "token",
+      "csrf": "not applicable",
+      "bodyLimit": {"max": 0, "unit": "bytes"},
+      "owner": "native",
+      "notes": "A download of the names the ad blocker blocks, as hosts, Pi-hole or AdGuard lines (format) at the ads or full tier (tier, the current level when left out). Other methods get 405."
     },
     {
       "paths": ["/api/apps/catalog"],
@@ -564,7 +600,7 @@
       "csrf": "not applicable",
       "bodyLimit": {"max": 0, "unit": "bytes"},
       "owner": "native",
-      "notes": "The daemon serves both the TV view and general catalogue, including selected channels when Live is enabled. It records the current Live TV channel for Last opened sorting in native recent-history storage. Managed foreground recency uses the native state subscription; Node retains standalone fallback and Home lifecycle handling. Each app carries its `kind`, and `kinds` lists the kinds in the layout's order with their labels."
+      "notes": "The daemon serves both the TV view and general catalogue, including selected channels when Live is enabled. Each app carries its `kind`, and `kinds` lists the kinds in the layout's order with their labels. Nothing is recorded of what was opened last, and the catalogue has no sort: the apps are always grouped by kind. `tvTheme` is the TV theme, and `suggestTvTheme` is true, until answered, for an OLED panel still on the default theme."
     },
     {
       "paths": ["/api/home/wallpaper"],
@@ -609,7 +645,7 @@
       "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present; requires allowControl unless from TV loopback",
       "bodyLimit": {"max": 8192, "unit": "JS string code units"},
       "owner": "native",
-      "notes": "The daemon applies layout mutations under the home.json lock, updates layoutVersion, refreshes picture tracking and clears recent-history rows whose sort changed away from Last opened. Node retains standalone fallback. `sort.app` may be `kind`, with `kinds` the owner's order of the kinds the apps row and the Apps page then group by; an unknown kind is dropped and a missing one appended in the default order. `hidden` has a list for each row (`app`, `dev`, `ch`) and `appsTab`, the apps hidden on the Apps tab, which is independent of `app` (the apps hidden on Home's row); a layout saved before `appsTab` existed starts it from `app`, and a reset and a new profile start both with LG's promotions hidden."
+      "notes": "The daemon applies layout mutations under the home.json lock, updates layoutVersion, and refreshes picture tracking. Node retains standalone fallback. The layout has no `sort`: a `sort` in a body is ignored, and the apps are always grouped by kind, `kinds` being the owner's order of the kinds the apps row and the Apps page group by; an unknown kind is dropped and a missing one appended in the default order. `hidden` has a list for each row (`app`, `dev`, `ch`) and `appsTab`, the apps hidden on the Apps tab, which is independent of `app` (the apps hidden on Home's row); a layout saved before `appsTab` existed starts it from `app`, and a reset and a new profile start both with LG's promotions hidden."
     },
     {
       "paths": ["/api/home/start-layout"],
@@ -681,7 +717,7 @@
       "csrf": "application/json content type and same-origin Origin/Host comparison when Origin is present; requires allowControl unless from TV loopback",
       "bodyLimit": {"max": null, "unit": "no explicit cap; body is drained"},
       "owner": "native",
-      "notes": "The daemon answers the web Home view's heartbeat with its build id, enabled flag, wallpapers and layout version. The watchdog that returned to LG's Home when the view stopped beating belongs to the web view and is retired with it; the native Home client has its own lifecycle."
+      "notes": "The daemon answers the Home client's heartbeat with its build id, enabled flag, wallpapers and layout version. The watchdog that returned to LG's Home when the web view stopped beating was retired with it; Native Tv Home's crash watch is daemon/home_orchestrator.cpp's."
     },
     {
       "paths": ["/api/home/wallpapers/upload"],
@@ -771,7 +807,7 @@
       "paths": ["/api/backup/apps/clear"],
       "methods": ["POST"],
       "auth": "token",
-      "csrf": "no explicit CSRF/content-type guard; token gate and allowControl are enforced",
+      "csrf": "application/json and same-origin Origin/Host comparison when Origin is present; also requires allowControl",
       "bodyLimit": {"max": 0, "unit": "bytes; request body is ignored"},
       "owner": "native",
       "notes": "The daemon checks allowControl and idempotently clears restore-apps.json; Node retains its route for standalone mode."
@@ -801,7 +837,7 @@
       "csrf": "application/json and same-origin Origin/Host comparison when Origin is present",
       "bodyLimit": {"max": 4096, "unit": "JS string code units"},
       "owner": "native",
-      "notes": "Native handles volume, volumeStep, mute, screenOff, screenOn, powerOff, powerOn, input, supported rcu navigation keys and Home, playback/media keys, toast notifications, serviceMenuOpen, serviceMenuLock, oledProtection, refresherSchedule, refresherCancel, consent, acr, lgAds, limitAdTracking, clearAdCookies, resetAdId, adblock/setAdBlock/toggleAdBlock, blockTvUpdates, picture_mode/pictureMode, energySaving, backlight, standbyLight, logoLight, sound_output/soundOutput, launch_app/launchApp, launch_url/launchUrl, close_app/closeApp, and PicCap start/stop; screensaverMode remains Node-coordinated and bridges privileged staging and bind-mount changes to the secret-protected native endpoint; ad-block and update-block actions share the command-policy hosts-table lock and invalidate Node's privacy cache; consent uses the TV's agreement mapping, updates eulaStatus and eulaInfoNetwork together, preserves locked agreements, verifies the selected flag, and invalidates Node's privacy cache; acr writes Live Plus first when that setting exists, selects firmware ACR flags found in /usr/sbin/acr2 with acrAllowed fallback, applies shared-agreement rules, and invalidates Node's privacy cache; limitAdTracking writes the general lmt setting and verifies against the ad manager only when it is already running, so a stopped on-demand service is not started for verification; clearAdCookies refuses to query a stopped on-demand ad manager and runs inactivateCookies through command policy only while the service is active; resetAdId refuses to query a stopped on-demand ad manager, resets the identifier through command policy while active, reads it before and after, and invalidates Node's privacy cache; rcu Home launches com.webos.app.home and falls back to KEY_LEFTMETA input injection when unavailable, while unknown navigation values retain the Node fallback; playback/media preserve the legacy RCU input events and state-aware play/pause behavior; toast uses com.webos.app.home as both the notification source and Luna application id and caps its message at 120 UTF-16 units; serviceMenuOpen launches com.webos.app.factorywin with only ezAdjust or inStart, defaulting to ezAdjust; serviceMenuLock writes svcMenuFlag and verifies it with a read-back; oledProtection detects EPL or the system-property fallback, writes GSR/TPC and verifies the read-back; refresherSchedule/refresherCancel call requestClearPanelNoise with schedule/cancel_schedule, share the OLED panel command lock, and invalidate telemetry after the Luna result; power actions honor allowPower and preserve LG's state-check/retry behavior, PicCap is gated by installation and the webOS 3 minimum and refreshes status after the action, app-title lookup falls back to Node if unavailable, picture mode preserves LG's active settings dimension and Gallery refusal, and sound output retries LG's optical and TV-speaker aliases while waiting for audio routing. Malformed bodies, unsupported output scenarios, disabled power actions, and other actions are replayed to Node with the original body."
+      "notes": "Native handles volume, volumeStep, mute, screenOff, screenOn, powerOff, powerOn, input, supported rcu navigation keys and Home, playback/media keys, toast notifications, serviceMenuOpen, serviceMenuLock, oledProtection, refresherSchedule, refresherCancel, consent, acr, lgAds, limitAdTracking, clearAdCookies, resetAdId, adblock/setAdBlock/toggleAdBlock, blockTvUpdates, picture_mode/pictureMode, energySaving, backlight, standbyLight, logoLight, sound_output/soundOutput, launch_app/launchApp, launch_url/launchUrl, close_app/closeApp, and PicCap start/stop; screensaverMode remains Node-coordinated and bridges privileged staging and bind-mount changes to the secret-protected native endpoint; ad-block and update-block actions share the command-policy hosts-table lock and invalidate Node's privacy cache; consent uses the TV's agreement mapping, updates eulaStatus and eulaInfoNetwork together, preserves locked agreements, verifies the selected flag, and invalidates Node's privacy cache; acr writes Live Plus first when that setting exists, selects firmware ACR flags found in /usr/sbin/acr2 with acrAllowed fallback, applies shared-agreement rules, and invalidates Node's privacy cache; limitAdTracking writes the general lmt setting and verifies against the ad manager only when it is already running, so a stopped on-demand service is not started for verification; clearAdCookies refuses to query a stopped on-demand ad manager and runs inactivateCookies through command policy only while the service is active; resetAdId refuses to query a stopped on-demand ad manager, resets the identifier through command policy while active, reads it before and after, and invalidates Node's privacy cache; rcu Home launches com.webos.app.home and falls back to KEY_LEFTMETA input injection when unavailable, while unknown navigation values retain the Node fallback; playback/media preserve the legacy RCU input events and state-aware play/pause behavior; toast uses com.webos.app.home as both the notification source and Luna application id and caps its message at 120 UTF-16 units; serviceMenuOpen launches com.webos.app.factorywin with only ezAdjust or inStart, defaulting to ezAdjust; serviceMenuLock writes svcMenuFlag and verifies it with a read-back; oledProtection detects EPL or the system-property fallback, writes GSR/TPC and verifies the read-back; refresherSchedule/refresherCancel call requestClearPanelNoise with schedule/cancel_schedule, share the OLED panel command lock, and invalidate telemetry after the Luna result; power actions honor allowPower and preserve LG's state-check/retry behavior, PicCap is gated by installation and the webOS 3 minimum and refreshes status after the action, app-title lookup falls back to Node if unavailable, picture mode preserves LG's active settings dimension and Gallery refusal, and sound output retries LG's optical and TV-speaker aliases while waiting for audio routing. Malformed bodies, unsupported output scenarios, disabled power actions, and other actions are replayed to Node with the original body. setTvTheme saves a theme from the list (an unknown one is refused) and dismissTvThemeSuggestion ends the one-time offer of OLED Care; both mark the offer as made. checkRelease asks GitHub for the newest release, and installRelease (an admin action: the PIN session when one is set; an MQTT command for it is refused, as is starting it while an app install works) installs the version named in its value, only while it is the latest the last check found and the server came from the app package, downloading it, checking its SHA-256 against the release manifest's, installing it with the TV's app installer and running the app's install.sh, which restarts the server; its progress is the `release.update` object of `/api/update`."
     },
     {
       "paths": ["/api/adblock/custom"],
@@ -838,18 +874,43 @@
       "bodyLimit": {"max": 256, "unit": "bytes"},
       "owner": "native",
       "notes": "unlock checks the four-digit PIN and answers an X-Admin-Session value good for ten idle minutes; five wrong PINs in a row lock unlocking out for 30 seconds, doubling to an hour (429 with Retry-After). lock ends the session. pin sets or changes the PIN (pin) or removes it (remove: true), and needs an unlocked session once one is set; the first PIN is set from the TV, or by a client that has the token. Onboarding sets it with the TV-only /api/setup action adminPin."
+    },
+    {
+      "paths": ["/api/home/video"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 1024, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Fork: Home's live wallpaper. The TV app asks {\"play\": true} every few seconds while Home is on screen and {\"play\": false} when it leaves; {\"saver\": true} plays the screen saver's video, silent. The file is the active profile's liveWallpaper (daemon/home_video_player.hpp)."
+    },
+    {
+      "paths": ["/api/home/saver"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 0, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Fork: the TV app closed the live wallpaper screen saver; the app open before it comes back. Any body is read and ignored."
+    },
+    {
+      "paths": ["/api/youtube/account/link", "/api/youtube/account/unlink", "/api/youtube/account/use"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 4096, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Fork: signing a YouTube account in (a device code shown on the TV, typed at google.com/device), out (`id`) and choosing the active one (`id`) for the active Home profile (daemon/youtube_account.hpp). Nothing secret is returned."
     }
   ],
   "routeGuards": [
-    {"pathPrefix": "/api/", "policy": "General API token gate; TV loopback is accepted by authed()."},
+    {"pathPrefix": "/api/", "policy": "General API token gate; TV loopback with a loopback Host is accepted by authed()."},
     {"pathPrefix": "/api/home/", "policy": "Delegates to the Home dispatcher; only its enumerated methods/paths are served; others return 404."},
     {"pathPrefix": "/api/apps/install/", "policy": "Install host and control gate; only enumerated actions are served; others return 404."},
     {"pathPrefix": "/assets/", "policy": "Public asset lookup through the configured asset directories; unknown files return 404."}
   ],
   "redirects": [
-    {"path": "/assets/dashboard.html", "target": "/assets/google-tv/pages/dashboard/index.html"},
-    {"path": "/assets/setup.html", "target": "/assets/google-tv/pages/setup/index.html"},
-    {"path": "/assets/home.html", "target": "/assets/google-tv/pages/home/index.html"}
+    {"path": "/assets/setup.html", "target": "/assets/google-tv/pages/setup/index.html"}
   ],
   "notes": [
     "The public listener is dual-stack when supported; the temporary phone setup listener is separate and short-lived.",

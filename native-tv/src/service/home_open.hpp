@@ -25,7 +25,8 @@ struct HomeOpenPlan {
 bool homeOpenHandledKind(const std::string &kind, const std::string &id);
 
 // Decide what an open request does from the catalogue sources. An app tile
-// launches its launch point, a device opens its HDMI input, a channel tunes,
+// launches its launch point, a device opens its HDMI input (selecting the device
+// over HDMI-CEC where the TV reports its id), a channel tunes,
 // and YouTube videos and Netflix titles create app-specific launch parameters.
 // Those two are the only deep links; a title is never opened in another app.
 HomeOpenPlan planHomeOpen(const std::string &kind, const std::string &id,
@@ -35,16 +36,6 @@ HomeOpenPlan planHomeOpen(const std::string &kind, const std::string &id,
 // Complete the external Wikidata lookup before launching Netflix. The native
 // HomeContent service returns the same P1874 link data as the public endpoint.
 void resolveHomeNetflixOpen(HomeOpenPlan &plan, const Json &lookup);
-
-// An opened row is recorded only while Native Tv Home is on and the row sorts
-// by Last opened.
-bool homeOpenStampWanted(const Json &document, const std::string &row);
-
-// A device tile opened its input; the input arriving in front within this
-// window is that tile, not the remote, so its port stamp is skipped.
-int64_t homeTileOpenWindowMilliseconds();
-
-bool homeTileInputFresh(int64_t now, int64_t tileAt);
 
 } // namespace service
 } // namespace nativetv
