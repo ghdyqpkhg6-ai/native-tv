@@ -95,6 +95,12 @@ stop_app() {
     [ "$p" = "$$" ] && continue
     kill -9 "$p" 2>/dev/null
   done
+  # The server's subscriptions (luna-send -i) outlive it when it is killed: each waits on a pipe nobody reads
+  # until the TV next has news for it, which for the power state can be hours. One whose parent is gone (parent 1)
+  # can only be such a leftover, so it is ended rather than left to pile up with every restart.
+  for p in $(ps -eo pid,ppid,args 2>/dev/null | awk '$2 == 1 && $3 ~ /luna-send$/ && $4 == "-i" {print $1}'); do
+    kill "$p" 2>/dev/null
+  done
   rm -f "$PIDFILE" "$BEAT"
 }
 

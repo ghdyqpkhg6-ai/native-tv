@@ -2113,3 +2113,11 @@ the keys `lgLogoDisplay`, `ueiEnable` and one that does not exist answered
 missing key did the same. A `returnValue: false` from this service is
 therefore not an empty answer. Older webOS versions were not checked, so the
 stats read still asks for keys that may be missing on their own.
+
+## Subscriptions that outlive the server (NANO81, webOS 10.3.2)
+
+Measured on 5 December 2026: each `luna-send -i` subscription the server starts (power state, settings, foreground
+app, volume, remote) is a child process reading from a pipe. When the server was stopped by `tvwebctl` (SIGTERM, then
+SIGKILL after 8 s), its `getPowerState` subscription was left running with parent 1, blocked until the TV next had
+power news; eight of them had piled up after a day of restarts (ages 7 minutes to 4 hours). `posix_spawn` cannot ask a
+child to die with its parent, so `tvwebctl stop` now ends any `luna-send -i` whose parent is 1 after the server is gone.
