@@ -96,7 +96,9 @@ const LayoutChoice kChoices[] = {
     {"wallpaperMode", "display", "auto", {"auto", "fit", "fill", "blur"}},
     {"wallpaperRotate", "timer", "off", {"off", "5", "15", "30", "60", "daylight"}},
     // Fork: the live wallpaper's playing speed.
-    {"liveSpeed", "speed", "normal", {"normal", "slow", "slower"}}};
+    {"liveSpeed", "speed", "normal", {"normal", "slow", "slower"}},
+    // Fork: how loud the song over the live wallpaper plays.
+    {"liveMusicVolume", "speaker", "low", {"quiet", "low", "medium", "high"}}};
 // Fork: Home's rows as Home settings > Home rows lists them; v0.118.0's order is the default.
 const char *const kFeedRows[] = {"apps", "trending", "movies", "series", "netflix", "youtube", "subs"};
 std::string feedRowTitle(const std::string &key) {
@@ -199,6 +201,11 @@ std::string barOptionTitle(const std::string &key) {
     return msg("tv.quick.barFade", "Fade into the wallpaper");
 }
 std::string choiceLabel(const std::string &key, const std::string &value) {
+    if (key == "liveMusicVolume")
+        return value == "quiet"    ? msg("tv.quick.quiet", "Quiet")
+               : value == "medium" ? msg("tv.quick.medium", "Medium")
+               : value == "high"   ? msg("tv.quick.high", "High")
+                                   : msg("tv.quick.low", "Low");
     if (key == "liveSpeed")
         return value == "slow"     ? msg("tv.quick.liveSlow", "Slow")
                : value == "slower" ? msg("tv.quick.liveSlower", "Slower")
@@ -930,6 +937,8 @@ class QuickScreen final : public ScreenView {
                 // drive's NativeTV folder).
                 if (host.view().catalogue["songs"].size() > 0)
                     add(Row::Kind::Plain, "liveMusic", "speaker", msg("tv.quick.liveMusic", "Wallpaper music"));
+                if (host.view().catalogue["songs"].size() > 0)
+                    add(Row::Kind::Plain, "liveMusicVolume", "speaker", msg("tv.quick.liveMusicVolume", "Music volume"));
             }
             add(Row::Kind::Plain, "motion", "speed", msg("tv.quick.motion", "Animations"));
             if (hasGallery(host)) {

@@ -18171,6 +18171,7 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         bool sound = false, folder = false; // folder: the next video of the folder follows (liveFolder)
         double rate = 1;                    // liveSpeed
         std::string music;                  // the song over the wallpaper (liveMusic), Home's only
+        int musicVolume = 25;               // liveMusicVolume
         if (body["play"].boolean() && body["saver"].boolean()) {
             // Fork: the screen saver's video, silent: the one chosen ("saverVideo"), else the first
             // of the TV's own videos, so an unplugged drive never leaves the saver dark.
@@ -18196,6 +18197,8 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                 const std::string speed = layout["liveSpeed"].string();
                 rate = speed == "slower" ? .5 : speed == "slow" ? .75 : 1;
                 music = service::homeMusicPath(dataRoot_, layout["liveMusic"].string());
+                const std::string level = layout["liveMusicVolume"].string();
+                musicVolume = level == "quiet" ? 12 : level == "medium" ? 45 : level == "high" ? 70 : 25;
                 if (!music.empty())
                     sound = false; // the song is heard instead of the video's own sound
             }
@@ -18206,7 +18209,7 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                 std::string::npos;
         const Json result = homeVideo_.want(path, validWindow ? windowId : "", sound, folder, rate);
         // The song plays while the wallpaper does, looping, and stops with it.
-        homeMusic_.want(path.empty() ? std::string() : music, "", true);
+        homeMusic_.want(path.empty() ? std::string() : music, "", true, false, 1, musicVolume);
         (void)exchange.respond(200,
                                {{"Content-Type", "application/json; charset=utf-8"},
                                 {"Cache-Control", "no-store"},

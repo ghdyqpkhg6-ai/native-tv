@@ -107,7 +107,7 @@ HomeVideoPlayer::~HomeVideoPlayer() {
 }
 
 Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId, bool sound, bool folder,
-                           double rate) {
+                           double rate, int volume) {
     std::unique_lock<std::mutex> lock(state_->mutex);
     state_->lastWant = std::chrono::steady_clock::now();
     state_->folder = folder; // read at the next end
@@ -121,12 +121,14 @@ Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId,
             luna_.call("com.webos.media/setPlayRate", payload, ignore, kAppId);
         }
     }
-    if (sound != state_->sound) {
+    volume = std::max(0, std::min(100, volume));
+    if (sound != state_->sound || volume != state_->volume) {
         state_->sound = sound;
+        state_->volume = volume;
         // The playing pipeline follows at once; a new one starts at this volume.
         if (!state_->mediaId.empty()) {
             Json volume = withMedia(state_->mediaId);
-            volume.set("volume", Json::numeric(sound ? 100 : 0));
+            volume.set("volume", Json::numeric(sound ? state_->volume : 0));
             luna_.call("com.webos.media/setVolume", volume, ignore, kAppId);
         }
     }
@@ -260,7 +262,7 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
             applyRate(client, mediaId, state->rate);
             // Silent unless Home settings switch the wallpaper's sound on.
             Json volume = withMedia(mediaId);
-            volume.set("volume", Json::numeric(state->sound ? 100 : 0));
+            volume.set("volume", Json::numeric(state->sound ? state->volume : 0));
             client->call("com.webos.media/setVolume", volume, ignore, kAppId);
             if (logger)
                 logger->info("home video: playing " + state->playing);

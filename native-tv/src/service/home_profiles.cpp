@@ -19,7 +19,7 @@ const char *kLayoutKeys[] = {"rows", "order", "hidden", "kinds", "channels",
                              "showLgHome", "showLive", "colours", "motion",
                              "wallpaper", "wallpaperMode", "wallpaperRotate",
                              "feedOrder", "feedHidden", "style", "liveWallpaper", "liveSound", "liveFolder",
-                             "liveSpeed", "liveMusic",
+                             "liveSpeed", "liveMusic", "liveMusicVolume",
                              "appBar", "barSize", "barSpacing", "barOpacity", "barGlow",
                              "barAccent", "barPosition", "barSpeed", "barHide", "barNames",
                              "barFade"};
@@ -35,6 +35,8 @@ std::vector<std::string> feedKeys() {
 const char *const kMotionLevels[] = {"off", "subtle", "full"};
 // Fork: how fast the live wallpaper plays: its own speed, three quarters or half of it.
 const char *const kLiveSpeeds[] = {"normal", "slow", "slower"};
+// Fork: how loud the song over the live wallpaper plays: background levels, "low" by default.
+const char *const kMusicVolumes[] = {"quiet", "low", "medium", "high"};
 // Fork: Home's look, chosen in Home settings > Appearance: "google" is v0.118.0's.
 const char *const kStyles[] = {"google", "classic", "glass", "ribbon", "ambient",
                                "spotlight", "rail", "tiles", "carousel", "minimal"};
@@ -230,6 +232,7 @@ Json defaultDocument() {
     document.set("liveFolder", Json::flag(false));
     document.set("liveSpeed", Json::text("normal"));
     document.set("liveMusic", Json::text(""));
+    document.set("liveMusicVolume", Json::text("low"));
     document.set("appBar", Json::text("off"));
     document.set("barSize", Json::text("m"));
     document.set("barSpacing", Json::text("normal"));
@@ -427,6 +430,7 @@ Json normalizeHomeDocument(const Json &raw) {
     result.set("liveSpeed", Json::text(oneOf(raw["liveSpeed"], kLiveSpeeds, "normal")));
     // Fork: a song of the owner's that plays over the live wallpaper ("" for none).
     result.set("liveMusic", Json::text(homeMusicId(raw["liveMusic"].string()) ? raw["liveMusic"].string() : ""));
+    result.set("liveMusicVolume", Json::text(oneOf(raw["liveMusicVolume"], kMusicVolumes, "low")));
     result.set("appBar", Json::text(oneOf(raw["appBar"], kAppBars, "off")));
     result.set("barSize", Json::text(oneOf(raw["barSize"], kBarSizes, "m")));
     result.set("barSpacing", Json::text(oneOf(raw["barSpacing"], kBarSpacings, "normal")));
@@ -580,6 +584,8 @@ HomeDocumentUpdate updateHomeLayout(const Json &input, const Json &body) {
     else
         proposed.set("liveWallpaper", Json::text(current["liveWallpaper"].string()));
     proposed.set("liveSpeed", Json::text(oneOf(body["liveSpeed"], kLiveSpeeds, current["liveSpeed"].string("normal"))));
+    proposed.set("liveMusicVolume",
+                 Json::text(oneOf(body["liveMusicVolume"], kMusicVolumes, current["liveMusicVolume"].string("low"))));
     if (body["liveMusic"].isString() && (body["liveMusic"].string().empty() || homeMusicId(body["liveMusic"].string())))
         proposed.set("liveMusic", body["liveMusic"]);
     else

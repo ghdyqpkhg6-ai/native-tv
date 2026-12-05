@@ -37,8 +37,9 @@ class HomeVideoPlayer {
     // `folder`: at its end the next video of the file's folder follows; else the file loops.
     // `rate`: the playing speed (1 its own; .75 and .5 slower), kept through every loop. With no
     // `windowId` an audio file (a song over the wallpaper) plays the same way, with nothing shown.
+    // `volume`: how loud the sound is when heard, 0 to 100 (a song over the wallpaper stays low).
     Json want(const std::string &path, const std::string &windowId, bool sound = false, bool folder = false,
-              double rate = 1);
+              double rate = 1, int volume = 100);
 
   private:
     struct State {
@@ -51,6 +52,7 @@ class HomeVideoPlayer {
         bool loading = false, sound = false;
         bool folder = false;      // the folder's videos play in turn; false: the file loops
         double rate = 1;          // the playing speed asked for (com.webos.media/setPlayRate)
+        int volume = 100;         // the volume when the sound is heard
         bool loopSought = false;  // sought back to the start ahead of the end; cleared once past it
         bool fromStart = false; // a file that follows another plays from its beginning
         std::string next;       // set at an end with another video to go to; the watcher loads it
