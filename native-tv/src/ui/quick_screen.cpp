@@ -887,6 +887,9 @@ class QuickScreen final : public ScreenView {
                 add(Row::Kind::Plain, "liveWallpaper", "play", msg("tv.quick.liveWallpaper", "Live wallpaper"));
                 // Off (muted) unless switched on: a wallpaper's own sound is rarely wanted.
                 add(Row::Kind::Switch, "liveSound", "speaker", msg("tv.quick.liveSound", "Live wallpaper sound"));
+                // Off (the default) the chosen video loops; on, the videos of its folder play in turn.
+                add(Row::Kind::Switch, "liveFolder", "timer",
+                    msg("tv.quick.liveFolder", "Play the folder's videos in turn"));
             }
             add(Row::Kind::Plain, "motion", "speed", msg("tv.quick.motion", "Animations"));
             if (hasGallery(host)) {

@@ -18,7 +18,7 @@ const char *kLayoutKeys[] = {"rows", "order", "hidden", "kinds", "channels",
                              "picture", "appNames", "clockFormat", "showInputs",
                              "showLgHome", "showLive", "colours", "motion",
                              "wallpaper", "wallpaperMode", "wallpaperRotate",
-                             "feedOrder", "feedHidden", "style", "liveWallpaper", "liveSound",
+                             "feedOrder", "feedHidden", "style", "liveWallpaper", "liveSound", "liveFolder",
                              "appBar", "barSize", "barSpacing", "barOpacity", "barGlow",
                              "barAccent", "barPosition", "barSpeed", "barHide", "barNames",
                              "barFade"};
@@ -224,6 +224,7 @@ Json defaultDocument() {
     document.set("style", Json::text("google"));
     document.set("liveWallpaper", Json::text(""));
     document.set("liveSound", Json::flag(false));
+    document.set("liveFolder", Json::flag(false));
     document.set("appBar", Json::text("off"));
     document.set("barSize", Json::text("m"));
     document.set("barSpacing", Json::text("normal"));
@@ -416,6 +417,8 @@ Json normalizeHomeDocument(const Json &raw) {
     result.set("motion", Json::text(oneOf(raw["motion"], kMotionLevels, "subtle")));
     result.set("style", Json::text(oneOf(raw["style"], kStyles, "google")));
     result.set("liveSound", Json::flag(raw["liveSound"].boolean()));
+    // Fork: the live wallpaper moves on to the next video of its folder at its end; off, it loops.
+    result.set("liveFolder", Json::flag(raw["liveFolder"].boolean()));
     result.set("appBar", Json::text(oneOf(raw["appBar"], kAppBars, "off")));
     result.set("barSize", Json::text(oneOf(raw["barSize"], kBarSizes, "m")));
     result.set("barSpacing", Json::text(oneOf(raw["barSpacing"], kBarSpacings, "normal")));
@@ -551,7 +554,7 @@ HomeDocumentUpdate updateHomeLayout(const Json &input, const Json &body) {
     proposed.set("barSpeed", Json::text(oneOf(body["barSpeed"], kBarSpeeds, current["barSpeed"].string("smooth"))));
     proposed.set("barHide", Json::text(oneOf(body["barHide"], kBarHides, current["barHide"].string("auto"))));
     const char *booleanKeys[] = {"picture", "appNames", "showInputs", "showLgHome", "showLive", "liveSound",
-                                 "barNames", "barFade"};
+                                 "liveFolder", "barNames", "barFade"};
     for (const char *key : booleanKeys)
         proposed.set(key, body[key].isBoolean() ? body[key] : current[key]);
     proposed.set("clockFormat", Json::text(body["clockFormat"].string() == "12h" ||

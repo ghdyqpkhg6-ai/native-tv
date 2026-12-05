@@ -4,9 +4,11 @@
 // under the app's window; Home leaves its background see-through where it should show.
 //
 // Home asks for the video every few seconds while it is on screen. The player loads and plays the
-// file, a long one from a random place; at its end (the subscription's endOfStream) it plays the
-// next video of the same folder from its start, in name order and round again, or restarts the
-// file when it is the folder's only one. It unloads it when Home asks for
+// file, a long one from a random place. By default the file loops: just before its end (the
+// subscription's currentTime, about every 200 ms) it is sought back to its start while it still
+// plays, so the picture never stops and reloads; endOfStream does the same if that moment is missed.
+// With `folder` (Home settings > Live wallpaper > Play the folder's videos in turn) the next video of
+// the same folder follows at the end instead, from its start, in name order and round again. It unloads it when Home asks for
 // nothing, asks for another file, or stops asking for 20 s (the TV app closed or crashed), so the
 // decoder is never held for a screen that is gone.
 #include "core/json.hpp"
@@ -32,7 +34,8 @@ class HomeVideoPlayer {
     // `path`: the file to keep playing, or empty to stop; `windowId`: the TV app's exported video
     // window, where the picture shows; `sound`: the file's own sound heard, else muted (the
     // default). Answers {playing, loading, error}.
-    Json want(const std::string &path, const std::string &windowId, bool sound = false);
+    // `folder`: at its end the next video of the file's folder follows; else the file loops.
+    Json want(const std::string &path, const std::string &windowId, bool sound = false, bool folder = false);
 
   private:
     struct State {
@@ -43,6 +46,8 @@ class HomeVideoPlayer {
         unsigned generation = 0;
         double durationMs = 0; // the playing file's length, once the media server names it
         bool loading = false, sound = false;
+        bool folder = false;      // the folder's videos play in turn; false: the file loops
+        bool loopSought = false;  // sought back to the start ahead of the end; cleared once past it
         bool fromStart = false; // a file that follows another plays from its beginning
         std::string next;       // set at an end with another video to go to; the watcher loads it
         std::chrono::steady_clock::time_point lastWant;

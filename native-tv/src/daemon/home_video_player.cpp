@@ -47,6 +47,9 @@ double shuffledStart(double durationMs) {
     std::uniform_real_distribution<double> pick(0, durationMs - kShuffleTailMs);
     return static_cast<double>(static_cast<long long>(pick(generator)) / 1000 * 1000);
 }
+// Fork: how long before its end a looping file is sought back to its start. currentTime arrives
+// about every 200 ms, so this always catches one; the last fraction of a second is not missed.
+const double kLoopLeadMs = 300;
 double durationOf(const Json &sourceInfo) {
     if (!sourceInfo["seekable"].boolean(true))
         return 0;
@@ -94,9 +97,10 @@ HomeVideoPlayer::~HomeVideoPlayer() {
     stop(luna_, state_, lock);
 }
 
-Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId, bool sound) {
+Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId, bool sound, bool folder) {
     std::unique_lock<std::mutex> lock(state_->mutex);
     state_->lastWant = std::chrono::steady_clock::now();
+    state_->folder = folder; // read at the next end
     if (sound != state_->sound) {
         state_->sound = sound;
         // The playing pipeline follows at once; a new one starts at this volume.
@@ -166,12 +170,14 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                 return;
             }
             state->mediaId = mediaId;
-            // At its end the next video of the folder follows (the watcher loads it); a folder's
-            // only file starts again, a long one at a new place (shuffledStart).
+            // A file loops by default, sought back to its start just before its end (kLoopLeadMs);
+            // with `folder` the next video of its folder follows at the end (the watcher loads it).
+            // A long file starts again at a new place (shuffledStart).
             LunaSubscriptionHandlers handlers;
             handlers.message = [weak, generation, client, mediaId, logger](const Json &event) {
                 const bool loaded = event.has("sourceInfo"), ended = event.has("endOfStream");
-                if (!loaded && !ended)
+                const bool tick = event.has("currentTime");
+                if (!loaded && !ended && !tick)
                     return;
                 const std::shared_ptr<State> state = weak.lock();
                 if (!state)
@@ -183,12 +189,26 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                         return;
                     if (loaded)
                         state->durationMs = durationOf(event["sourceInfo"]);
-                    if (ended) {
-                        const std::string next = nextInFolder(state->playing);
+                    const std::string next = state->folder ? nextInFolder(state->playing) : std::string();
+                    if (tick) {
+                        // A looping file is sought back while it still plays, so its picture runs on
+                        // with no stop and reload; with a next video to follow, the end is awaited.
+                        const double now = event["currentTime"].number(-1);
+                        if (now < 0 || state->durationMs <= kLoopLeadMs * 2 || !next.empty())
+                            return;
+                        if (now < state->durationMs / 2) {
+                            state->loopSought = false;
+                            return;
+                        }
+                        if (state->loopSought || now < state->durationMs - kLoopLeadMs)
+                            return;
+                        state->loopSought = true;
+                    } else if (ended) {
                         if (!next.empty()) {
                             state->next = next;
                             return;
                         }
+                        state->loopSought = false;
                     }
                     position = loaded && state->fromStart ? 0 : shuffledStart(state->durationMs);
                 }
@@ -196,6 +216,8 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                     return; // short: it plays from its start
                 if (loaded && logger)
                     logger->info("home video: starting at " + std::to_string(static_cast<long long>(position / 1000)) + " s");
+                if (tick && logger)
+                    logger->info("home video: looping before the end");
                 Json seek = withMedia(mediaId);
                 seek.set("position", Json::numeric(position));
                 client->call("com.webos.media/seek", seek, [client, mediaId](const LunaReply &) {

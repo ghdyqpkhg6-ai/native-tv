@@ -18167,7 +18167,7 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         }
         const Json body = Json::parse(text);
         std::string path;
-        bool sound = false;
+        bool sound = false, folder = false; // folder: the next video of the folder follows (liveFolder)
         if (body["play"].boolean() && body["saver"].boolean()) {
             // Fork: the screen saver's video, silent: the one chosen ("saverVideo"), else the first
             // of the TV's own videos, so an unplugged drive never leaves the saver dark.
@@ -18189,13 +18189,14 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                 const Json layout = service::homeLayout(service::normalizeHomeDocument(stored.value));
                 path = service::homeVideoPlayPath(dataRoot_, layout["liveWallpaper"].string());
                 sound = layout["liveSound"].boolean();
+                folder = layout["liveFolder"].boolean();
             }
         }
         const std::string windowId = body["windowId"].string();
         const bool validWindow = windowId.size() <= 64 &&
             windowId.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") ==
                 std::string::npos;
-        const Json result = homeVideo_.want(path, validWindow ? windowId : "", sound);
+        const Json result = homeVideo_.want(path, validWindow ? windowId : "", sound, folder);
         (void)exchange.respond(200,
                                {{"Content-Type", "application/json; charset=utf-8"},
                                 {"Cache-Control", "no-store"},
