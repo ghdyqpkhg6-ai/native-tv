@@ -1,16 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <defs>
-<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4CC0FF"/><stop offset="1" stop-color="#0E6FC2"/></linearGradient>
-<radialGradient id="hi" cx="0.22" cy="0.1" r="0.8"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/><stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
-<linearGradient id="sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0.5" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity="0.3"/></linearGradient>
-<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DFF4FF"/></linearGradient>
-<filter id="ds" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.32"/></filter>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5AC8FA"/><stop offset="1" stop-color="#0A84FF"/></linearGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/><stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient>
+<filter id="ds" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.14"/></filter>
 </defs>
 <rect width="512" height="512" fill="url(#bg)"/>
-<rect width="512" height="512" fill="url(#hi)"/>
-<rect width="512" height="512" fill="url(#sh)"/>
+<rect width="512" height="512" fill="url(#sheen)"/>
 <g filter="url(#ds)" fill="url(#gl)" stroke="url(#gl)" stroke-linecap="round" stroke-linejoin="round">
-<path d="M150 182 V176 a34 34 0 0 1 34 -34 H340 a34 34 0 0 1 34 34 V306 a34 34 0 0 1 -34 34 H300" fill="none" stroke-width="26"/>
-<path d="M150 236 a118 118 0 0 1 118 118" fill="none" stroke-width="24"/><path d="M150 290 a64 64 0 0 1 64 64" fill="none" stroke-width="24"/><circle cx="160" cy="344" r="18" stroke="none"/>
+<path d="M150 186 V182 a38 38 0 0 1 38 -38 H324 a38 38 0 0 1 38 38 V302 a38 38 0 0 1 -38 38 H300" fill="none" stroke-width="30"/>
+<path d="M150 240 a114 114 0 0 1 114 114" fill="none" stroke-width="28"/><path d="M150 294 a60 60 0 0 1 60 60" fill="none" stroke-width="28"/><circle cx="160" cy="344" r="20" stroke="none"/>
 </g>
 </svg>

@@ -1,16 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <defs>
-<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2FD8A8"/><stop offset="1" stop-color="#08805D"/></linearGradient>
-<radialGradient id="hi" cx="0.22" cy="0.1" r="0.8"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/><stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
-<linearGradient id="sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0.5" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity="0.3"/></linearGradient>
-<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DAF8EF"/></linearGradient>
-<filter id="ds" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.32"/></filter>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5FE0C8"/><stop offset="1" stop-color="#12A891"/></linearGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/><stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient>
+<filter id="ds" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.14"/></filter>
 </defs>
 <rect width="512" height="512" fill="url(#bg)"/>
-<rect width="512" height="512" fill="url(#hi)"/>
-<rect width="512" height="512" fill="url(#sh)"/>
+<rect width="512" height="512" fill="url(#sheen)"/>
 <g filter="url(#ds)" fill="url(#gl)" stroke="url(#gl)" stroke-linecap="round" stroke-linejoin="round">
-<path d="M136 252 L256 150 L376 252 V362 a24 24 0 0 1 -24 24 H160 a24 24 0 0 1 -24 -24 Z" fill="none" stroke-width="26"/>
-<circle cx="256" cy="306" r="34" stroke="none"/>
+<path d="M256 136 L382 238 a16 16 0 0 1 6 12 V360 a24 24 0 0 1 -24 24 H296 V308 a40 40 0 0 0 -80 0 V384 H148 a24 24 0 0 1 -24 -24 V250 a16 16 0 0 1 6 -12 Z" stroke="none"/>
 </g>
 </svg>

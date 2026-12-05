@@ -1,15 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <defs>
-<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8E99A8"/><stop offset="1" stop-color="#3F4855"/></linearGradient>
-<radialGradient id="hi" cx="0.22" cy="0.1" r="0.8"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/><stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
-<linearGradient id="sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0.5" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity="0.3"/></linearGradient>
-<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EBEDEF"/></linearGradient>
-<filter id="ds" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.32"/></filter>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9AA3B2"/><stop offset="1" stop-color="#5B6474"/></linearGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/><stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient>
+<filter id="ds" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.14"/></filter>
 </defs>
 <rect width="512" height="512" fill="url(#bg)"/>
-<rect width="512" height="512" fill="url(#hi)"/>
-<rect width="512" height="512" fill="url(#sh)"/>
+<rect width="512" height="512" fill="url(#sheen)"/>
 <g filter="url(#ds)" fill="url(#gl)" stroke="url(#gl)" stroke-linecap="round" stroke-linejoin="round">
-<path d="M256.0 160.0 L280.2 134.4 L303.5 141.4 L309.3 176.2 L323.9 188.1 L359.1 187.1 L370.6 208.5 L350.2 237.3 L352.0 256.0 L377.6 280.2 L370.6 303.5 L335.8 309.3 L323.9 323.9 L324.9 359.1 L303.5 370.6 L274.7 350.2 L256.0 352.0 L231.8 377.6 L208.5 370.6 L202.7 335.8 L188.1 323.9 L152.9 324.9 L141.4 303.5 L161.8 274.7 L160.0 256.0 L134.4 231.8 L141.4 208.5 L176.2 202.7 L188.1 188.1 L187.1 152.9 L208.5 141.4 L237.3 161.8 Z M302 256 A46 46 0 1 0 210 256 A46 46 0 1 0 302 256 Z" fill-rule="evenodd" stroke-width="18"/>
+<path d="M256.0 158.0 L275.1 135.5 L293.7 140.0 L300.5 168.7 L313.6 176.7 L342.3 169.7 L354.7 184.3 L343.3 211.5 L349.2 225.7 L376.5 236.9 L378.0 256.0 L352.8 271.3 L349.2 286.3 L364.7 311.4 L354.7 327.7 L325.3 325.3 L313.6 335.3 L311.4 364.7 L293.7 372.0 L271.3 352.8 L256.0 354.0 L236.9 376.5 L218.3 372.0 L211.5 343.3 L198.4 335.3 L169.7 342.3 L157.3 327.7 L168.7 300.5 L162.8 286.3 L135.5 275.1 L134.0 256.0 L159.2 240.7 L162.8 225.7 L147.3 200.6 L157.3 184.3 L186.7 186.7 L198.4 176.7 L200.6 147.3 L218.3 140.0 L240.7 159.2 Z M300 256 A44 44 0 1 0 212 256 A44 44 0 1 0 300 256 Z" fill-rule="evenodd" stroke-width="22"/>
 </g>
 </svg>
