@@ -486,6 +486,7 @@ class HttpFrontDoor {
     ChildProcessRunner &children_;
     Logger *logger_;
     mutable HomeVideoPlayer homeVideo_; // fork: Home's live wallpaper
+    mutable HomeVideoPlayer homeMusic_; // fork: the owner's song over it ("liveMusic")
     service::HistoryRecorder *historyRecorder_;
     ScreenTimeEnforcer *screenTimeEnforcer_;
     CommandPolicyExecutor *commandPolicy_;

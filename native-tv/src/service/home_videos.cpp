@@ -16,8 +16,15 @@ namespace {
 const char *const kUsbFolder = "nativetv";
 const size_t kMaximumVideos = 64;
 
+// Fork: the same folders hold the songs that may play over a live wallpaper ("liveMusic"):
+// <dataRoot>/home-music on the TV, and audio files beside the videos in a drive's NativeTV folder.
+enum class Kind { Video, Music };
+std::string mediaDirectory(const std::string &dataRoot, Kind kind) {
+    return (dataRoot.empty() ? std::string("/var/lib/tvweb") : dataRoot) +
+           (kind == Kind::Music ? "/home-music" : "/home-videos");
+}
 std::string videoDirectory(const std::string &dataRoot) {
-    return (dataRoot.empty() ? std::string("/var/lib/tvweb") : dataRoot) + "/home-videos";
+    return mediaDirectory(dataRoot, Kind::Video);
 }
 bool endsWith(const std::string &text, const std::string &suffix) {
     if (text.size() < suffix.size())
@@ -27,15 +34,30 @@ bool endsWith(const std::string &text, const std::string &suffix) {
             return false;
     return true;
 }
-std::string extensionOf(const std::string &name) {
-    for (const char *extension : {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".ts"})
+std::string extensionOf(const std::string &name, Kind kind = Kind::Video) {
+    static const char *const video[] = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".ts"};
+    static const char *const music[] = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"};
+    if (kind == Kind::Music) {
+        for (const char *extension : music)
+            if (endsWith(name, extension))
+                return extension;
+        return "";
+    }
+    for (const char *extension : video)
         if (endsWith(name, extension))
             return extension;
     return "";
 }
+bool mediaName(const std::string &name, Kind kind) {
+    if (name.empty() || name.size() > 120 || name[0] == '.' || extensionOf(name, kind).empty())
+        return false;
+    return std::all_of(name.begin(), name.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '.' || c == '_' || c == '-' || c == ' ';
+    });
+}
 // "black-hole_4k.mp4" -> "black hole 4k"
-std::string titleOf(const std::string &name) {
-    std::string title = name.substr(0, name.size() - extensionOf(name).size());
+std::string titleOf(const std::string &name, Kind kind = Kind::Video) {
+    std::string title = name.substr(0, name.size() - extensionOf(name, kind).size());
     std::replace(title.begin(), title.end(), '-', ' ');
     std::replace(title.begin(), title.end(), '_', ' ');
     return title;
@@ -60,12 +82,12 @@ bool regularFile(const std::string &path) {
     return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0;
 }
 // The playable files of one folder, sorted.
-std::vector<std::string> videosIn(const std::string &directory) {
+std::vector<std::string> videosIn(const std::string &directory, Kind kind = Kind::Video) {
     std::vector<std::string> names;
     if (DIR *dir = opendir(directory.c_str())) {
         while (const dirent *entry = readdir(dir)) {
             const std::string name = entry->d_name;
-            if (homeVideoName(name) && regularFile(directory + "/" + name))
+            if (mediaName(name, kind) && regularFile(directory + "/" + name))
                 names.push_back(name);
             if (names.size() >= kMaximumVideos)
                 break;
@@ -139,34 +161,23 @@ std::vector<std::pair<std::string, std::string>> usbMounts() {
     }
     return mounts;
 }
-} // namespace
-
-bool homeVideoName(const std::string &name) {
-    if (name.empty() || name.size() > 120 || name[0] == '.' || extensionOf(name).empty())
-        return false;
-    return std::all_of(name.begin(), name.end(), [](unsigned char c) {
-        return std::isalnum(c) || c == '.' || c == '_' || c == '-' || c == ' ';
-    });
-}
-
-bool homeVideoId(const std::string &id) {
-    if (homeVideoName(id))
+bool mediaId(const std::string &id, Kind kind) {
+    if (mediaName(id, kind))
         return true;
     // "usb/<device>/<file>"
     if (id.compare(0, 4, "usb/") != 0)
         return false;
     const size_t slash = id.find('/', 4);
-    return slash != std::string::npos && deviceName(id.substr(4, slash - 4)) &&
-           homeVideoName(id.substr(slash + 1));
+    return slash != std::string::npos && deviceName(id.substr(4, slash - 4)) && mediaName(id.substr(slash + 1), kind);
 }
 
-Json homeVideoList(const std::string &dataRoot) {
+Json mediaList(const std::string &dataRoot, Kind kind) {
     Json list = Json::array();
-    const std::string directory = videoDirectory(dataRoot);
-    for (const std::string &name : videosIn(directory)) {
+    const std::string directory = mediaDirectory(dataRoot, kind);
+    for (const std::string &name : videosIn(directory, kind)) {
         Json item = Json::object();
         item.set("id", Json::text(name));
-        item.set("title", Json::text(titleOf(name)));
+        item.set("title", Json::text(titleOf(name, kind)));
         item.set("credit", Json::text(creditOf(directory + "/" + name)));
         list.add(item);
     }
@@ -174,12 +185,12 @@ Json homeVideoList(const std::string &dataRoot) {
         const std::string folder = usbFolder(mount.second);
         if (folder.empty())
             continue;
-        for (const std::string &name : videosIn(folder)) {
+        for (const std::string &name : videosIn(folder, kind)) {
             if (list.size() >= kMaximumVideos * 2)
                 break;
             Json item = Json::object();
             item.set("id", Json::text("usb/" + mount.first + "/" + name));
-            item.set("title", Json::text(titleOf(name) + " (USB)"));
+            item.set("title", Json::text(titleOf(name, kind) + " (USB)"));
             item.set("credit", Json::text(creditOf(folder + "/" + name)));
             list.add(item);
         }
@@ -187,8 +198,8 @@ Json homeVideoList(const std::string &dataRoot) {
     return list;
 }
 
-std::string homeVideoPath(const std::string &dataRoot, const std::string &id) {
-    if (!homeVideoId(id))
+std::string mediaPath(const std::string &dataRoot, const std::string &id, Kind kind) {
+    if (!mediaId(id, kind))
         return "";
     std::string path;
     if (id.compare(0, 4, "usb/") == 0) {
@@ -201,9 +212,26 @@ std::string homeVideoPath(const std::string &dataRoot, const std::string &id) {
                     path = folder + "/" + id.substr(slash + 1);
             }
     } else {
-        path = videoDirectory(dataRoot) + "/" + id;
+        path = mediaDirectory(dataRoot, kind) + "/" + id;
     }
     return !path.empty() && regularFile(path) ? path : "";
+}
+} // namespace
+
+bool homeVideoName(const std::string &name) {
+    return mediaName(name, Kind::Video);
+}
+
+bool homeVideoId(const std::string &id) {
+    return mediaId(id, Kind::Video);
+}
+
+Json homeVideoList(const std::string &dataRoot) {
+    return mediaList(dataRoot, Kind::Video);
+}
+
+std::string homeVideoPath(const std::string &dataRoot, const std::string &id) {
+    return mediaPath(dataRoot, id, Kind::Video);
 }
 
 std::string homeVideoPlayPath(const std::string &dataRoot, const std::string &id) {
@@ -212,6 +240,18 @@ std::string homeVideoPlayPath(const std::string &dataRoot, const std::string &id
         return path;
     const std::vector<std::string> own = videosIn(videoDirectory(dataRoot));
     return own.empty() ? "" : videoDirectory(dataRoot) + "/" + own.front();
+}
+
+bool homeMusicId(const std::string &id) {
+    return mediaId(id, Kind::Music);
+}
+
+Json homeMusicList(const std::string &dataRoot) {
+    return mediaList(dataRoot, Kind::Music);
+}
+
+std::string homeMusicPath(const std::string &dataRoot, const std::string &id) {
+    return mediaPath(dataRoot, id, Kind::Music);
 }
 
 } // namespace service

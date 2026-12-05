@@ -1708,7 +1708,7 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
       proxySecret_(std::getenv("TVWEB_PROXY_SECRET") ? std::getenv("TVWEB_PROXY_SECRET") : ""),
       proxy_(std::move(proxy)),
       handoffProxy_(std::move(handoffProxy)), luna_(luna), children_(children),
-      logger_(logger), homeVideo_(luna, logger), historyRecorder_(historyRecorder),
+      logger_(logger), homeVideo_(luna, logger), homeMusic_(luna, logger), historyRecorder_(historyRecorder),
       screenTimeEnforcer_(screenTimeEnforcer), commandPolicy_(commandPolicy),
       gameFrameRate_(gameFrameRate), stateSubscriptions_(stateSubscriptions),
       adBlockManager_(adBlockManager), devtoolsFirewall_(devtoolsFirewall),
@@ -16227,6 +16227,7 @@ Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
         wallpaperStatus.set("uploading", Json::flag(true));
     response.set("wallpapers", wallpaperStatus);
     response.set("videos", service::homeVideoList(dataRoot_));
+    response.set("songs", service::homeMusicList(dataRoot_)); // fork: for "liveMusic"
 
     struct stat homeInfo = {};
     int64_t layoutVersion = 0;
@@ -18168,6 +18169,8 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         const Json body = Json::parse(text);
         std::string path;
         bool sound = false, folder = false; // folder: the next video of the folder follows (liveFolder)
+        double rate = 1;                    // liveSpeed
+        std::string music;                  // the song over the wallpaper (liveMusic), Home's only
         if (body["play"].boolean() && body["saver"].boolean()) {
             // Fork: the screen saver's video, silent: the one chosen ("saverVideo"), else the first
             // of the TV's own videos, so an unplugged drive never leaves the saver dark.
@@ -18190,13 +18193,20 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                 path = service::homeVideoPlayPath(dataRoot_, layout["liveWallpaper"].string());
                 sound = layout["liveSound"].boolean();
                 folder = layout["liveFolder"].boolean();
+                const std::string speed = layout["liveSpeed"].string();
+                rate = speed == "slower" ? .5 : speed == "slow" ? .75 : 1;
+                music = service::homeMusicPath(dataRoot_, layout["liveMusic"].string());
+                if (!music.empty())
+                    sound = false; // the song is heard instead of the video's own sound
             }
         }
         const std::string windowId = body["windowId"].string();
         const bool validWindow = windowId.size() <= 64 &&
             windowId.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") ==
                 std::string::npos;
-        const Json result = homeVideo_.want(path, validWindow ? windowId : "", sound, folder);
+        const Json result = homeVideo_.want(path, validWindow ? windowId : "", sound, folder, rate);
+        // The song plays while the wallpaper does, looping, and stops with it.
+        homeMusic_.want(path.empty() ? std::string() : music, "", true);
         (void)exchange.respond(200,
                                {{"Content-Type", "application/json; charset=utf-8"},
                                 {"Cache-Control", "no-store"},

@@ -27,5 +27,13 @@ std::string homeVideoPath(const std::string &dataRoot, const std::string &id);
 // unplugged, the first of the TV's own videos; empty when neither is there.
 std::string homeVideoPlayPath(const std::string &dataRoot, const std::string &id);
 
+// Fork: songs that may play over a live wallpaper ("liveMusic" in the Home layout), from
+// <dataRoot>/home-music or a USB drive's NativeTV folder (.mp3, .m4a, .aac, .wav, .flac, .ogg,
+// .opus), named and listed as the videos are. The owner adds their own.
+bool homeMusicId(const std::string &id);
+Json homeMusicList(const std::string &dataRoot);
+// The song's full path when `id` is one of the listed songs, else empty (a drive unplugged).
+std::string homeMusicPath(const std::string &dataRoot, const std::string &id);
+
 } // namespace service
 } // namespace nativetv

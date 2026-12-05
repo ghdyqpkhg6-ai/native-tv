@@ -35,6 +35,15 @@ Json withMedia(const std::string &mediaId) {
     return payload;
 }
 void ignore(const LunaReply &) {}
+// Fork: the playing speed, set after each play (a seek may take it back to 1). Its own speed needs no call.
+void applyRate(LunaClient *client, const std::string &mediaId, double rate) {
+    if (rate == 1)
+        return;
+    Json payload = withMedia(mediaId);
+    payload.set("playRate", Json::numeric(rate));
+    payload.set("audioOutput", Json::flag(false));
+    client->call("com.webos.media/setPlayRate", payload, ignore, kAppId);
+}
 
 // Fork: a long video (a drive's 4K film) starts somewhere new each time it loads or loops, so Home
 // does not open on the same minute every time; a short one (the TV's own 12 s clip) plays whole.
@@ -97,10 +106,21 @@ HomeVideoPlayer::~HomeVideoPlayer() {
     stop(luna_, state_, lock);
 }
 
-Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId, bool sound, bool folder) {
+Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId, bool sound, bool folder,
+                           double rate) {
     std::unique_lock<std::mutex> lock(state_->mutex);
     state_->lastWant = std::chrono::steady_clock::now();
     state_->folder = folder; // read at the next end
+    if (rate != state_->rate) {
+        state_->rate = rate;
+        // The playing pipeline follows at once; a new one starts at this speed.
+        if (!state_->mediaId.empty()) {
+            Json payload = withMedia(state_->mediaId);
+            payload.set("playRate", Json::numeric(rate));
+            payload.set("audioOutput", Json::flag(false));
+            luna_.call("com.webos.media/setPlayRate", payload, ignore, kAppId);
+        }
+    }
     if (sound != state_->sound) {
         state_->sound = sound;
         // The playing pipeline follows at once; a new one starts at this volume.
@@ -182,7 +202,7 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                 const std::shared_ptr<State> state = weak.lock();
                 if (!state)
                     return;
-                double position = 0;
+                double position = 0, rate = 1;
                 {
                     std::lock_guard<std::mutex> lock(state->mutex);
                     if (generation != state->generation || state->mediaId != mediaId)
@@ -214,6 +234,7 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                         state->loopSought = false;
                     }
                     position = loaded && state->fromStart ? 0 : shuffledStart(state->durationMs);
+                    rate = state->rate;
                 }
                 if (loaded && position <= 0)
                     return; // short: it plays from its start
@@ -225,8 +246,9 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                     logger->info("home video: looping at the end");
                 Json seek = withMedia(mediaId);
                 seek.set("position", Json::numeric(position));
-                client->call("com.webos.media/seek", seek, [client, mediaId](const LunaReply &) {
+                client->call("com.webos.media/seek", seek, [client, mediaId, rate](const LunaReply &) {
                     client->call("com.webos.media/play", withMedia(mediaId), ignore, kAppId);
+                    applyRate(client, mediaId, rate);
                 }, kAppId);
             };
             state->events = client->subscribe("com.webos.media/subscribe", withMedia(mediaId), kAppId,
@@ -235,6 +257,7 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                 (void)state->events->start();
             // Played once subscribed, so the sourceInfo that names the length is not missed.
             client->call("com.webos.media/play", withMedia(mediaId), ignore, kAppId);
+            applyRate(client, mediaId, state->rate);
             // Silent unless Home settings switch the wallpaper's sound on.
             Json volume = withMedia(mediaId);
             volume.set("volume", Json::numeric(state->sound ? 100 : 0));
