@@ -203,16 +203,24 @@ void drawSpotlight(kit::Paint paint, const Frame &frame) {
         wash = {wash.r / weight, wash.g / weight, wash.b / weight, 1};
     else
         wash = home.art.wallTint;
+    // A picture behind (the live wallpaper or a still one) shows through: the app's colour only tints
+    // it, and a soft ink at the left and the foot keeps the name, the description and the tiles
+    // readable. With no picture the wash is the backdrop itself, as strong as before.
+    const bool picture = home::liveWallpaper(frame.state.catalogue).valid() || !home.wallpaperShown.empty() ||
+                         !home.wallpaperTarget.empty();
+    const float strength = picture ? .45f : 1;
     Node &glow = scene.shape(kScreen, kClear);
     glow.gradient.angle = 90;
     glow.gradient.stops = 3;
-    glow.gradient.color[0] = alpha(wash, .84f);
+    glow.gradient.color[0] = alpha(wash, .84f * strength);
     glow.gradient.at[0] = 0;
-    glow.gradient.color[1] = alpha(wash, .42f);
+    glow.gradient.color[1] = alpha(wash, .42f * strength);
     glow.gradient.at[1] = .45f;
     glow.gradient.color[2] = alpha(wash, 0);
     glow.gradient.at[2] = .85f;
-    shade(scene, 0, .8f, .5f);
+    if (picture)
+        shade(scene, 90, .5f, .6f); // behind the name and description
+    shade(scene, 0, picture ? .72f : .8f, .5f);
     kit::Hero hero = homeHeroOf(frame);
     hero.image.clear(); // the tile below is the icon
     kit::heroText(paint, hero);
