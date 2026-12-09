@@ -289,7 +289,13 @@ void Application::keepAtmosphere() {
     const bool wanted = motionLevel() != kit::MotionLevel::Off && !flow_.idle &&
                         state_.screen != Screen::Splash && state_.screen != Screen::Setup &&
                         !coveredForCaps();
-    if (!wanted || motion_.moving("atmosphere"))
+    if (!wanted) {
+        // Stopped at once: a cycle left to run asks for frames for up to 4 s more.
+        if (motion_.moving("atmosphere"))
+            motion_.set("atmosphere", 0);
+        return;
+    }
+    if (motion_.moving("atmosphere"))
         return;
     motion_.ambient("atmosphere");
     motion_.play("atmosphere", Tween(0, 1, 4000, Easing::linear()));

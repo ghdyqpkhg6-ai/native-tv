@@ -838,6 +838,42 @@
       "bodyLimit": {"max": 256, "unit": "bytes"},
       "owner": "native",
       "notes": "unlock checks the four-digit PIN and answers an X-Admin-Session value good for ten idle minutes; five wrong PINs in a row lock unlocking out for 30 seconds, doubling to an hour (429 with Retry-After). lock ends the session. pin sets or changes the PIN (pin) or removes it (remove: true), and needs an unlocked session once one is set; the first PIN is set from the TV, or by a client that has the token. Onboarding sets it with the TV-only /api/setup action adminPin."
+    },
+    {
+      "paths": ["/api/home/video"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "application/json content type and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 1024, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Fork. Home's live wallpaper: the TV app asks {\"play\": true} every few seconds while Home is on screen and {\"play\": false} when it leaves; the daemon plays the active profile's liveWallpaper on the TV's video plane, or with \"saver\" the screen saver's silent video."
+    },
+    {
+      "paths": ["/api/home/saver"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "application/json content type and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": null, "unit": "no explicit cap; body is drained"},
+      "owner": "native",
+      "notes": "Fork. The TV app closed the live wallpaper screen saver; the daemon brings back the app that was open before it."
+    },
+    {
+      "paths": ["/api/youtube/account"],
+      "methods": ["GET"],
+      "auth": "token",
+      "csrf": "not applicable",
+      "bodyLimit": {"max": 0, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Fork. The YouTube account linked to Home's active profile, and the state of a sign-in in progress."
+    },
+    {
+      "paths": ["/api/youtube/account/link", "/api/youtube/account/unlink", "/api/youtube/account/use"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "application/json content type and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 4096, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Fork. Starts a YouTube sign-in for Home's active profile, removes a linked account or makes one the active one (body {\"id\": ...}); each profile has its own accounts."
     }
   ],
   "routeGuards": [

@@ -2,10 +2,14 @@
   "_note": "Pages that still write through host.services(); each count may only go down. The layer is src/ui/optimistic.hpp.",
   "pagesStillWriting": {
     "setup_screen.cpp": 2,
-    "pin_screen.cpp": 1
+    "pin_screen.cpp": 1,
+    "saver_screen.cpp": 1,
+    "youtube_screen.cpp": 3
   },
   "reasons": {
     "setup_screen.cpp": "the network write restarts the server, so the page waits for the server to return rather than for a reply (an explicit wait on the Restarting page); the phone link's close is fire-and-forget and has no value to show or take back",
-    "pin_screen.cpp": "the unlock changes nothing to show ahead or take back: the page reads the answer's status (wrong PIN, lock-out, no PIN set) and says which, which the layer's one failure message cannot"
+    "pin_screen.cpp": "the unlock changes nothing to show ahead or take back: the page reads the answer's status (wrong PIN, lock-out, no PIN set) and says which, which the layer's one failure message cannot",
+    "saver_screen.cpp": "closing the screen saver tells the server it is gone and opens Home; fire-and-forget, with no value to show or take back",
+    "youtube_screen.cpp": "linking, switching and unlinking the YouTube account start a sign-in the page follows by polling its status, and an action's answer carries the server's own error text, which the layer's one failure message cannot show"
   }
 }

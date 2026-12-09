@@ -1208,11 +1208,21 @@ int main() {
         run(wallpaperHome, 300, 100);
         check(wallpaperHome.snapshot()["wallpaper"].string() == "transitioning",
               "The wallpaper fades in as soon as the loader has it");
+        // Fork: Home's atmosphere (the aurora, a wallpaper's drift) keeps ambient frames coming,
+        // which the loop draws at half rate; with motion off an idle screen asks for none.
         FakeTransport idleTransport;
         Application idle(idleTransport);
         idle.update(1000);
         idle.update(1200);
-        check(!idle.update(1300), "Idle UI does not request a continuous redraw");
+        check(!idle.update(1300) || idle.ambientOnly(),
+              "Idle UI asks for no frames but the atmosphere's ambient ones");
+        FakeTransport stillTransport;
+        Application still(stillTransport);
+        still.update(1000);
+        reply(still, "catalogue", "{\"ok\":true,\"layout\":{\"motion\":\"off\"}}");
+        for (uint32_t at = 1016; at < 3000; at += 16)
+            still.update(at);
+        check(!still.update(3016), "Idle UI with motion off does not request a continuous redraw");
 
         // ---- Fork (Horizon): the look the wallpaper gives (kit/theme.hpp) ----------------------
         {
