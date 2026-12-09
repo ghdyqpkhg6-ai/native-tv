@@ -25,7 +25,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake ninja-build g++ pkg-config libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev libjson-c-dev libcurl4-openssl-dev zlib1g-dev libgles2-mesa-dev libegl1 libgl1-mesa-dri python3-pil
 
       - name: build and test
-        run: python3 native-tv/build.py --out native-tv/build-host --test
+        # As native-tv.yml builds it: a Release build trips -Wdangling-pointer (GCC 13) in
+        # http_static_assets.cpp.
+        run: python3 native-tv/build.py --sanitize --out native-tv/build-host --test
 
       - name: render the golden cases
         if: always()
