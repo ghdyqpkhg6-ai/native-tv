@@ -3,6 +3,7 @@
 // application before anything is drawn: the accent colour (focus halos, selections, progress)
 // and the blurred copy of the wallpaper that glass surfaces show through (kit::glass). With no
 // wallpaper the accent is the token's and glass is a translucent deep fill.
+#include "core/json.hpp"
 #include "ui/kit/focus.hpp"
 #include <string>
 
@@ -29,6 +30,9 @@ inline Shadow halo(const focus::Look &look) {
 // The blurred copy of a gallery wallpaper asset ("wallpaper:g07", "wallpaper:g07-fit@r3"):
 // what glass samples. Empty for anything else (the time-of-day washes, uploaded slots).
 std::string glassOf(const std::string &asset);
+// The accent a gallery picture carries ("accent": "#rrggbb" in its gallery entry, measured by
+// fork-tools/prepare-wallpapers.py), for the asset on show; the token's accent otherwise.
+Color accentOf(const std::string &asset, const Json &gallery);
 } // namespace theme
 } // namespace kit
 } // namespace nativetv

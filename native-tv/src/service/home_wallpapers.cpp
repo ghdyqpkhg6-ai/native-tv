@@ -103,7 +103,8 @@ bool readGalleryIndex(const std::string &dataRoot, std::string &text) {
     return !text.empty();
 }
 
-// What the client needs of each picture: id, name, orientation and the Fit picture's size.
+// What the client needs of each picture: id, name, orientation, the Fit picture's size, its tone
+// and its accent.
 Json galleryStatus(const std::string &dataRoot, std::string &revision) {
     Json items = Json::array();
     std::string text;
@@ -137,6 +138,12 @@ Json galleryStatus(const std::string &dataRoot, std::string &revision) {
         // When the picture suits: "day", "evening" or "night" (measured by prepare-wallpapers.py).
         const std::string tone = item["tone"].string();
         entry.set("tone", Json::text(tone == "day" || tone == "evening" || tone == "night" ? tone : ""));
+        // Fork (Horizon): the accent the TV app takes from the picture, "#rrggbb", measured by
+        // prepare-wallpapers.py; left out when missing or malformed, and the app keeps its own.
+        const std::string accent = item["accent"].string();
+        if (accent.size() == 7 && accent[0] == '#' &&
+            accent.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos)
+            entry.set("accent", Json::text(accent));
         items.add(entry);
     }
     return items;

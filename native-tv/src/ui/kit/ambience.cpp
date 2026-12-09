@@ -2,6 +2,7 @@
 #include "ui/kit/theme.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace nativetv {
 namespace kit {
@@ -162,6 +163,21 @@ std::string glassOf(const std::string &asset) {
     if (dash != std::string::npos)
         name.erase(dash);
     return name + "-blur" + revision;
+}
+Color accentOf(const std::string &asset, const Json &gallery) {
+    if (asset.compare(0, 11, "wallpaper:g") != 0)
+        return color::accent;
+    const std::string id = asset.substr(10, asset.find_first_of("-@", 10) - 10);
+    for (const Json &item : gallery.items()) {
+        if (item["id"].string() != id)
+            continue;
+        const std::string hex = item["accent"].string();
+        if (hex.size() != 7 || hex[0] != '#' ||
+            hex.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos)
+            break;
+        return rgb(static_cast<unsigned>(std::strtoul(hex.c_str() + 1, nullptr, 16)));
+    }
+    return color::accent;
 }
 } // namespace theme
 } // namespace kit

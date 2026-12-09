@@ -566,6 +566,9 @@ void Application::buildFrame() {
         const std::string &shown = home.wallpaperShown.empty() ? home.wallpaperTarget : home.wallpaperShown;
         kit::theme::current().glass =
             home::liveWallpaper(state_.catalogue).valid() ? std::string() : kit::theme::glassOf(shown);
+        // The accent follows the picture coming in, so it changes with the wallpaper's fade.
+        const std::string &coming = home.wallpaperTarget.empty() ? shown : home.wallpaperTarget;
+        kit::theme::current().accent = kit::theme::accentOf(coming, state_.catalogue["wallpapers"]["gallery"]);
     }
     kit::setMotionLevel(motionLevel());
     kit::Paint paint{scene_, *glyphs_};

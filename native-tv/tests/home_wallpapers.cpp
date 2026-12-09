@@ -20,6 +20,8 @@ class TemporaryDirectory {
         (void)unlink((path_ + "/home-wallpaper-uploads/afternoon.jpg.part").c_str());
         (void)unlink((path_ + "/home-wallpaper-uploads/night.jpg").c_str());
         (void)unlink((path_ + "/home-wallpaper-uploads/evening.jpg").c_str());
+        (void)unlink((path_ + "/home-wallpaper-uploads/gallery/gallery.json").c_str());
+        (void)rmdir((path_ + "/home-wallpaper-uploads/gallery").c_str());
         (void)rmdir((path_ + "/home-wallpaper-uploads").c_str());
         (void)rmdir(path_.c_str());
     }
@@ -81,6 +83,17 @@ int main() {
     write(uploads + "/evening.jpg", std::string(5 * 1024 * 1024 + 1, 'x'));
     const auto oversized = readHomeWallpaper("evening", root.path());
     assert(!oversized.found && !oversized.readError);
+
+    // Fork (Horizon): a gallery picture's accent reaches the client when it is "#rrggbb".
+    assert(mkdir((uploads + "/gallery").c_str(), 0700) == 0);
+    write(uploads + "/gallery/gallery.json",
+          R"({"revision":"abc123","items":[)"
+          R"({"id":"g01","name":"Aurora","orientation":"landscape","fitW":1920,"fitH":1080,"tone":"night","accent":"#7FB0FF"},)"
+          R"({"id":"g02","name":"Dunes","orientation":"portrait","fitW":608,"fitH":1080,"tone":"day","accent":"red"}]})");
+    const auto gallery = nativetv::service::homeWallpaperStatus(root.path())["gallery"].items();
+    assert(gallery.size() == 2);
+    assert(gallery[0]["accent"].string() == "#7FB0FF");
+    assert(!gallery[1].has("accent"));
 
     const std::string jpeg = validJpeg();
     assert(nativetv::service::validHomeWallpaperJpeg(jpeg));

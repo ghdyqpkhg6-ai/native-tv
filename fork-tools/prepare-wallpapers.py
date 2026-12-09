@@ -19,13 +19,17 @@ The originals are only read. For each picture it writes, into the output folder:
                  the GPU, which costs nothing and stays smooth since it is blurred.
   gNN-thumb.jpg  352x198, the picture as Automatic shows it (Fill for landscape, the canvas for the
                  rest), for the gallery's tiles.
-  gallery.json   id, name, size, orientation and focus point of each, and a revision.
+  gallery.json   id, name, size, orientation, tone, accent and focus point of each, and a revision.
 
 Every file is a baseline JPEG of at most 1920x1080 and well under 5 MB, which is what the TV's
 wallpaper route accepts. Ids are kept by file name across runs (from the previous gallery.json),
 so the wallpaper chosen on the TV stays chosen when pictures are added.
 
     prepare-wallpapers.py <walls folder> <output folder>
+    prepare-wallpapers.py --accents <output folder>
+
+--accents measures the accent of each picture already in the output folder (from its Fill file)
+and writes it into gallery.json, leaving the pictures and the revision as they are.
 """
 
 import hashlib
@@ -34,16 +38,24 @@ import sys
 import zlib
 from pathlib import Path
 
-import cv2
+import colorsys
+
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
+
+try:  # only the full build needs OpenCV (face detection); --accents does not
+    import cv2
+except ImportError:
+    cv2 = None
 
 SCREEN = (1920, 1080)
 BLUR = (480, 270)
 THUMB = (352, 198)
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp'}
 CASCADES = [cv2.data.haarcascades + name for name in
-            ('haarcascade_frontalface_default.xml', 'haarcascade_profileface.xml')]
+            ('haarcascade_frontalface_default.xml', 'haarcascade_profileface.xml')] if cv2 else []
+# The TV app's own accent (design/tokens.json), for a picture with no colour to speak of.
+DEFAULT_ACCENT = '#78AAFF'
 
 
 def load(path):
@@ -134,6 +146,37 @@ def tone(image):
     if light < 105 or (warmth > 20 and light < 150):
         return 'evening', light, warmth
     return 'day', light, warmth
+
+
+def accent(image):
+    """The TV app's accent for the picture (focus halos, selections, progress): the hue that holds
+    the most vivid colour, weighted by how saturated and bright each part is, then set light and
+    fairly saturated so it reads on the app's deep glass. Grey pictures keep the app's own."""
+    small = np.asarray(image.convert('RGB').resize((96, 54)), dtype=np.float32) / 255
+    hsv = np.array([colorsys.rgb_to_hsv(*pixel) for pixel in small.reshape(-1, 3)])
+    weight = hsv[:, 1] ** 2 * hsv[:, 2]
+    if weight.sum() < 2:
+        return DEFAULT_ACCENT
+    bins = np.zeros(36)
+    np.add.at(bins, (hsv[:, 0] * 36).astype(int) % 36, weight)
+    smooth = bins + 0.5 * (np.roll(bins, 1) + np.roll(bins, -1))
+    peak = int(smooth.argmax())
+    near = np.abs(((hsv[:, 0] * 36 - peak + 18) % 36) - 18) <= 1.5
+    angles = hsv[near, 0] * 2 * np.pi
+    hue = (np.arctan2((np.sin(angles) * weight[near]).sum(), (np.cos(angles) * weight[near]).sum())
+           / (2 * np.pi)) % 1
+    red, green, blue = colorsys.hls_to_rgb(hue, 0.72, 0.78)
+    return '#%02X%02X%02X' % (round(red * 255), round(green * 255), round(blue * 255))
+
+
+def add_accents(out):
+    index = out / 'gallery.json'
+    gallery = json.loads(index.read_text(encoding='utf-8'))
+    for item in gallery.get('items', []):
+        item['accent'] = accent(Image.open(out / (item['id'] + '.jpg')))
+        print('%s  %s  %s' % (item['id'], item['accent'], item.get('name', '')))
+    index.write_text(json.dumps(gallery, indent=1), encoding='utf-8')
+    print('%d accents written' % len(gallery.get('items', [])))
 
 
 def fitted(width, height, box):
@@ -279,7 +322,7 @@ def build(source, out):
         when, light, warmth = tone(fill)
         items.append({'id': identifier, 'file': path.name, 'name': path.stem[:60],
                       'width': width, 'height': height, 'orientation': kind,
-                      'fitW': fit_size[0], 'fitH': fit_size[1], 'tone': when,
+                      'fitW': fit_size[0], 'fitH': fit_size[1], 'tone': when, 'accent': accent(fill),
                       'focus': [round(fx, 3), round(fy, 3)], 'faces': face_count})
         print('%s  %-9s %-7s light=%3d warm=%+4d  %5dx%-5d faces=%d  %s' % (
             identifier, kind, when, light, warmth, width, height, face_count, path.name))
@@ -301,4 +344,9 @@ def build(source, out):
 if __name__ == '__main__':
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    build(Path(sys.argv[1]), Path(sys.argv[2]))
+    if sys.argv[1] == '--accents':
+        add_accents(Path(sys.argv[2]))
+    elif cv2 is None:
+        sys.exit('OpenCV (opencv-python) is needed to build the gallery')
+    else:
+        build(Path(sys.argv[1]), Path(sys.argv[2]))
