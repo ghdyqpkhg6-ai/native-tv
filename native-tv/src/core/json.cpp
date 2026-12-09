@@ -1,5 +1,9 @@
 #include "core/json.hpp"
+#include <cerrno>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -17,6 +21,164 @@ std::recursive_mutex &objectLock() {
     static std::recursive_mutex *const lock = new std::recursive_mutex;
     return *lock;
 }
+
+// json-c 0.18's strict mode rejects valid strings: its control-character test (`c <= 0x1f`) runs
+// on a signed char, so on x86 every byte of a UTF-8 character fails it, and it runs on what an
+// escape decodes to, so "\n" and "\u00e9" fail on every CPU. With that version the grammar is
+// checked here, as strict mode checks it (RFC 8259, no trailing text, json-c's number ranges), and
+// json-c parses in its default mode. Older versions (the TV's) keep json-c's own strict mode.
+#if defined(JSON_C_VERSION_NUM) && JSON_C_VERSION_NUM >= ((0 << 16) | (18 << 8))
+constexpr bool kOwnStrictCheck = true;
+#else
+constexpr bool kOwnStrictCheck = false;
+#endif
+class StrictGrammar {
+  public:
+    explicit StrictGrammar(const std::string &text) : at_(text.c_str()), end_(at_ + text.size()) {}
+    bool valid() {
+        space();
+        if (!value(0))
+            return false;
+        space();
+        return at_ == end_;
+    }
+
+  private:
+    const char *at_;
+    const char *end_;
+    // Only guards the recursion: json-c still enforces its own depth (json_tokener_new_ex(48)).
+    static constexpr int kDepth = 64;
+
+    void space() {
+        while (at_ < end_ && (*at_ == ' ' || *at_ == '\t' || *at_ == '\n' || *at_ == '\r'))
+            ++at_;
+    }
+    bool literal(const char *word) {
+        size_t size = std::strlen(word);
+        if (static_cast<size_t>(end_ - at_) < size || std::strncmp(at_, word, size) != 0)
+            return false;
+        at_ += size;
+        return true;
+    }
+    static bool hex(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+    bool string() {
+        ++at_; // the opening quote
+        while (at_ < end_) {
+            unsigned char c = static_cast<unsigned char>(*at_++);
+            if (c == '"')
+                return true;
+            if (c < 0x20)
+                return false;
+            if (c != '\\')
+                continue;
+            if (at_ >= end_)
+                return false;
+            char escape = *at_++;
+            if (escape == 'u') {
+                for (int i = 0; i < 4; ++i)
+                    if (at_ >= end_ || !hex(*at_++))
+                        return false;
+            } else if (!std::strchr("\"\\/bfnrt", escape) || escape == '\0') {
+                return false;
+            }
+        }
+        return false;
+    }
+    bool digits() {
+        const char *start = at_;
+        while (at_ < end_ && *at_ >= '0' && *at_ <= '9')
+            ++at_;
+        return at_ > start;
+    }
+    bool number() {
+        const char *start = at_;
+        if (*at_ == '-')
+            ++at_;
+        if (at_ < end_ && *at_ == '0')
+            ++at_;
+        else if (!digits())
+            return false;
+        bool integer = true;
+        if (at_ < end_ && *at_ == '.') {
+            ++at_;
+            integer = false;
+            if (!digits())
+                return false;
+        }
+        if (at_ < end_ && (*at_ == 'e' || *at_ == 'E')) {
+            ++at_;
+            integer = false;
+            if (at_ < end_ && (*at_ == '+' || *at_ == '-'))
+                ++at_;
+            if (!digits())
+                return false;
+        }
+        // json-c's strict ranges: a negative integer within int64, any other within uint64, and a
+        // double that neither overflows nor underflows.
+        std::string token(start, at_);
+        errno = 0;
+        if (integer && token[0] == '-')
+            std::strtoll(token.c_str(), nullptr, 10);
+        else if (integer)
+            std::strtoull(token.c_str(), nullptr, 10);
+        else
+            std::strtod(token.c_str(), nullptr);
+        return errno != ERANGE;
+    }
+    bool value(int depth) {
+        if (at_ >= end_)
+            return false;
+        switch (*at_) {
+        case '{':
+            return container(depth, '}', true);
+        case '[':
+            return container(depth, ']', false);
+        case '"':
+            return string();
+        case 't':
+            return literal("true");
+        case 'f':
+            return literal("false");
+        case 'n':
+            return literal("null");
+        default:
+            return (*at_ == '-' || (*at_ >= '0' && *at_ <= '9')) && number();
+        }
+    }
+    bool container(int depth, char close, bool keyed) {
+        if (depth + 1 >= kDepth)
+            return false;
+        ++at_;
+        space();
+        if (at_ < end_ && *at_ == close) {
+            ++at_;
+            return true;
+        }
+        while (true) {
+            if (keyed) {
+                if (at_ >= end_ || *at_ != '"' || !string())
+                    return false;
+                space();
+                if (at_ >= end_ || *at_++ != ':')
+                    return false;
+                space();
+            }
+            if (!value(depth + 1))
+                return false;
+            space();
+            if (at_ >= end_)
+                return false;
+            char next = *at_++;
+            if (next == close)
+                return true;
+            if (next != ',')
+                return false;
+            space();
+        }
+    }
+};
 } // namespace
 
 Json::Json() : value_(nullptr) {}
@@ -46,7 +208,11 @@ Json Json::parse(const std::string &text) {
     json_tokener *tokener = json_tokener_new_ex(48);
     if (!tokener)
         return Json();
-    json_tokener_set_flags(tokener, JSON_TOKENER_STRICT);
+    if (kOwnStrictCheck && !StrictGrammar(text).valid()) {
+        json_tokener_free(tokener);
+        return Json();
+    }
+    json_tokener_set_flags(tokener, kOwnStrictCheck ? 0 : JSON_TOKENER_STRICT);
     json_object *object =
         json_tokener_parse_ex(tokener, text.c_str(), static_cast<int>(text.size()) + 1);
     size_t parsed = json_tokener_get_parse_end(tokener);

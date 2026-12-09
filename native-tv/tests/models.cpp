@@ -24,6 +24,15 @@ int main() {
         check(parsed["title"].string() == "Café 🌿", "JSON preserves Unicode");
         check(parsed["items"].size() == 3, "JSON arrays remain bounded and indexable");
         check(!Json::parse("{broken").valid(), "Malformed JSON is rejected");
+        check(Json::parse("[\"a\\nb\",\"\\u00e9\",\"\\ud83c\\udf3f\"]")[0].string() == "a\nb" &&
+                  Json::parse("[\"\\u00e9\"]")[0].string() == "\xc3\xa9",
+              "Escapes parse, \\n and \\u00e9 included");
+        for (const char *loose : {"[1,]", "{\"a\":1,}", "['a']", "[1] // note", "[NaN]", "[01]",
+                                  "[\"a\tb\"]", "[\"\\x\"]", "[1e999]", "[-9223372036854775809]",
+                                  "[18446744073709551616]", "[1] [2]", "{a:1}", "[TRUE]"})
+            check(!Json::parse(loose).valid(), "Strict JSON rejects what RFC 8259 does not allow");
+        check(Json::parse(" [18446744073709551615, -9223372036854775808, 1.5e3] \n").valid(),
+              "Numbers at json-c's range limits and surrounding spaces are accepted");
         check(!Json::parse(std::string(8 * 1024 * 1024 + 1, 'x')).valid(),
               "Oversized JSON is rejected");
         Json copy = parsed;
