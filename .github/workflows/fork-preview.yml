@@ -72,9 +72,22 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gallery" shots/wallpaper
           python3 - "$RUNNER_TEMP/gallery" <<'EOF'
           import sys
-          from PIL import Image, ImageFilter
+          from PIL import Image, ImageDraw, ImageFilter
           out = sys.argv[1]
-          picture = Image.open("native-tv/tests/fixtures/tv/home-wallpaper.jpg").convert("RGB").resize((1920, 1080))
+          # A made-up sunset (the fixture's home-wallpaper.jpg is one black pixel): a sky from
+          # deep blue to amber, a sun and two ranges of hills, so glass has colour to show.
+          picture = Image.new("RGB", (1920, 1080))
+          draw = ImageDraw.Draw(picture)
+          sky = [(18, 24, 70), (92, 52, 128), (226, 120, 92), (250, 190, 120)]
+          for y in range(1080):
+              at = min(y / 760, 1) * (len(sky) - 1)
+              low = int(min(at, len(sky) - 2))
+              part = at - low
+              draw.line([(0, y), (1919, y)], fill=tuple(int(a + (b - a) * part) for a, b in zip(sky[low], sky[low + 1])))
+          draw.ellipse([1180, 520, 1420, 760], fill=(255, 222, 160))
+          draw.polygon([(0, 760), (420, 600), (900, 720), (1400, 620), (1920, 700), (1920, 1080), (0, 1080)], fill=(70, 40, 80))
+          draw.polygon([(0, 880), (600, 780), (1200, 860), (1920, 800), (1920, 1080), (0, 1080)], fill=(28, 20, 44))
+          picture = picture.filter(ImageFilter.GaussianBlur(2))
           picture.save(out + "/g01.jpg", quality=92)
           blurred = picture.resize((480, 270)).filter(ImageFilter.GaussianBlur(14))
           Image.eval(blurred, lambda v: int(v * 0.55)).save(out + "/g01-blur.jpg", quality=86)
