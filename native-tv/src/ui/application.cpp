@@ -286,7 +286,15 @@ kit::MotionLevel Application::motionLevel() const {
 // client is hidden (update() returns before this), once the screen has dimmed for idleness, with
 // the level Off, or under the splash and setup.
 void Application::keepAtmosphere() {
-    const bool wanted = motionLevel() != kit::MotionLevel::Off && !flow_.idle &&
+    // Only while the frame draws it: Home (aurora, motes, a wallpaper's drift) and the pages over
+    // the ambient wall (drawPageBackdrop). A page over a still picture, one that paints its own
+    // wall, and the kit gallery are still, and asking for frames there only spends the GPU.
+    const auto &home = state_.home;
+    const bool stillPicture = (!home.wallpaperShown.empty() || !home.wallpaperTarget.empty()) &&
+                              !home::liveWallpaper(state_.catalogue).valid();
+    const bool drawn = screen_ ? !screen_->paintsWall() && !stillPicture
+                               : state_.screen == Screen::Home || isRecents();
+    const bool wanted = drawn && motionLevel() != kit::MotionLevel::Off && !flow_.idle &&
                         state_.screen != Screen::Splash && state_.screen != Screen::Setup &&
                         !coveredForCaps();
     if (!wanted) {

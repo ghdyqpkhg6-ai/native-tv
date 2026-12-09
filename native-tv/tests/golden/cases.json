@@ -590,7 +590,7 @@
       ]
     },
     {
-      "name": "live-rest",
+      "name": "live-rest", "timeout": 600,
       "time": 14000,
       "fixture": "dashboard",
       "args": [
@@ -599,7 +599,7 @@
       ]
     },
     {
-      "name": "live-focus",
+      "name": "live-focus", "timeout": 600,
       "time": 15000,
       "fixture": "dashboard",
       "args": [

@@ -209,7 +209,10 @@ def render(client, case, output, env):
         # mark at 1280x720) samples differently on every GPU.
         command = [client, "--server", server, "--time=%d" % case["time"],
                    "--capture", output] + extra + case.get("args", [])
-        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
+        # A case may give its own `timeout` in seconds: the live screen redraws every one of its
+        # frames, which on a CI runner's software renderer takes over two minutes for 14 s.
+        done = subprocess.run(command, env=env, capture_output=True, text=True,
+                              timeout=case.get("timeout", 120))
     if done.returncode != 0:
         raise RuntimeError("%s: the client exited %d: %s" % (case["name"], done.returncode, done.stderr.strip()))
 
