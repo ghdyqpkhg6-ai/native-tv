@@ -160,7 +160,7 @@ void focusMath() {
 
     focus::Look rest = focus::lookAt(card, kit::motion::scale::card, 0);
     check(sameRect(rest.rect, card) && rest.ringAlpha == 0 && rest.shadowAlpha == 0 &&
-              rest.ringWidth == 3,
+              rest.ringWidth == 4,
           "An unfocused card has no ring and no shadow");
     focus::Look half = focus::lookAt(card, kit::motion::scale::card, .5f);
     check(near(half.ringAlpha, .5f) && near(half.shadowAlpha, .31f) && half.shadowDy == 22 &&

@@ -26,15 +26,25 @@ jobs:
 
       - name: build and test
         # As native-tv.yml builds it: a Release build trips -Wdangling-pointer (GCC 13) in
-        # http_static_assets.cpp.
+        # http_static_assets.cpp. A failure is reported but the screens are still rendered.
+        continue-on-error: true
         run: python3 native-tv/build.py --sanitize --out native-tv/build-host --test
+
+      - name: build the client for rendering
+        # Under the sanitizers the client is too slow for golden.py's 120 s limit (live-rest).
+        if: always()
+        run: python3 native-tv/build.py --out native-tv/build-render --target nativetv-tv
 
       - name: render the golden cases
         if: always()
         env:
           NATIVETV_REQUIRE_GL: "1"
         run: |
-          python3 native-tv/tests/golden/golden.py update --client native-tv/build-host/nativetv-tv
+          python3 native-tv/tests/golden/golden.py update --client native-tv/build-render/nativetv-tv
+
+      - name: keep the goldens
+        if: always()
+        run: |
           mkdir -p shots/goldens
           cp native-tv/tests/golden/*.png shots/goldens/
 
@@ -54,8 +64,15 @@ jobs:
           Image.eval(blurred, lambda v: int(v * 0.55)).save(out + "/g01-blur.jpg", quality=86)
           EOF
           NATIVETV_FIXTURE_GALLERY="$RUNNER_TEMP/gallery" python3 native-tv/tests/golden/golden.py check \
-            --client native-tv/build-host/nativetv-tv --out "$RUNNER_TEMP/wallpaper" || true
-          cp "$RUNNER_TEMP"/wallpaper/*.actual.png shots/wallpaper/ || true
+            --client native-tv/build-render/nativetv-tv --out "$RUNNER_TEMP/wallpaper" || true
+          # Every capture, not only the ones that differ from the goldens.
+          python3 - "$RUNNER_TEMP/wallpaper" shots/wallpaper <<'EOF'
+          import glob, os, sys
+          from PIL import Image
+          for capture in glob.glob(os.path.join(sys.argv[1], "*.ppm")):
+              name = os.path.splitext(os.path.basename(capture))[0]
+              Image.open(capture).save(os.path.join(sys.argv[2], name + ".png"))
+          EOF
 
       - uses: actions/upload-artifact@v4
         if: always()
