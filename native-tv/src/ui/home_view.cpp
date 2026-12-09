@@ -444,6 +444,13 @@ void drawHome(kit::Paint paint, const Frame &frame) {
             appRows(paint, frame);
     } else {
         kit::Hero hero = heroOf(frame);
+        // Horizon: Home's own wallpaper, still or live, stays in view: a title's art shows on its
+        // card, not over the screen, and the shades that keep the hero's text legible are lighter.
+        if (live.valid() || !home.wallpaperShown.empty() || !home.wallpaperTarget.empty()) {
+            for (kit::HeroSlot &slot : hero.slot)
+                slot.opacity = 0;
+            hero.wallAlpha *= .6f;
+        }
         kit::heroWall(paint, hero);
         // Over the hero's shade at the bottom, where the rows sit, never over the picture.
         kit::auroraFloor(paint, seconds, wall, home.art.wallTint);
@@ -487,7 +494,7 @@ void drawHome(kit::Paint paint, const Frame &frame) {
     drawTopBar(paint, frame, static_cast<int>(home.tab));
     // The video's credit, which its artist's terms ask for, under the clock.
     if (live.valid() && !live["credit"].string().empty())
-        paint.glyphs.text(scene, {960, 100, 960 - kit::canvas::safeX, kit::type::labelS.line},
+        paint.glyphs.text(scene, {960, layout::navTop + layout::navH + kit::space::x24, 960 - kit::canvas::safeX, kit::type::labelS.line},
                           live["credit"].string(), kit::type::labelS, kit::focus::withAlpha({1, 1, 1, 1}, .7f),
                           Node::Align::Right);
     float fault = static_cast<float>(motion.value("fault"));
