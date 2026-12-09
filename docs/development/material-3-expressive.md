@@ -25,23 +25,23 @@ A TV screen takes its type, colour, shape, spacing and motion from the tokens, n
 
 | | Material 3 Expressive | Native Tv |
 |---|---|---|
-| Roles | 26 documented roles on five key colours (a sixth palette, error, in Compose), with fixed roles, surface-dim and surface-bright. Expressive changed two things: three contrast levels (standard, medium, high) and more colourful light-theme `on-*-container` roles. The dark theme is unchanged. Material Color Utilities also offers schemes such as TonalSpot, Vibrant and Expressive. | 14 colour tokens and 5 with alpha. Page `ink` #0C0B0E; `surface1` to `surface3` #16151A, #201F26, #2C2B34; `onSurface` to `onSurface3` #F1EEF4, #B9B4C2, #8A8495; `accent` #A8C7FA on `onAccent` #062E6F; `focusFill` #F1EEF4 on `onFocus` #131118; `warn` #FFB784; `bad` #FF8A80. No secondary or tertiary role. One dark scheme, no light theme, no dynamic colour. |
+| Roles | 26 documented roles on five key colours (a sixth palette, error, in Compose), with fixed roles, surface-dim and surface-bright. Expressive changed two things: three contrast levels (standard, medium, high) and more colourful light-theme `on-*-container` roles. The dark theme is unchanged. Material Color Utilities also offers schemes such as TonalSpot, Vibrant and Expressive. | 14 colour tokens and 12 with alpha. Page `ink` #0A0E1E; `surface1` to `surface3` #121828, #1A2134, #262E45; `onSurface` to `onSurface3` #F4F6FF, #B8BED3, #8790A8; `accent` #78AAFF on `onAccent` #04224F; `focusFill` #F4F6FF on `onFocus` #0A0E1E; `warn` #FFB86B; `bad` #FF7A85. The glass and frost colours are in [Glass and wallpaper](#glass-and-wallpaper). No secondary or tertiary role. One dark scheme, no light theme. The accent is dynamic: it comes from the wallpaper on show. |
 | Dark baseline | Surface is neutral tone 6 (#141218); containers lowest to highest are tones 4, 10, 12, 17 and 22. | `ink` is darker than tone 6, for the OLED panel. |
-| Art colour | Not specified. | Home tints its wall and circles from an app's or title's colour (`tintOf`, `appColor` in `home_motion.cpp` and `home_view.cpp`), and falls back to a hue derived from the id. |
-| Contrast | 4.5:1 for small text, 3:1 for large text and graphics. | Measured on `ink`: `onSurface` 17.1, `onSurface2` 9.7, `onSurface3` 5.4, `accent` 11.4. `onSurface3` on `surface3` is 3.9. A row label dimmed to 50% (`dimmedRowAlpha`) is 3.2, which meets the large-text limit only. |
+| Art colour | Not specified. | The accent is the wallpaper's: each gallery picture carries one (`accent` in its gallery entry, measured by `fork-tools/prepare-wallpapers.py` from its most vivid hue and set light, about lightness 0.72 and saturation 0.78, so it reads on glass), and `kit::theme` takes the one of the picture coming in; without one, the `accent` token. Home tints its wall and circles from an app's or title's colour (`tintOf`, `appColor` in `home_motion.cpp` and `home_view.cpp`), and falls back to a hue derived from the id. |
+| Contrast | 4.5:1 for small text, 3:1 for large text and graphics. | Measured on `ink`: `onSurface` 17.8, `onSurface2` 10.4, `onSurface3` 6.0, `accent` 8.2. `onSurface3` on `surface3` is 4.2. A row label dimmed to 50% (`dimmedRowAlpha`) is 3.4, which meets the large-text limit only. Over glass the text sits on the wallpaper under a 42% `ink` tint, so its contrast depends on the picture; the blurred copy is darkened to 55% when it is made. |
 | State layers | Hover 8%, focus 10%, pressed 10%, dragged 16%. | None. Focus swaps the fill to `focusFill` and draws a ring. |
 
 ## Shape
 
 The Material 3 Expressive scale has ten steps, in dp: none 0, XS 4, S 8, M 12, L 16, L-increased 20, XL 28, XL-increased 32, XXL 48 and full (a pill). Expressive added L-increased, XL-increased and XXL.
 
-The client's radii are px: `sm` 8, `md` 12, `lg` 20, `xl` 28, `key` 18 and `pill`. They carry the same numbers as the dp steps, so at 2 px per dp they are 4, 6, 10, 14 and 9 dp. Of these only 4 dp is a step of the scale.
+The client's radii are px: `sm` 10, `md` 18, `lg` 26, `xl` 36, `key` 20 and `pill`, and app icons take `appShare` of their side. At 2 px per dp they are 5, 9, 13, 18 and 10 dp: rounder than the dp steps they replaced, to match the glass panels' soft edges (the Horizon look shared with the Lumen browser). None is a step of the scale.
 
 | | Material 3 Expressive | Native Tv |
 |---|---|---|
 | State | A list item goes from 4 dp at rest to 16 dp when focused or selected (12 dp hovered); a pressed button turns more square. | Focus never changes a shape: it scales the item and draws a ring. |
-| Library | 35 shapes (Cookie, Clover, Sunny, Pill, Burst and others) for decorative elements such as avatars and image crops, used sparingly; any shape morphs into any other. | App icons are circles and tabs are pills. No library shape and no morph. |
-| Containment | Cards 12 dp; dialogs and sheets 28 dp; no large corners on dense components. | Poster cards, input tiles and app tiles `md`; stat cards, settings rows and dialogs `lg`; detail panels and the Quick drawer `xl`. |
+| Library | 35 shapes (Cookie, Clover, Sunny, Pill, Burst and others) for decorative elements such as avatars and image crops, used sparingly; any shape morphs into any other. | App icons are rounded squares whose corners are `appShare` (27%) of their side; the avatar and the settings button are circles and tabs are pills. No library shape and no morph. |
+| Containment | Cards 12 dp; dialogs and sheets 28 dp; no large corners on dense components. | Poster cards, input tiles and app tiles `md`; stat cards, settings rows and dialogs `lg`; detail panels, the Quick drawer, Home's apps dock and the settings strip `xl`; the top bar is a capsule. |
 
 ## Spacing and layout
 
@@ -49,7 +49,7 @@ The client's radii are px: `sm` 8, `md` 12, `lg` 20, `xl` 28, `key` 18 and `pill
 |---|---|---|
 | Scale | An 8 dp scale with `space100` = 8 dp, and nested 2, 4, 6 and 10 dp. | `space` 4, 8, 12, 16, 24, 32, 48, 64 px, which is 2 to 32 dp. |
 | TV canvas | 960×540 dp, shipped as 1080p. Overscan margin 48 dp at the sides and 27 dp top and bottom (the same page also gives 58 and 28 dp). A 12-column grid of 52 dp columns with 20 dp gutters. | 1920×1080 px. Safe margin 80 px at the sides (40 dp) and 48 px top and bottom (24 dp). Rows run to the right edge of the screen. |
-| Home | Not specified. | Row pitch 252 px; poster card 300×169 px; app circle 112 px; hero text from y 226. |
+| Home | Not specified. | Row pitch 252 px; poster card 300×169 px; app icon 112 px on a glass dock 16 px above it and 24 px either side; the top bar's glass capsule 88 px high from y 52, 16 px outside the safe margins; hero text from y 226. |
 | Apps | Not specified. | No page head. Six columns of 156 px circles at a 293×240 px pitch from y 160, or one 252 px row per kind from y 160; three rows fit and a fourth shows its top. |
 | Editing apps | Not specified. | A 380×56 px pill button (Hide from Home) at the top right from y 136, the Apps page 64 px lower while it is shown, the key hints on a band of ink from y 900, and an app hidden from Home dimmed to 40%. |
 | Live | Not specified. | Four columns of 422×292 px stat cards, 24 px apart. |
@@ -59,7 +59,7 @@ The client's radii are px: `sm` 8, `md` 12, `lg` 20, `xl` 28, `key` 18 and `pill
 | | Android TV and tv-material 1.1.0 | Native Tv |
 |---|---|---|
 | Indicators | Scale, border, glow and colour. Scales 1.025, 1.05 or 1.1; defaults 1.1 for buttons, cards and chips, 1.05 for list and navigation-drawer items. | Scale 1.1 for cards, app tiles, input tiles and keys; 1.12 for app circles; 1.035 for stat cards; 1.02 for settings rows. |
-| Border | 3 dp on cards (6 px at 1080p), 2 dp on most others. Material Web's focus ring is 3 px wide with a 2 px outward offset. | A 3 px ring in `focusRingColor` #F1EEF4, outside the edge, no offset; a shadow of 22 px offset, 56 px blur, 62% black. |
+| Border | 3 dp on cards (6 px at 1080p), 2 dp on most others. Material Web's focus ring is 3 px wide with a 2 px outward offset. | A 4 px white ring outside the edge, no offset, and a halo in the accent all round it: no offset, 34 px blur, 6 px spread, `halo` alpha 60% (`theme::halo`). |
 | Timing | A tween: 300 ms focus, 500 ms unfocus, 120 ms press, easing (0, 0, 0.2, 1). | A tween: 170 ms, easing (0.23, 1, 0.32, 1). |
 
 ## Motion
@@ -94,6 +94,20 @@ A row's items enter one after another, `stagger::homeCell` 26 ms apart (the tent
 
 App icons are the apps' own artwork in their own colours, set in circles.
 
+## Glass and wallpaper
+
+Native Tv departs from Material here, after the Lumen browser's Horizon look. Every page sits on
+the wallpaper Home shows, under `pageVeil` (`ink` at 58%); without a still wallpaper, or under a
+live one, which plays only behind Home, the ambient wall stands in. Panels are glass
+(`kit::glass`): the patch of the gallery picture's blurred copy (`gNN-blur`, 480×270) that lies
+behind the panel, drawn through `uv` from the panel's place on the canvas, under `glassTint`
+(`ink` at 42%), a `glassSheen` (white at 8%) fading out by 40% of the height and a 1.5 px
+`glassRim` (white at 16%). Until the copy has loaded, and where there is none, `glassFill`
+(`ink` at 78%) stands in. The top bar, Home's apps dock, the Quick drawer, the settings strip,
+the detail and status panels and the details sheet are glass. Cards in lists (settings rows,
+stat cards) take `frost`, white at 8%, instead: one more textured quad per card would cost the
+TV's GPU for little difference.
+
 ## Not adopted
 
 * Tracking on the baseline values.
@@ -103,7 +117,7 @@ App icons are the apps' own artwork in their own colours, set in circles.
 * A reduced-motion setting.
 * Material Symbols and the filled and outlined state.
 * Secondary and tertiary colour roles, and state layers.
-* A focus border of 3 dp (6 px) on cards.
+* A focus border of 3 dp (6 px) on cards: the ring is 4 px, with the accent's halo outside it.
 
 Each of these changes the golden images of every screen that uses it, so each is decided on its own.
 

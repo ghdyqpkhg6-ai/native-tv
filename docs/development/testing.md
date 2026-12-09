@@ -134,6 +134,9 @@ gives the fixture three profiles), the profile editor, title details with and
 without the overview sheet and the search with results each have a case; the
 fixture also answers stats, details and search. It can also run alone
 (`home_fixture.py [--art DIR]`) to point a hand-run client at it.
+With `NATIVETV_FIXTURE_GALLERY` naming a folder that holds `g01.jpg` and `g01-blur.jpg`, Home shows
+that picture as a gallery wallpaper with an accent, so captures show the glass and the accent;
+the goldens are made without it.
 `"fixture": "dashboard"` serves `tests/dashboard_fixture.py` instead: a real C4's
 stats (`tests/fixtures/tv/stats-c4-webos9.json`), the ten dashboard sections' replies
 and the Homebrew catalogue with a small install state machine, all from
