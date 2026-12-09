@@ -484,7 +484,9 @@ void drawHome(kit::Paint paint, const Frame &frame) {
                                          : (onApps ? "Hide from Apps" : "Hide from Home");
         hintBand(paint, {{"", "Move"}, {"OK", "Done"}, {"Red", label}});
         kit::PillButton hide;
-        hide.rest = {kit::canvas::width - kit::canvas::safeX - 380, 136, 380, 56};
+        // Clear of the top bar's glass, which reaches 8 px below its buttons.
+        hide.rest = {kit::canvas::width - kit::canvas::safeX - 380, layout::navTop + layout::navH + kit::space::x24,
+                     380, 56};
         hide.id = "edit:hide";
         hide.label = label;
         hide.icon = hidden ? "eye" : "eyeoff";
