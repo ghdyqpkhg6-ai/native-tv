@@ -97,7 +97,7 @@ def main():
             status, body = get(port, "/api/home/discover", token)
             assert status == 200
             assert json.loads(body) == {
-                "ok": True, "enabled": False, "rows": []
+                "ok": True, "enabled": False, "titlesEnabled": False, "rows": []
             }
 
             status, body = get(

@@ -58,6 +58,32 @@ jobs:
           EOF
           python3 native-tv/tests/golden/golden.py update --cases "$RUNNER_TEMP/cases.json"             --client native-tv/build-render/nativetv-tv
 
+      - name: time the live screen
+        # Diagnostic: live-rest outlasts golden.py's 120 s; this shows whether the client is slow
+        # (time grows with --time) or stuck (it never ends), and what it last printed.
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import os, subprocess, sys, time
+          sys.path.insert(0, "native-tv/tests")
+          sys.path.insert(0, "native-tv/tests/golden")
+          import dashboard_fixture, golden
+          env = golden.client_environment()
+          for ms in (2000, 6000, 14000):
+              with dashboard_fixture.serve() as server:
+                  started = time.monotonic()
+                  try:
+                      done = subprocess.run(["native-tv/build-render/nativetv-tv", "--server", server,
+                                             "--time=%d" % ms, "--capture", "/tmp/live.ppm",
+                                             "--screen", "live"], env=env, capture_output=True,
+                                            text=True, timeout=180)
+                      print("live --time=%d: exit %d after %.1f s" % (ms, done.returncode, time.monotonic() - started))
+                      print("  stderr tail:", done.stderr[-1500:])
+                  except subprocess.TimeoutExpired as expired:
+                      print("live --time=%d: still running after 180 s" % ms)
+                      print("  stderr tail:", (expired.stderr or b"")[-1500:])
+          EOF
+
       - name: keep the goldens
         if: always()
         run: |

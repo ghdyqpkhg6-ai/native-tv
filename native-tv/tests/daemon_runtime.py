@@ -5211,7 +5211,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                     "backup": {"daily": False},
                     "screenTime": {"action": "off", "appAction": "home", "apps": {},
                                    "bedtimeEnd": "", "bedtimeStart": "",
-                                   "enabled": True, "dailyMinutes": 90, "idleMinutes": 0},
+                                   "enabled": True, "dailyMinutes": 90, "idleMinutes": 0,
+                                   "saverMinutes": 0, "saverVideo": ""},
                     "update": {"check": False}
                 })
                 # The Home layout is the daemon's own reading of home.json now.
@@ -6060,12 +6061,15 @@ class DaemonRuntimeTests(unittest.TestCase):
             fakeLuna.write_text(
                 "#!/usr/bin/env python3\n"
                 "import json, os, sys\n"
-                "with open(os.environ['TVWEB_LUNA_CAPTURE'], 'w') as output:\n"
-                "    json.dump(sys.argv[1:], output)\n"
+                "with open(os.environ['TVWEB_LUNA_CAPTURE'], 'a') as output:\n"
+                "    output.write(json.dumps(sys.argv[1:]) + '\\n')\n"
                 "print('{\"returnValue\":true}')\n")
             fakeLuna.chmod(0o700)
             config.write_text(json.dumps({"host": "127.0.0.1", "port": port,
                                           "allowControl": False, "emulateSetup": True}))
+
+            def lunaCalls():
+                return capture.read_text() if capture.exists() else ""
             environment = os.environ.copy()
             environment["TVWEB_PROXY_SECRET"] = "setup-demo-proxy-secret-for-tests-0123456789abcdef"
             environment["TVWEB_DATA_DIR"] = str(root)
@@ -6107,7 +6111,7 @@ class DaemonRuntimeTests(unittest.TestCase):
                 alwaysReady = post("/api/setup/always-ready",
                                    {"action": "alwaysReady", "on": True})
                 self.assertEqual(alwaysReady, {"ok": True, "demo": True})
-                self.assertFalse(capture.exists(), "demo setup must not call TV settings")
+                self.assertFalse(capture.exists(), "demo setup must not call TV settings: " + lunaCalls())
 
                 handoff = post("/api/setup/handoff", {"action": "handoff"})
                 self.assertEqual(handoff["ok"], True)
@@ -6119,7 +6123,7 @@ class DaemonRuntimeTests(unittest.TestCase):
                 stopped = post("/api/setup/handoff-stop", {"action": "handoffStop"})
                 self.assertEqual(stopped, {"ok": True, "demo": True})
                 self.assertTrue(marker.exists(), "demo setup actions must not finish setup")
-                self.assertFalse(capture.exists(), "demo setup must not make Luna calls")
+                self.assertFalse(capture.exists(), "demo setup must not make Luna calls: " + lunaCalls())
             finally:
                 if process.poll() is None:
                     process.send_signal(signal.SIGTERM)

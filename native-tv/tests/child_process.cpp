@@ -100,7 +100,9 @@ void testResidentChildWakesRarely() {
 
 void testCancelWithoutDeadlineIsNoticed() {
     ChildProcessRunner runner;
-    ChildOptions resident = shell("sleep 5", std::chrono::milliseconds(0));
+    // exec: the shell becomes the sleep, so the cancel's SIGTERM reaches what holds the pipes. A
+    // shell that forks it instead leaves the sleep holding them open for its full 5 s.
+    ChildOptions resident = shell("exec sleep 5", std::chrono::milliseconds(0));
     resident.cancellation = std::make_shared<std::atomic<bool>>(false);
     std::thread canceller([flag = resident.cancellation] {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
