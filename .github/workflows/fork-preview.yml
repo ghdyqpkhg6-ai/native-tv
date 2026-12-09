@@ -1,0 +1,63 @@
+# Fork-only. Builds the host client and runs every host test, then renders the TV client's screens
+# through Mesa (tests/golden): once as the golden cases draw them, written over the goldens so a
+# changed look can be reviewed and its PNGs committed, and once with the Home fixture's preview
+# gallery (NATIVETV_FIXTURE_GALLERY), so glass and the wallpaper's accent show. Both sets are
+# uploaded as artifacts. Runs on pushes to horizon, or by hand.
+name: Fork preview
+
+on:
+  push:
+    branches: [horizon]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: build dependencies and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ pkg-config libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev libjson-c-dev libcurl4-openssl-dev zlib1g-dev libgles2-mesa-dev libegl1 libgl1-mesa-dri python3-pil
+
+      - name: build and test
+        run: python3 native-tv/build.py --out native-tv/build-host --test
+
+      - name: render the golden cases
+        if: always()
+        env:
+          NATIVETV_REQUIRE_GL: "1"
+        run: |
+          python3 native-tv/tests/golden/golden.py update --client native-tv/build-host/nativetv-tv
+          mkdir -p shots/goldens
+          cp native-tv/tests/golden/*.png shots/goldens/
+
+      - name: render with a gallery wallpaper
+        if: always()
+        env:
+          NATIVETV_REQUIRE_GL: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/gallery" shots/wallpaper
+          python3 - "$RUNNER_TEMP/gallery" <<'EOF'
+          import sys
+          from PIL import Image, ImageFilter
+          out = sys.argv[1]
+          picture = Image.open("native-tv/tests/fixtures/tv/home-wallpaper.jpg").convert("RGB").resize((1920, 1080))
+          picture.save(out + "/g01.jpg", quality=92)
+          blurred = picture.resize((480, 270)).filter(ImageFilter.GaussianBlur(14))
+          Image.eval(blurred, lambda v: int(v * 0.55)).save(out + "/g01-blur.jpg", quality=86)
+          EOF
+          NATIVETV_FIXTURE_GALLERY="$RUNNER_TEMP/gallery" python3 native-tv/tests/golden/golden.py check \
+            --client native-tv/build-host/nativetv-tv --out "$RUNNER_TEMP/wallpaper" || true
+          cp "$RUNNER_TEMP"/wallpaper/*.actual.png shots/wallpaper/ || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horizon-preview
+          path: shots/
+          if-no-files-found: warn

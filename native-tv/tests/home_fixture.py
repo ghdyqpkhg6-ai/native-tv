@@ -153,6 +153,20 @@ def search(query):
     return {"ok": True, "enabled": True, "items": found}
 
 
+# Fork (Horizon): NATIVETV_FIXTURE_GALLERY names a folder holding g01.jpg and g01-blur.jpg (the
+# preview workflow makes them from fixtures/tv/home-wallpaper.jpg): Home then shows it as a gallery
+# wallpaper with an accent, so glass and the accent show in captures. Without it, no wallpaper.
+GALLERY = os.environ.get("NATIVETV_FIXTURE_GALLERY", "")
+
+
+def wallpapers():
+    if not GALLERY:
+        return {"available": False, "slots": {}, "revision": ""}
+    return {"available": True, "slots": {}, "revision": "p1.gp1", "galleryRevision": "p1",
+            "gallery": [{"id": "g01", "name": "Preview", "orientation": "landscape", "fitW": 1920,
+                         "fitH": 1080, "tone": "day", "accent": "#EFA880"}]}
+
+
 def catalogue(profiles=1, sort="custom"):
     apps = [{"id": a, "title": t, "icon": "/icon/%s" % a, "color": c, "kind": KINDS.get(a, "other")}
             for a, t, c in APPS]
@@ -165,11 +179,12 @@ def catalogue(profiles=1, sort="custom"):
             "layout": {"rows": ["app", "dev"], "hidden": {}, "showInputs": True, "showLive": False,
                        "sort": {"app": sort, "dev": "custom", "ch": "custom"},
                        "kinds": [key for key, _ in KIND_LABELS],
-                       "showLgHome": True, "appNames": True, "clockFormat": "12h", "picture": False},
+                       "showLgHome": True, "appNames": True, "clockFormat": "12h", "picture": False,
+                       "wallpaper": "g01" if GALLERY else "", "wallpaperMode": "fill"},
             "sources": {"channels": 0},
             "profiles": [{"id": pid, "name": name, "color": color, "active": n == 0}
                          for n, (pid, name, color) in enumerate(PROFILES[:profiles])],
-            "wallpapers": {"available": False, "slots": {}, "revision": ""}}
+            "wallpapers": wallpapers()}
 
 
 def discover():
@@ -233,6 +248,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif url.path == "/api/home/image":
             target = urllib.parse.urlsplit(query.get("u", [""])[0]).path
             self.picture(os.path.basename(target), "w1280" in target)
+        elif url.path == "/api/home/wallpaper" and GALLERY:
+            slot = query.get("slot", [""])[0]
+            path = os.path.join(GALLERY, slot + ".jpg")
+            if slot in ("g01", "g01-blur") and os.path.exists(path):
+                with open(path, "rb") as file:
+                    return self.send(200, file.read(), "image/jpeg")
+            self.json({"ok": False}, 404)
         elif url.path == "/api/stats":
             self.json(stats())
         elif url.path == "/api/home/details":
@@ -262,7 +284,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.json({"ok": True})
         if self.path == "/api/home/beat":
             self.json({"ok": True, "enabled": True, "build": "fixture@1", "layoutVersion": "1",
-                       "wallpapers": {"available": False, "slots": {}, "revision": ""}})
+                       "wallpapers": wallpapers()})
         else:
             self.json({"ok": True})
 
