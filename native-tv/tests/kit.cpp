@@ -1,4 +1,5 @@
 #include "ui/application.hpp"
+#include "ui/kit/ambience.hpp"
 #include "ui/kit/components.hpp"
 #include "ui/kit/focus.hpp"
 #include "ui/kit/geometry.hpp"
@@ -625,7 +626,7 @@ void statsAndSettings() {
     kit::statCard(days.paint(), card);
     int grey = 0, up = 0;
     for (const auto &node : days.scene.nodes) {
-        if (node.rect.h == 36 && node.radius == 4)
+        if (node.rect.h == 36 && node.radius == kit::radius::sm / 2)
             ++(sameColor(node.color, kit::color::surface3) ? grey : up);
     }
     check(grey == 1 && up == 13, "The uptime strip has 14 days with one grey gap");
@@ -811,10 +812,10 @@ void keys() {
     key.label = "1";
     kit::keyCap(plain.paint(), key);
     check(sameRect(plain.scene.nodes[0].rect, kit::metrics::setup::key1) &&
-              plain.scene.nodes[0].radius == 18 &&
+              plain.scene.nodes[0].radius == kit::radius::key &&
               sameColor(plain.scene.nodes[0].color, kit::color::surface2) &&
               plain.scene.nodes[0].group.identity(),
-          "A key is 80x74 with an 18 px radius on the raised surface");
+          "A key is 80x74 with the key radius on the raised surface");
     Fixture lit;
     key.focus = 1;
     kit::keyCap(lit.paint(), key);
@@ -842,6 +843,9 @@ void keys() {
 } // namespace
 
 int main() {
+    // The checks hold the scene as drawn without the fork's atmosphere (a focused item's glow
+    // is a node of its own, drawn first).
+    kit::setMotionLevel(kit::MotionLevel::Off);
     try {
         tokens();
         motionTokens();
