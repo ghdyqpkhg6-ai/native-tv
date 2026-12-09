@@ -39,8 +39,24 @@ jobs:
         if: always()
         env:
           NATIVETV_REQUIRE_GL: "1"
+        # live-rest outlasts golden.py's 120 s limit on this runner, as it did before Horizon, and
+        # stops every case after it: the live cases are left out here. For the gallery set, Home's
+        # cases are captured 4 s later, their keys moved with them, so the wallpaper, which fades in
+        # over 2.4 s once loaded, is fully in.
         run: |
-          python3 native-tv/tests/golden/golden.py update --client native-tv/build-render/nativetv-tv
+          python3 - "$RUNNER_TEMP" <<'EOF'
+          import json, sys
+          config = json.load(open("native-tv/tests/golden/cases.json"))
+          config["cases"] = [case for case in config["cases"] if not case["name"].startswith("live-")]
+          json.dump(config, open(sys.argv[1] + "/cases.json", "w"))
+          for case in config["cases"]:
+              if case.get("fixture") == "home":
+                  case["time"] += 4000
+                  for step in case.get("script", []):
+                      step["at"] += 4000
+          json.dump(config, open(sys.argv[1] + "/cases-wallpaper.json", "w"))
+          EOF
+          python3 native-tv/tests/golden/golden.py update --cases "$RUNNER_TEMP/cases.json"             --client native-tv/build-render/nativetv-tv
 
       - name: keep the goldens
         if: always()
@@ -63,21 +79,7 @@ jobs:
           blurred = picture.resize((480, 270)).filter(ImageFilter.GaussianBlur(14))
           Image.eval(blurred, lambda v: int(v * 0.55)).save(out + "/g01-blur.jpg", quality=86)
           EOF
-          # The wallpaper fades in over 2.4 s once loaded: Home's cases are captured 4 s later, their
-          # keys moved with them, so it is fully in.
-          python3 - "$RUNNER_TEMP/cases.json" <<'EOF'
-          import json, sys
-          cases = json.load(open("native-tv/tests/golden/cases.json"))
-          for case in cases["cases"] if isinstance(cases, dict) else cases:
-              if case.get("fixture") == "home":
-                  case["time"] += 4000
-                  for step in case.get("script", []):
-                      step["at"] += 4000
-          json.dump(cases, open(sys.argv[1], "w"))
-          EOF
-          NATIVETV_FIXTURE_GALLERY="$RUNNER_TEMP/gallery" python3 native-tv/tests/golden/golden.py check \
-            --cases "$RUNNER_TEMP/cases.json" --client native-tv/build-render/nativetv-tv \
-            --out "$RUNNER_TEMP/wallpaper" || true
+          NATIVETV_FIXTURE_GALLERY="$RUNNER_TEMP/gallery" python3 native-tv/tests/golden/golden.py check             --cases "$RUNNER_TEMP/cases-wallpaper.json" --client native-tv/build-render/nativetv-tv             --out "$RUNNER_TEMP/wallpaper" || true
           # Every capture, not only the ones that differ from the goldens.
           python3 - "$RUNNER_TEMP/wallpaper" shots/wallpaper <<'EOF'
           import glob, os, sys
