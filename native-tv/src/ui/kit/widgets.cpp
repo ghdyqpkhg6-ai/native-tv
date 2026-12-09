@@ -70,7 +70,7 @@ void applyFocus(Node &node, const focus::Look &look) {
     if (look.ringAlpha <= 0)
         return;
     node.ring = {0, look.ringWidth, faded(elevation::focusRingColor, look.ringAlpha)};
-    node.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
+    node.shadow = theme::halo(look);
 }
 // For a node that already carries its resting outline: the ring goes on a clear overlay, so the
 // shadow stays under the opaque fill.
@@ -241,6 +241,10 @@ void topBar(Paint paint, const TopBar &bar) {
         return;
     Scene &scene = paint.scene;
     Group group(scene, bar.enter);
+    // Horizon: the bar is one glass capsule across the top, the avatar and the clock inside it.
+    const float barH = layout::navH + 2 * space::x8;
+    glass(paint, {canvas::safeX - space::x16, layout::navTop - space::x8, canvas::width - 2 * canvas::safeX + 2 * space::x16, barH},
+          barH / 2, bar.glass);
     tabPill(paint, bar.pillLeft, bar.pillRight, bar.pillHot, bar.pillAlpha);
 
     RoundButton avatar;
@@ -268,8 +272,8 @@ void topBar(Paint paint, const TopBar &bar) {
     settings.rest = geometry::settingsButton();
     settings.id = "nav:settings";
     settings.icon = "settings";
-    settings.fill = bar.settingsSelected ? alpha::accentDim : color::surface3;
-    settings.ink = bar.settingsSelected ? color::accent : color::onSurface;
+    settings.fill = bar.settingsSelected ? theme::accentDim() : color::surface3;
+    settings.ink = bar.settingsSelected ? theme::accent() : color::onSurface;
     settings.focus = bar.settingsFocus;
     roundButton(paint, settings);
 
@@ -340,10 +344,43 @@ void ambientWall(Paint paint, float amount, Color tint) {
     // Radial washes in the prototype: accent from the top right, the tint from the bottom left.
     Node &glow = scene.shape(screen, clear);
     glow.gradient =
-        gradient(225, {{faded(color::accent, .10f), 0}, {faded(color::accent, 0), .6f}});
+        gradient(225, {{faded(theme::accent(), .10f), 0}, {faded(theme::accent(), 0), .6f}});
     Node &wash = scene.shape(screen, clear);
     wash.gradient = gradient(45, {{faded(tint, 1), 0}, {faded(tint, 0), .7f}});
     scene.popOpacity();
+}
+void glass(Paint paint, Rect area, float rounding, float alpha) {
+    if (alpha <= .002f || offCanvas(area))
+        return;
+    Scene &scene = paint.scene;
+    if (alpha < 1)
+        scene.pushOpacity(alpha);
+    const std::string &backdrop = theme::current().glass;
+    Node &base = scene.shape(area, alpha::glassFill, rounding);
+    base.shadow = {0, elevation::raised.dy, elevation::raised.blur, 0, {0, 0, 0, elevation::raised.alpha}};
+    if (!backdrop.empty()) {
+        base.backing = true; // the deep fill shows only until the blurred copy has loaded
+        // The blurred copy covers the screen, so the patch behind the panel is the panel's own
+        // place on the canvas (after the transforms it is drawn under) as a fraction of it.
+        const Rect placed = base.group.apply(area);
+        Node &frost = scene.picture(area, 0, rounding);
+        frost.value = backdrop;
+        frost.stretch = true;
+        frost.uv = {placed.x / canvas::width, placed.y / canvas::height, placed.w / canvas::width,
+                    placed.h / canvas::height};
+        frost.color = {.86f, .88f, .94f, 1};
+        scene.shape(area, alpha::glassTint, rounding);
+    }
+    Node &sheen = scene.shape(area, clear, rounding);
+    sheen.gradient = gradient(180, {{alpha::glassSheen, 0}, {faded(alpha::glassSheen, 0), .4f}});
+    sheen.ring = {1.5f, 0, alpha::glassRim};
+    if (alpha < 1)
+        scene.popOpacity();
+}
+void pageVeil(Paint paint, float amount) {
+    if (amount <= .002f)
+        return;
+    paint.scene.shape({0, 0, canvas::width, canvas::height}, faded(alpha::pageVeil, amount));
 }
 void heroText(Paint paint, const Hero &hero) {
     Scene &scene = paint.scene;
@@ -378,8 +415,8 @@ void heroText(Paint paint, const Hero &hero) {
         if (hero.image.empty()) {
             Rect mark = {source.x, source.y + (source.h - layout::heroMark) / 2, layout::heroMark,
                          layout::heroMark};
-            scene.shape(mark, alpha::accentDim, layout::heroMark / 2);
-            paint.glyphs.icon(scene, centreOf(mark, 18), "play", color::accent);
+            scene.shape(mark, theme::accentDim(), layout::heroMark / 2);
+            paint.glyphs.icon(scene, centreOf(mark, 18), "play", theme::accent());
             x += layout::heroMark + layout::heroMarkGap;
         }
         text(paint, {x, source.y, source.w - (x - source.x), source.h}, hero.source,
@@ -446,7 +483,7 @@ void card(Paint paint, const PosterCard &poster) {
     Scene &scene = paint.scene;
     Transform scale = focus::transformAt(poster.rest, look.scale);
     Group group(scene, poster.enter, look.scale != 1 ? &scale : nullptr);
-    focusGlow(scene, poster.rest, radius::md, color::accent, poster.focus);
+    focusGlow(scene, poster.rest, radius::md, theme::accent(), poster.focus);
     applyFocus(scene.shape(poster.rest, color::surface2, radius::md), look);
     if (!poster.image.empty())
         scene.picture(poster.rest, 0, radius::md).value = poster.image;
@@ -477,7 +514,8 @@ void appCircle(Paint paint, const AppCircle &circle) {
     Scene &scene = paint.scene;
     Transform scale = focus::transformAt(circle.rest, look.scale);
     Group group(scene, circle.enter, look.scale != 1 ? &scale : nullptr);
-    float rounding = circle.rest.h / 2;
+    // Horizon: a rounded square, its corners a share of its side at every size.
+    float rounding = circle.rest.h * radius::appShare;
     // The glow takes the app's own colour, so Netflix glows red and YouTube white.
     focusGlow(scene, circle.rest, rounding, circle.color, circle.focus);
     // The ring and the shadow belong to the circle, not to its fill, which is hidden once an
@@ -526,11 +564,11 @@ void inputTile(Paint paint, const InputTile &tile) {
     if (tile.unused)
         enter.alpha *= .62f;
     Group group(scene, enter, look.scale != 1 ? &scale : nullptr);
-    focusGlow(scene, tile.rest, radius::md, color::accent, tile.focus);
+    focusGlow(scene, tile.rest, radius::md, theme::accent(), tile.focus);
     Node &base = scene.shape(tile.rest, color::surface2, radius::md);
     restOutline(base);
     if (look.ringAlpha > 0)
-        base.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
+        base.shadow = theme::halo(look);
     focusRing(scene, tile.rest, radius::md, look.ringAlpha);
     Rect box = tile.rest;
     paint.glyphs.icon(scene, {box.x + 20, box.y + 18, 34, 34}, tile.icon, color::onSurface);
@@ -541,7 +579,7 @@ void inputTile(Paint paint, const InputTile &tile) {
     text(paint, {box.x + 20, subY, box.w - 40, type::labelS.line}, tile.sub, type::labelS,
          color::onSurface3);
     if (tile.live)
-        scene.shape({box.x + box.w - 16 - 10, box.y + 16, 10, 10}, color::accent, 5);
+        scene.shape({box.x + box.w - 16 - 10, box.y + 16, 10, 10}, theme::accent(), 5);
     hit(scene, look.rect, tile.id);
 }
 
@@ -608,9 +646,9 @@ void sparkline(Paint paint, Rect area, const std::vector<float> &samples, float 
         Node &fill = scene.shape({x, top, column, area.y + area.h - top}, clear);
         float strength = .28f * (1 - (top - area.y) / area.h);
         fill.gradient =
-            gradient(180, {{faded(color::accent, strength), 0}, {faded(color::accent, 0), 1}});
+            gradient(180, {{faded(theme::accent(), strength), 0}, {faded(theme::accent(), 0), 1}});
         scene.shape({x, top - stroke / 2, column, std::max(stroke, bottom - top + stroke)},
-                    color::accent, stroke / 2);
+                    theme::accent(), stroke / 2);
     }
 }
 void statCard(Paint paint, const StatCard &stat) {
@@ -621,10 +659,11 @@ void statCard(Paint paint, const StatCard &stat) {
     Transform scale = focus::transformAt(stat.rest, look.scale);
     Group group(scene, stat.enter, look.scale != 1 ? &scale : nullptr);
     Rect box = stat.rest;
-    Node &base = scene.shape(box, color::surface1, radius::lg);
+    // Horizon: a frosted card over the veiled wallpaper, the halo round it on focus.
+    Node &base = scene.shape(box, alpha::frost, radius::lg);
     restOutline(base);
     if (look.ringAlpha > 0)
-        base.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
+        base.shadow = theme::halo(look);
     focusRing(scene, box, radius::lg, look.ringAlpha);
 
     float left = box.x + layout::statPadX, inner = box.w - 2 * layout::statPadX;
@@ -658,7 +697,7 @@ void statCard(Paint paint, const StatCard &stat) {
         float fraction = focus::clamp01(stat.bar);
         if (fraction > 0) {
             Node &fill = scene.shape({track.x, track.y, track.w * fraction, track.h},
-                                     stat.warn ? color::warn : color::accent);
+                                     stat.warn ? color::warn : theme::accent());
             float end = fraction >= .999f ? layout::barH / 2 : 0;
             fill.corners = {layout::barH / 2, end, end, layout::barH / 2};
         }
@@ -669,7 +708,7 @@ void statCard(Paint paint, const StatCard &stat) {
         float width = (inner - gap * (count - 1)) / count;
         for (size_t i = 0; i < stat.days.size(); ++i)
             scene.shape({left + static_cast<float>(i) * (width + gap), bottom - 36, width, 36},
-                        stat.days[i] ? faded(color::accent, .85f) : color::surface3,
+                        stat.days[i] ? faded(theme::accent(), .85f) : color::surface3,
                         radius::sm / 2);
     }
     hit(scene, look.rect, stat.id);
@@ -685,7 +724,7 @@ void toggle(Paint paint, Rect rect, float on, float rowFocus) {
     Node &ring = scene.shape(rect, clear, rounding);
     ring.ring = {layout::toggleRing, 0, focus::inkAt(color::onSurface3, onFocusRing, rowFocus)};
     if (on > 0)
-        scene.shape(rect, faded(color::accent, on), rounding);
+        scene.shape(rect, faded(theme::accent(), on), rounding);
     Color off = focus::inkAt(color::onSurface3, onFocusKnob, rowFocus);
     Color knobInk = focus::mix(off, color::onAccent, on);
     float grow = 1 + .18f * on;
@@ -701,7 +740,7 @@ void settingsRow(Paint paint, const SettingsRow &item) {
     Transform scale = focus::transformAt(item.rest, look.scale, focus::leftCentre);
     Group group(scene, item.enter, look.scale != 1 ? &scale : nullptr);
     Rect box = item.rest;
-    scene.shape(box, color::surface1, radius::lg);
+    restOutline(scene.shape(box, alpha::frost, radius::lg));
     if (item.focus > 0)
         scene.shape(box, faded(color::focusFill, focus::clamp01(item.focus)), radius::lg);
 
@@ -748,7 +787,7 @@ float pillChip(Paint paint, float x, float y, const std::string &label, bool dot
     scene.shape({x, y, width, 40}, faded(color::surface3, alphaFactor), 20);
     float textX = x + 18;
     if (dot) {
-        scene.shape({x + 18, y + 16, 8, 8}, faded(color::accent, alphaFactor), 4);
+        scene.shape({x + 18, y + 16, 8, 8}, faded(theme::accent(), alphaFactor), 4);
         textX += 18;
     }
     text(paint,
@@ -762,12 +801,12 @@ void detailPanel(Paint paint, const DetailPanel &panel) {
     Scene &scene = paint.scene;
     Group group(scene, panel.enter);
     Rect box = geometry::detailPanel();
-    restOutline(scene.shape(box, color::surface1, radius::xl));
+    glass(paint, box, radius::xl);
 
     float left = box.x + layout::panelPadX, inner = box.w - 2 * layout::panelPadX;
     Rect well = {left, box.y + layout::panelPadY, layout::panelWell, layout::panelWell};
-    scene.shape(well, alpha::accentDim, layout::panelWell / 2);
-    paint.glyphs.icon(scene, centreOf(well, 38), panel.icon, color::accent);
+    scene.shape(well, theme::accentDim(), layout::panelWell / 2);
+    paint.glyphs.icon(scene, centreOf(well, 38), panel.icon, theme::accent());
     float titleY = well.y + well.h + 24;
     text(paint, {left, titleY, inner, type::headline.line}, panel.title, type::headline,
          color::onSurface);
@@ -819,7 +858,7 @@ void loadingIndicator(Paint paint, const Loading &loading) {
         float strength = along * along;
         scene.shape({centreX + radiusPx * std::cos(angle) - size / 2,
                      centreY + radiusPx * std::sin(angle) - size / 2, size, size},
-                    faded(color::accent, .06f + .94f * strength), size / 2);
+                    faded(theme::accent(), .06f + .94f * strength), size / 2);
     }
     if (!loading.label.empty())
         text(paint, {loading.area.x, centreY + radiusPx + 22, loading.area.w, type::body.line},
@@ -836,9 +875,9 @@ void keyCap(Paint paint, const KeyCap &key) {
     Scene &scene = paint.scene;
     Transform scale = focus::transformAt(key.rest, scaleNow);
     Group group(scene, key.enter, scaleNow != 1 ? &scale : nullptr);
-    scene.shape(key.rest, key.accent ? color::accent : color::surface2, radius::key);
+    scene.shape(key.rest, key.accent ? theme::accent() : color::surface2, radius::key);
     if (key.latched)
-        scene.shape(key.rest, alpha::accentDim, radius::key);
+        scene.shape(key.rest, theme::accentDim(), radius::key);
     if (key.focus > 0)
         scene.shape(key.rest, faded(color::focusFill, focus::clamp01(key.focus)), radius::key);
     Color ink =
@@ -847,7 +886,7 @@ void keyCap(Paint paint, const KeyCap &key) {
     if (key.hint)
         ink = color::onSurface3;
     if (key.latched)
-        ink = focus::inkAt(color::accent, color::onFocus, key.focus);
+        ink = focus::inkAt(theme::accent(), color::onFocus, key.focus);
     float middle = key.rest.y + key.rest.h / 2;
     if (key.icon.empty()) {
         text(paint, {key.rest.x, middle - style.line / 2, key.rest.w, style.line}, key.label, style,

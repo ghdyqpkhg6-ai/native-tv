@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/kit/focus.hpp"
 #include "ui/kit/geometry.hpp"
+#include "ui/kit/theme.hpp"
 #include <string>
 #include <vector>
 
@@ -65,6 +66,7 @@ struct TopBar {
     float avatarFocus = 0, settingsFocus = 0;
     bool settingsSelected = false;
     std::string clock;
+    float glass = 1; // the glass capsule behind the bar
     Enter enter;
 };
 // Tab boxes for the bar's tabs, so the view can aim the pill's springs at them.
@@ -109,6 +111,15 @@ struct Hero {
 void heroWall(Paint paint, const Hero &hero);
 // The wall of pages without a hero: two soft washes, the second in the page's tint.
 void ambientWall(Paint paint, float amount, Color tint = color::ink);
+// Fork (Horizon): frosted glass cut from the wallpaper: the patch of its blurred copy
+// (theme::current().glass) that lies behind `area`, under a deep tint, a lit top edge and a
+// hairline rim. Without a blurred copy (a live wallpaper, the time-of-day washes) a translucent
+// deep fill stands in. `alpha` fades the whole surface.
+void glass(Paint paint, Rect area, float rounding, float alpha = 1);
+// Fork (Horizon): the backdrop of a page that is not Home: the wallpaper under a deep veil, so
+// every screen sits on the same picture. `wallpaper` draws the picture (Home's own layers);
+// without one the ambient wall stands in.
+void pageVeil(Paint paint, float amount = 1);
 // Source row, title and "tag | description", fading with the stack's parallax.
 void heroText(Paint paint, const Hero &hero);
 inline void hero(Paint paint, const Hero &state) {

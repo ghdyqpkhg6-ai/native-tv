@@ -913,7 +913,7 @@ class CatalogScreen final : public ScreenView {
         float fraction =
             static_cast<float>(std::max(0.0, std::min(1.0, host.motion().value("cat:p"))));
         if (fraction > 0)
-            scene.shape({track.x, track.y, track.w * fraction, track.h}, kit::color::accent,
+            scene.shape({track.x, track.y, track.w * fraction, track.h}, kit::theme::accent(),
                         layout::barH / 2);
         paint.glyphs.text(
             scene, {box.x + 48, box.y + 180, box.w - 96, kit::type::body.line * 2},

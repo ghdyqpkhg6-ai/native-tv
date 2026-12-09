@@ -430,7 +430,7 @@ void overviewSheet(kit::Paint paint, const std::string &title, const std::string
     scene.pushOpacity(open);
     scene.pushTransform(Transform::translate(0, 24 * (1 - open)));
     Rect panel = {260, 150, 1400, 780};
-    scene.shape(panel, kit::color::surface1, kit::radius::xl).ring = {1, 0, kit::alpha::outline};
+    kit::glass(paint, panel, kit::radius::xl);
     paint.glyphs.text(scene, {panel.x + 56, panel.y + 48, panel.w - 112, kit::type::headline.line},
                       title, kit::type::headline, kit::color::onSurface);
     paint.glyphs.text(scene, {panel.x + 56, panel.y + 48 + kit::type::headline.line + 24,
@@ -477,8 +477,8 @@ void DetailsScreen::build(ScreenHost &host, kit::Paint paint) {
     group(0);
     Rect mark = {kit::canvas::safeX, y + (layout::heroSourceH - layout::heroMark) / 2,
                  layout::heroMark, layout::heroMark};
-    scene.shape(mark, kit::alpha::accentDim, layout::heroMark / 2);
-    paint.glyphs.icon(scene, {mark.x + 5, mark.y + 5, 18, 18}, "play", kit::color::accent);
+    scene.shape(mark, kit::theme::accentDim(), layout::heroMark / 2);
+    paint.glyphs.icon(scene, {mark.x + 5, mark.y + 5, 18, 18}, "play", kit::theme::accent());
     paint.glyphs.text(scene,
                       {mark.x + mark.w + layout::heroMarkGap, y,
                        kTextWidth - mark.w - layout::heroMarkGap, layout::heroSourceH},

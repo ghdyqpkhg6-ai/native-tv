@@ -183,7 +183,7 @@ class WallpaperScreen final : public ScreenView {
                 scene.pushTransform(Transform::translate(0, card.enter.dy));
                 scene.pushTransform(kit::focus::transformAt(rest, scale));
                 const Rect badge = {rest.x + rest.w - 52, rest.y + 12, 40, 40};
-                Node &mark = scene.shape(badge, kit::color::accent, 20);
+                Node &mark = scene.shape(badge, kit::theme::accent(), 20);
                 mark.shadow = {0, 4, 12, 0, {0, 0, 0, .45f}};
                 paint.glyphs.icon(scene, {badge.x + 8, badge.y + 8, 24, 24}, "check", kit::color::onAccent);
                 scene.popTransform();

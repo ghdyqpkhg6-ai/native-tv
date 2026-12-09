@@ -48,13 +48,13 @@ void pillButton(Paint paint, const PillButton &button) {
     focus::Look look = focus::lookAt(button.rest, pillScale, button.focus);
     Transform scale = focus::transformAt(button.rest, look.scale);
     Group group(scene, button.enter, look.scale != 1 ? &scale : nullptr);
-    Color rest = button.primary ? color::accent : color::surface2;
+    Color rest = button.primary ? theme::accent() : color::surface2;
     Node &base = scene.shape(button.rest, focus::mix(rest, color::focusFill, button.focus),
                              button.rest.h / 2);
     if (look.ringAlpha > 0) {
         base.ring = {0, look.ringWidth,
                      focus::withAlpha(elevation::focusRingColor, look.ringAlpha * .6f)};
-        base.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
+        base.shadow = theme::halo(look);
     }
     Color ink = focus::inkAt(button.primary ? color::onAccent : color::onSurface, color::onFocus,
                              button.focus);
@@ -80,7 +80,7 @@ void radio(Paint paint, Rect box, float on, float rowFocus) {
     if (on > 0) {
         float dot = box.h * .5f;
         scene.shape({box.x + (box.w - dot) / 2, box.y + (box.h - dot) / 2, dot, dot},
-                    focus::withAlpha(focus::inkAt(color::accent, color::onAccent, rowFocus), on),
+                    focus::withAlpha(focus::inkAt(theme::accent(), color::onAccent, rowFocus), on),
                     dot / 2);
     }
 }
@@ -97,9 +97,8 @@ void statusPanel(Paint paint, const StatusPanel &panel) {
     Scene &scene = paint.scene;
     Group group(scene, panel.enter, nullptr);
     Rect box = panel.rest;
-    Node &base = scene.shape(box, color::surface1, radius::lg);
-    base.ring = {1, 0, alpha::outline};
-    Color tone = panel.error ? color::bad : color::accent;
+    glass(paint, box, radius::lg);
+    Color tone = panel.error ? color::bad : theme::accent();
     Rect well = {box.x + 36, box.y + 36, layout::panelWell, layout::panelWell};
     scene.shape(well, focus::withAlpha(tone, .16f), well.h / 2);
     paint.glyphs.icon(scene, {well.x + 17, well.y + 17, 38, 38}, panel.icon, tone);

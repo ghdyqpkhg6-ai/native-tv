@@ -336,14 +336,14 @@ void SettingsList::build(ScreenHost &host, kit::Paint paint) {
             // Its change is on its way: a small dot that breathes at the row's right edge.
             float phase = kit::spinnerPhase(motion, prefix_ + ":pulse");
             float pulse = .5f + .5f * std::sin(phase * 6.2831853f);
-            Color ink = kit::focus::mix(kit::color::accent, kit::color::onAccent, row.focus);
+            Color ink = kit::focus::mix(kit::theme::accent(), kit::color::onAccent, row.focus);
             scene.shape(
                 {rest.x + rest.w - 16, rest.y + (rest.h - 8) / 2, 8, 8},
                 kit::focus::withAlpha(ink, pending * (.35f + .65f * pulse) * row.enter.alpha), 4);
         }
         if (style_.marksSelected && i == focus_ && row.focus < 1) {
             // The section the page shows, while the focus is on the page.
-            Node &mark = scene.shape(rest, kit::alpha::accentDim, kit::radius::lg);
+            Node &mark = scene.shape(rest, kit::theme::accentDim(), kit::radius::lg);
             mark.opacity = (1 - row.focus) * row.enter.alpha;
         }
     }
@@ -386,8 +386,7 @@ void SettingsList::buildStrip(ScreenHost &host, kit::Paint paint, Rect box) {
     box.h += extra;
     scene.pushOpacity(static_cast<float>(1 - dip));
     scene.pushTransform(Transform::translate(0, static_cast<float>(10 * dip)));
-    Node &card = scene.shape(box, kit::color::surface1, kit::radius::xl);
-    card.ring = {1, 0, kit::alpha::outline};
+    kit::glass(paint, box, kit::radius::xl);
     float titleWidth = std::min(paint.glyphs.measure(item.title, kit::type::title), inner * .45f);
     paint.glyphs.text(scene, {left, box.y + 20, titleWidth + 4, kit::type::title.line}, item.title,
                       kit::type::title, kit::color::onSurface);

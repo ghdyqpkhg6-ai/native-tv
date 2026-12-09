@@ -35,7 +35,7 @@ void drawSplash(kit::Paint paint, double nowMs) {
         float lit = static_cast<float>(.5 + .5 * std::sin(2 * kPi * phase));
         scene.shape({kit::canvas::width / 2 + (i - 1) * kDotPitch - kDotSide / 2, dotsY, kDotSide,
                      kDotSide},
-                    kit::focus::withAlpha(kit::color::accent, fade * (.2f + .8f * lit)),
+                    kit::focus::withAlpha(kit::theme::accent(), fade * (.2f + .8f * lit)),
                     kDotSide / 2);
     }
 }

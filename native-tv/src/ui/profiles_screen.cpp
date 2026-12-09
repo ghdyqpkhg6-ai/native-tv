@@ -216,7 +216,7 @@ class ProfilesScreen final : public ScreenView {
             if (look.ringAlpha > 0) {
                 disc.ring = {0, look.ringWidth,
                              kit::focus::withAlpha(kit::elevation::focusRingColor, look.ringAlpha)};
-                disc.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
+                disc.shadow = kit::theme::halo(look);
             }
             if (add)
                 paint.glyphs.icon(scene, {rest.x + diameter / 2 - 26, rest.y + diameter / 2 - 26, 52, 52},
@@ -238,7 +238,7 @@ class ProfilesScreen final : public ScreenView {
                 paint.glyphs.text(scene, {rest.x - kGap / 2, rest.y + diameter + 28 + kit::type::title.line + 4,
                                           diameter + kGap, kit::type::labelM.line},
                                   msg("tv.profiles.current", "Watching now"), kit::type::labelM,
-                                  kit::color::accent, Node::Align::Center);
+                                  kit::theme::accent(), Node::Align::Center);
             // A change on its way: the avatar turns a spinner where the answer is awaited.
             if ((active && host.optimistic().pending("profiles.active")) ||
                 (add && host.optimistic().pending("profiles.add")))

@@ -138,6 +138,19 @@ kit::Hero homeHeroOf(const Frame &frame) {
 Color homeAppColor(const Card &card) {
     return appColor(card);
 }
+// Fork (Horizon): every page sits on the wallpaper Home shows, under a deep veil; without a
+// picture (or under a live wallpaper, which plays only behind Home) the ambient wall stands in.
+void drawPageBackdrop(kit::Paint paint, const ViewState &state, double nowMs) {
+    const HomeState &home = state.home;
+    const bool picture = !home.wallpaperShown.empty() || !home.wallpaperTarget.empty();
+    if (picture && !home::liveWallpaper(state.catalogue).valid()) {
+        wallpaper(paint.scene, home, Transform());
+        kit::pageVeil(paint);
+        return;
+    }
+    kit::ambientWall(paint, 1, home.art.wallTint);
+    kit::aurora(paint, nowMs / 1000.0, .8f, home.art.wallTint);
+}
 std::string homeClockText(const ViewState &state) {
     return clockText(state);
 }
@@ -222,6 +235,20 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
             slab.ring = {1, 0, kit::alpha::outline};
             slab.shadow = {0, kit::elevation::raised.dy, kit::elevation::raised.blur, 0,
                            {0, 0, 0, .5f}};
+        }
+        if (home::isApps(row) && !namedApps && !row.cards.empty()) {
+            // Horizon: Home's apps stand on a glass dock that holds the focused app's name, as
+            // wide as the row shows, staying put while the apps scroll along it.
+            const Rect first = home::item(row, ri, 0, false), last = home::item(row, ri, row.cards.size() - 1, false);
+            const float pad = kit::space::x24, left = first.x - pad;
+            const float right = std::min(kit::canvas::width - kit::canvas::safeX + pad,
+                                         last.x + last.w + pad + static_cast<float>(motion.value(home::id("rx", ri))));
+            const float bottom = first.y + layout::appNameTop + kit::type::labelM.line + kit::space::x16;
+            const float dim = static_cast<float>(motion.value(home::id("rd", ri)));
+            kit::glass(paint,
+                       {left, first.y + stack - kit::space::x16, std::max(right, left + 480) - left,
+                        bottom - first.y + kit::space::x16},
+                       kit::radius::xl, enterOf(motion, home::id("ER", ri)).alpha * kit::focus::dimmedRowAlpha(dim));
         }
         kit::Row label;
         label.index = static_cast<int>(ri);

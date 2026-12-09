@@ -158,9 +158,9 @@ void PinScreen::build(ScreenHost &host, kit::Paint paint) {
     Scene &scene = paint.scene;
     {
         kit::Layer layer(scene, enterOf(host, Label));
-        scene.shape({kLeft, 176 + 9, 10, 10}, kit::color::accent, 5);
+        scene.shape({kLeft, 176 + 9, 10, 10}, kit::theme::accent(), 5);
         paint.glyphs.text(scene, {kLeft + 22, 176, 738, 28}, pinWords().label, kit::type::labelL,
-                          kit::color::accent);
+                          kit::theme::accent());
     }
     {
         kit::Layer layer(scene, enterOf(host, Title));

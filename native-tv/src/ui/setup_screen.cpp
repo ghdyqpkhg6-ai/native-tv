@@ -923,9 +923,9 @@ void SetupScreen::drawLeft(ScreenHost &host, kit::Paint paint) {
     Enter label = enterOf(host, Label);
     {
         kit::Layer layer(scene, label);
-        scene.shape({kLeft, 176 + 9, 10, 10}, kit::color::accent, 5);
+        scene.shape({kLeft, 176 + 9, 10, 10}, kit::theme::accent(), 5);
         paint.glyphs.text(scene, {kLeft + 22, 176, 738, 28}, page_.step, kit::type::labelL,
-                          kit::color::accent);
+                          kit::theme::accent());
     }
     {
         kit::Layer layer(scene, enterOf(host, Title));
@@ -979,7 +979,7 @@ void SetupScreen::drawChoices(ScreenHost &host, kit::Paint paint) {
                                rest.y + (rest.h - kit::type::labelL.line) / 2, valueWidth,
                                kit::type::labelL.line},
                               row.value, kit::type::labelL,
-                              row.on ? kit::color::accent : kit::color::onSurface2,
+                              row.on ? kit::theme::accent() : kit::color::onSurface2,
                               Node::Align::Right);
         if (!row.readOnly)
             scene.hits.push_back({look.rect, "setup:row:" + std::to_string(i)});
@@ -992,7 +992,7 @@ void SetupScreen::drawWaiting(ScreenHost &host, kit::Paint paint) {
                 size = 12 * (.8f + .2f * u);
     kit::Layer layer(paint.scene, enterOf(host, Lead));
     paint.scene.shape({kLeft + 6 - size / 2, 548 + titleDrop_ - size / 2, size, size},
-                      kit::focus::withAlpha(kit::color::accent, .35f + .65f * u), size / 2);
+                      kit::focus::withAlpha(kit::theme::accent(), .35f + .65f * u), size / 2);
     paint.glyphs.text(paint.scene, {kLeft + 28, 534 + titleDrop_, 400, kit::type::labelL.line},
                       savingText_, kit::type::labelL, kit::color::onSurface2);
 }
@@ -1026,14 +1026,14 @@ void SetupScreen::drawHandoff(ScreenHost &host, kit::Paint paint) {
         const float u = static_cast<float>(p < .5 ? inOut(p * 2) : 1 - inOut((p - .5) * 2)),
                     size = 10 * (.8f + .2f * u);
         scene.shape({385 - size / 2, statusTop + 9 - size / 2, size, size},
-                    kit::focus::withAlpha(kit::color::accent, .35f + .65f * u), size / 2);
+                    kit::focus::withAlpha(kit::theme::accent(), .35f + .65f * u), size / 2);
         paint.glyphs.text(scene, {400, statusTop, 360, kit::type::labelM.line},
                           joined_ ? words.connected : words.waiting, kit::type::labelM,
                           kit::color::onSurface3);
     }
     if (link_ == Link::Sending && joined_)
         paint.glyphs.text(scene, {kLeft, 530, 700, kit::type::title.line}, words.connected,
-                          kit::type::title, kit::color::accent);
+                          kit::type::title, kit::theme::accent());
 }
 // The field and the keyboard of the right-hand column: the name's, or the broker's field by field.
 void SetupScreen::drawEntry(ScreenHost &host, kit::Paint paint) {

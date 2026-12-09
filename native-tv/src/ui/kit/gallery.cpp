@@ -195,8 +195,8 @@ void settings(Paint paint) {
 void setup(Paint paint) {
     Scene &scene = paint.scene;
     ambientWall(paint, 1, rgb(0x12303C));
-    scene.shape({80, 176 + 9, 10, 10}, color::accent, 5);
-    paint.glyphs.text(scene, {102, 176, 738, 28}, "Step 1 of 3", type::labelL, color::accent);
+    scene.shape({80, 176 + 9, 10, 10}, theme::accent(), 5);
+    paint.glyphs.text(scene, {102, 176, 738, 28}, "Step 1 of 3", type::labelL, theme::accent());
     paint.glyphs.text(scene, metrics::setup::title, "Name this TV", type::setupTitle,
                       color::onSurface, Node::Align::Left, 2);
     paint.glyphs.text(scene, metrics::setup::lead, "Scan the code with a phone to finish setup.",
@@ -210,7 +210,7 @@ void setup(Paint paint) {
     field.ring = {2, 0, alpha::outlineStrong};
     paint.glyphs.text(scene, {972, 250, 840, 44}, "Living Room", type::fieldText, color::onSurface);
     scene.shape({972 + paint.glyphs.measure("Living Room", type::fieldText) + 2, 252, 3, 40},
-                color::accent);
+                theme::accent());
     const char *rows[] = {"1234567890", "qwertyuiop", "asdfghjkl'"};
     for (int r = 0; r < 3; ++r) {
         std::vector<std::string> keys;

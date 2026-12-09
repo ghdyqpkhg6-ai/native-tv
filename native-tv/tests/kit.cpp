@@ -85,9 +85,9 @@ struct NoopServices final : Services {
 };
 
 void tokens() {
-    check(sameColor(kit::color::ink, kit::rgb(0x0C0B0E)) &&
-              sameColor(kit::color::focusFill, kit::rgb(0xF1EEF4)) &&
-              sameColor(kit::alpha::outline, kit::rgb(0xF1EEF4, .12f)),
+    check(sameColor(kit::color::ink, kit::rgb(0x0A0E1E)) &&
+              sameColor(kit::color::focusFill, kit::rgb(0xF4F6FF)) &&
+              sameColor(kit::alpha::outline, kit::rgb(0xFFFFFF, .14f)),
           "Colour tokens come from tokens.json");
     check(kit::type::display.px == 72 && kit::type::display.line == 88 &&
               kit::type::display.weight == 400 && near(kit::type::display.tracking, -.01f, 1e-6f) &&
@@ -100,7 +100,7 @@ void tokens() {
               near(kit::motion::scale::card, 1.1f, 1e-6f) &&
               near(kit::motion::ease::out.x1, .23f, 1e-6f) && kit::motion::ease::linear.x2 == 1,
           "Motion tokens keep durations, springs, scales and curves");
-    check(kit::elevation::focusRingWidth == 3 && kit::elevation::focusShadow.dy == 22 &&
+    check(kit::elevation::focusRingWidth == 4 && kit::elevation::focusShadow.dy == 22 &&
               kit::elevation::focusShadow.blur == 56 &&
               near(kit::elevation::focusShadow.alpha, .62f),
           "Elevation tokens keep the ring and the focus shadow");
@@ -292,7 +292,7 @@ void cards() {
     const Hit *hit = hitFor(rest.scene, "card:0");
     check(hit && sameRect(hit->rect, {80, 608, 300, 169}), "A card at rest is 300x169 at 1080p");
     const Node &base = rest.scene.nodes[0];
-    check(base.kind == Node::Kind::Rectangle && base.radius == 12 &&
+    check(base.kind == Node::Kind::Rectangle && base.radius == 18 &&
               sameColor(base.color, kit::color::surface2) && base.ring.outer == 0 &&
               base.shadow.color.a == 0 && base.group.identity(),
           "An unfocused card has no ring, shadow or scale");
@@ -306,11 +306,11 @@ void cards() {
     const Node &focused = lifted.scene.nodes[0];
     check(near(focused.group.sx, 1.1f, 1e-5f) && near(focused.group.sy, 1.1f, 1e-5f) &&
               sameRect(focused.group.apply(focused.rect), {65, 599.55f, 330, 185.9f}) &&
-              near(focused.ring.outer, 3) && sameColor(focused.ring.color, kit::rgb(0xF1EEF4)) &&
-              focused.shadow.dy == 22 && focused.shadow.blur == 56 &&
-              near(focused.shadow.color.a, .62f) &&
+              near(focused.ring.outer, 4) && sameColor(focused.ring.color, kit::rgb(0xFFFFFF)) &&
+              focused.shadow.dy == 0 && near(focused.shadow.blur, 56 * .6f) && near(focused.shadow.spread, 6) &&
+              sameColor(focused.shadow.color, kit::alpha::halo) &&
               sameRect(hitFor(lifted.scene, "card:0")->rect, {65, 599.55f, 330, 185.9f}),
-          "A focused card scales 1.1 about its centre and gains the ring and shadow");
+          "A focused card scales 1.1 about its centre and gains the white ring and the accent's halo");
 
     Fixture after;
     kit::card(after.paint(), poster);
@@ -355,10 +355,10 @@ void circlesAndTiles() {
     app.color = kit::rgb(0xE50914);
     kit::appCircle(circle.paint(), app);
     const Node &disc = circle.scene.nodes[0];
-    check(sameRect(disc.rect, {80, 860, 112, 112}) && disc.radius == 56 &&
+    check(sameRect(disc.rect, {80, 860, 112, 112}) && near(disc.radius, 112 * kit::radius::appShare) &&
               disc.gradient.stops == 3 && disc.gradient.angle == 145 && disc.gradient.at[2] == 1 &&
               !textAt(circle.scene, "Netflix") && circle.scene.nodes.size() == 2,
-          "An app circle is a 112 px disc with a 145 degree gradient and no name at rest");
+          "An app icon is a 112 px rounded square with a 145 degree gradient and no name at rest");
     Fixture named;
     app.focus = 1;
     kit::appCircle(named.paint(), app);
@@ -385,7 +385,8 @@ void circlesAndTiles() {
     app.image = "app:netflix";
     kit::appCircle(art.paint(), app);
     check(art.scene.nodes[0].backing && sameRect(art.scene.nodes[0].rect, {81.5f, 861.5f, 109, 109}) &&
-              art.scene.nodes[0].radius == 54.5f && art.scene.nodes[1].kind == Node::Kind::Image &&
+              near(art.scene.nodes[0].radius, 112 * kit::radius::appShare - 1.5f) &&
+              art.scene.nodes[1].kind == Node::Kind::Image &&
               art.scene.nodes[1].value == "app:netflix" &&
               sameRect(art.scene.nodes[1].rect, {80, 860, 112, 112}),
           "An app circle's fill is a backing that stops short of its picture's edge");
@@ -458,7 +459,13 @@ void barAndHero() {
               sameRect(hitFor(bar.scene, "nav:settings")->rect, kit::metrics::home::gear) &&
               sameRect(hitFor(bar.scene, "nav:avatar")->rect, kit::metrics::home::avatar),
           "The top bar offers the avatar, each tab and the settings button");
-    const Node *pill = &bar.scene.nodes[0];
+    // The glass capsule comes first: with no wallpaper, its deep fill and its lit edge.
+    const size_t kGlass = 2;
+    check(sameRect(bar.scene.nodes[0].rect, {64, 52, 1792, 88}) && near(bar.scene.nodes[0].radius, 44) &&
+              sameColor(bar.scene.nodes[0].color, kit::alpha::glassFill) &&
+              sameColor(bar.scene.nodes[1].ring.color, kit::alpha::glassRim),
+          "The top bar sits on one glass capsule");
+    const Node *pill = &bar.scene.nodes[kGlass];
     check(sameRect(pill->rect, {tabs[0].x, 60, tabs[0].w, 72}) && pill->radius == 36 &&
               sameColor(pill->color, kit::color::pillRest),
           "The pill rests on the selected tab in the opaque rest colour");
@@ -472,11 +479,11 @@ void barAndHero() {
     top.pillHot = 1;
     top.avatarFocus = 1;
     kit::topBar(hot.paint(), top);
-    check(sameColor(hot.scene.nodes[0].color, kit::color::focusFill) &&
+    check(sameColor(hot.scene.nodes[kGlass].color, kit::color::focusFill) &&
               sameColor(textAt(hot.scene, "Home")->color, kit::color::onFocus) &&
               sameColor(textAt(hot.scene, "Apps")->color, kit::color::onSurface2),
           "With focus on the bar the pill turns light and the selected tab dark");
-    check(near(hot.scene.nodes[1].group.sx, 1.12f, 1e-5f), "A focused round button grows 12%");
+    check(near(hot.scene.nodes[kGlass + 1].group.sx, 1.12f, 1e-5f), "A focused round button grows 12%");
     Fixture gone;
     top.pillAlpha = 0;
     kit::topBar(gone.paint(), top);
@@ -592,7 +599,7 @@ void statsAndSettings() {
     card.bar = .5f;
     kit::statCard(stat.paint(), card);
     check(sameRect(stat.scene.nodes[0].rect, kit::metrics::live::stat2) &&
-              stat.scene.nodes[0].radius == 20 && near(stat.scene.nodes[0].ring.inner, 1) &&
+              stat.scene.nodes[0].radius == 26 && near(stat.scene.nodes[0].ring.inner, 1) &&
               sameRect(textAt(stat.scene, "1.7")->rect, {554, 412, 366, 72}) &&
               sameRect(textAt(stat.scene, "Swap off")->rect, kit::metrics::live::caption) &&
               textAt(stat.scene, "of 2.9 GB") && textAt(stat.scene, "Memory"),
@@ -642,7 +649,7 @@ void statsAndSettings() {
     setting.value = "Cinema";
     kit::settingsRow(row.paint(), setting);
     check(sameRect(row.scene.nodes[0].rect, kit::metrics::settings::row2) &&
-              sameColor(row.scene.nodes[0].color, kit::color::surface1) &&
+              sameColor(row.scene.nodes[0].color, kit::alpha::frost) &&
               shapeAt(row.scene, {98, 388 + 18, 48, 48}) &&
               sameRect(textAt(row.scene, "Picture mode")->rect, {166, 410, 420, 40}) &&
               textAt(row.scene, "Cinema")->align == Node::Align::Right &&
@@ -681,7 +688,7 @@ void statsAndSettings() {
     detail.chips = {"Cinema", "Game"};
     kit::detailPanel(panel.paint(), detail);
     check(sameRect(panel.scene.nodes[0].rect, kit::metrics::settings::detailPanel) &&
-              panel.scene.nodes[0].radius == 28 &&
+              panel.scene.nodes[0].radius == 36 &&
               shapeAt(panel.scene, kit::metrics::settings::panelIcon) &&
               sameRect(textAt(panel.scene, "Picture mode")->rect,
                        kit::metrics::settings::panelTitle) &&

@@ -359,14 +359,16 @@ class QuickScreen final : public ScreenView {
         if (host.cameFrom() == "home" && !host.view().home.tabs.empty())
             drawHome(paint, Frame{host.view(), motion, host.nowMs()});
         else
-            kit::ambientWall(paint, 1, host.view().home.art.wallTint);
+            drawPageBackdrop(paint, host.view(), host.nowMs());
         kit::veil(paint, .62f * open); // the one dim scrim over the page
         scene.hits.push_back({{0, 0, kPanelX, kit::canvas::height}, "quick:close"});
 
         scene.pushTransform(Transform::translate(slide, 0));
-        Node &panel = scene.shape({kPanelX, 0, kPanelW, kit::canvas::height}, kit::color::surface1);
-        panel.corners = {kit::radius::xl, 0, 0, kit::radius::xl};
-        panel.ring = {1, 0, kit::alpha::outline};
+        // Horizon: a floating sheet of glass, inset from the screen's edges.
+        kit::glass(paint,
+                   {kPanelX + kit::space::x16, kit::space::x16, kPanelW - 2 * kit::space::x16,
+                    kit::canvas::height - 2 * kit::space::x16},
+                   kit::radius::xl);
         scene.hits.push_back({{kPanelX, 0, kPanelW, kit::canvas::height}, "quick:panel"});
         paint.glyphs.text(scene, {kPanelX + kPad, 56, kRowW, kit::type::headline.line}, title(),
                           kit::type::headline, kit::color::onSurface);
@@ -823,7 +825,7 @@ class QuickScreen final : public ScreenView {
             // A group's name, quiet and set low in its row, close to the rows it heads.
             const kit::TypeStyle &type = kit::type::labelM;
             paint.glyphs.text(scene, {rest.x + 8, rest.y + rest.h - type.line - 6 + static_cast<float>(20 * hidden), rest.w - 16, type.line},
-                              row.title, type, kit::focus::withAlpha(kit::color::accent, static_cast<float>(1 - hidden)));
+                              row.title, type, kit::focus::withAlpha(kit::theme::accent(), static_cast<float>(1 - hidden)));
             return;
         }
         bool dim = rowDim(row);
@@ -888,7 +890,7 @@ class QuickScreen final : public ScreenView {
                         layout::barH / 2);
             if (amount > 0) {
                 Node &fill = scene.shape({track.x, track.y, track.w * amount, track.h},
-                                         kit::focus::inkAt(kit::color::accent, kit::color::onAccent, item.focus));
+                                         kit::focus::inkAt(kit::theme::accent(), kit::color::onAccent, item.focus));
                 float end = amount >= .999f ? layout::barH / 2 : 0;
                 fill.corners = {layout::barH / 2, end, end, layout::barH / 2};
             }

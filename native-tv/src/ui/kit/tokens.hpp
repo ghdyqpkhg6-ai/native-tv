@@ -31,27 +31,35 @@ constexpr float safeX = 80;
 constexpr float safeY = 48;
 } // namespace canvas
 namespace color {
-constexpr Color ink = rgb(0x0C0B0E);
-constexpr Color surface1 = rgb(0x16151A);
-constexpr Color surface2 = rgb(0x201F26);
-constexpr Color surface3 = rgb(0x2C2B34);
-constexpr Color onSurface = rgb(0xF1EEF4);
-constexpr Color onSurface2 = rgb(0xB9B4C2);
-constexpr Color onSurface3 = rgb(0x8A8495);
-constexpr Color accent = rgb(0xA8C7FA);
-constexpr Color onAccent = rgb(0x062E6F);
-constexpr Color focusFill = rgb(0xF1EEF4);
-constexpr Color onFocus = rgb(0x131118);
-constexpr Color warn = rgb(0xFFB784);
-constexpr Color bad = rgb(0xFF8A80);
-constexpr Color pillRest = rgb(0x2E2C35);
+constexpr Color ink = rgb(0x0A0E1E);
+constexpr Color surface1 = rgb(0x121828);
+constexpr Color surface2 = rgb(0x1A2134);
+constexpr Color surface3 = rgb(0x262E45);
+constexpr Color onSurface = rgb(0xF4F6FF);
+constexpr Color onSurface2 = rgb(0xB8BED3);
+constexpr Color onSurface3 = rgb(0x8790A8);
+constexpr Color accent = rgb(0x78AAFF);
+constexpr Color onAccent = rgb(0x04224F);
+constexpr Color focusFill = rgb(0xF4F6FF);
+constexpr Color onFocus = rgb(0x0A0E1E);
+constexpr Color warn = rgb(0xFFB86B);
+constexpr Color bad = rgb(0xFF7A85);
+constexpr Color pillRest = rgb(0x232A40);
 } // namespace color
 // Colours that carry an alpha.
 namespace alpha {
-constexpr Color outline = rgb(0xF1EEF4, 0.12f);
-constexpr Color outlineStrong = rgb(0xF1EEF4, 0.24f);
-constexpr Color accentDim = rgb(0xA8C7FA, 0.16f);
-constexpr Color scrimStrong = rgb(0x0C0B0E, 0.86f);
+constexpr Color outline = rgb(0xFFFFFF, 0.14f);
+constexpr Color outlineStrong = rgb(0xFFFFFF, 0.26f);
+constexpr Color accentDim = rgb(0x78AAFF, 0.18f);
+constexpr Color scrimStrong = rgb(0x0A0E1E, 0.86f);
+constexpr Color glassTint = rgb(0x0A0E1E, 0.42f);
+constexpr Color glassFill = rgb(0x0A0E1E, 0.78f);
+constexpr Color glassSheen = rgb(0xFFFFFF, 0.08f);
+constexpr Color glassRim = rgb(0xFFFFFF, 0.16f);
+constexpr Color pageVeil = rgb(0x0A0E1E, 0.58f);
+constexpr Color halo = rgb(0x78AAFF, 0.6f);
+constexpr Color frost = rgb(0xFFFFFF, 0.08f);
+constexpr Color frostStrong = rgb(0xFFFFFF, 0.14f);
 } // namespace alpha
 namespace type {
 constexpr const char *family = "Google Sans Flex";
@@ -89,16 +97,17 @@ constexpr float x48 = 48;
 constexpr float x64 = 64;
 } // namespace space
 namespace radius {
-constexpr float sm = 8;
-constexpr float md = 12;
-constexpr float lg = 20;
-constexpr float xl = 28;
+constexpr float sm = 10;
+constexpr float md = 18;
+constexpr float lg = 26;
+constexpr float xl = 36;
 constexpr float pill = 999;
-constexpr float key = 18;
+constexpr float key = 20;
+constexpr float appShare = 0.27f;
 } // namespace radius
 namespace elevation {
-constexpr float focusRingWidth = 3;
-constexpr Color focusRingColor = rgb(0xF1EEF4);
+constexpr float focusRingWidth = 4;
+constexpr Color focusRingColor = rgb(0xFFFFFF);
 constexpr ShadowRecipe focusShadow = {22, 56, 0.62f};
 constexpr ShadowRecipe raised = {14, 36, 0.5f};
 } // namespace elevation

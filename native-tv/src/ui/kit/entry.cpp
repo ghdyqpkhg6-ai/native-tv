@@ -77,7 +77,7 @@ void textField(Paint paint, const TextField &field) {
         caretX = left + shift + before + 2;
     }
     if (field.caret > .002f)
-        scene.shape({caretX, caretY, caretWidth, caretHeight}, focus::withAlpha(color::accent, field.caret));
+        scene.shape({caretX, caretY, caretWidth, caretHeight}, focus::withAlpha(theme::accent(), field.caret));
     scene.popClip();
     if (!field.id.empty())
         scene.hits.push_back({box, field.id});
@@ -95,7 +95,7 @@ void stepDots(Paint paint, const StepDots &dots) {
         bool latest = dots.on[i] > .5f && (i + 1 == dots.on.size() || dots.on[i + 1] <= .5f);
         float width = side + (latest ? 20.0f : 0.0f) * focus::clamp01(dots.on[i]);
         scene.shape({x, y, width, side},
-                    focus::mix(color::surface3, color::accent, focus::clamp01(dots.on[i])), side / 2);
+                    focus::mix(color::surface3, theme::accent(), focus::clamp01(dots.on[i])), side / 2);
         x += width + gap;
     }
 }
@@ -113,7 +113,7 @@ bool qrTile(Paint paint, const QrTile &tile) {
         scene.image(layout.image, layout.value);
     if (tile.sweep >= 0 && tile.sweepAlpha > .002f) {
         float y = tile.rest.y + tile.sweep * (tile.rest.h - 3);
-        scene.shape({tile.rest.x, y, tile.rest.w, 3}, focus::withAlpha(color::accent, tile.sweepAlpha));
+        scene.shape({tile.rest.x, y, tile.rest.w, 3}, focus::withAlpha(theme::accent(), tile.sweepAlpha));
     }
     return layout.fits;
 }

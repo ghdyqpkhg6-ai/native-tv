@@ -139,7 +139,7 @@ class YouTubeScreen final : public ScreenView {
         } else if (status_["pending"].isObject()) {
             const Json pending = status_["pending"];
             line(msg("tv.yt.step", "On your phone or computer, go to"), kit::type::bodyL, kit::color::onSurface2);
-            line("google.com/device", kit::type::headline, kit::color::accent);
+            line("google.com/device", kit::type::headline, kit::theme::accent());
             line(msg("tv.yt.enter", "and enter this code:"), kit::type::bodyL, kit::color::onSurface2);
             line(pending["code"].string(), kit::type::numeral, kit::color::onSurface);
             const int minutes = static_cast<int>(std::ceil(pending["expiresInMs"].number() / 60000));

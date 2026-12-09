@@ -559,6 +559,14 @@ void Application::homeVideoTick() {
 void Application::buildFrame() {
     scene_.reset();
     scene_.background = {0, 0, 0, 1}; // a screen that leaves it alone is opaque, never see-through
+    // Fork (Horizon): glass shows the blurred copy of the still wallpaper on show; a live
+    // wallpaper plays on the video plane, which glass cannot see.
+    {
+        const HomeState &home = state_.home;
+        const std::string &shown = home.wallpaperShown.empty() ? home.wallpaperTarget : home.wallpaperShown;
+        kit::theme::current().glass =
+            home::liveWallpaper(state_.catalogue).valid() ? std::string() : kit::theme::glassOf(shown);
+    }
     kit::setMotionLevel(motionLevel());
     kit::Paint paint{scene_, *glyphs_};
     Scene &scene = scene_;
@@ -575,10 +583,8 @@ void Application::buildFrame() {
     if (screen_) {
         scene.background = kit::color::ink;
         const bool ownWall = screen_->paintsWall();
-        if (!ownWall) {
-            kit::ambientWall(paint, 1, state_.home.art.wallTint);
-            kit::aurora(paint, now_ / 1000.0, .8f, state_.home.art.wallTint);
-        }
+        if (!ownWall)
+            drawPageBackdrop(paint, state_, static_cast<double>(now_));
         // The page rises the last few pixels as it comes in from the ink (playPageEnter).
         const float rise = ownWall ? 0 : 22 * static_cast<float>(motion_.value("pagein"));
         if (rise > .05f)

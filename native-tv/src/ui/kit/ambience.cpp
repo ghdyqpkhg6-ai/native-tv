@@ -1,4 +1,5 @@
 #include "ui/kit/ambience.hpp"
+#include "ui/kit/theme.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -147,5 +148,21 @@ Transform wallpaperDrift(double seconds, float stackY) {
     const float dy = reachY * wave(seconds, full ? 53 : 67, .6) + depth;
     return Transform::scaleAbout(canvas::width / 2, canvas::height / 2, scale, scale, dx, dy);
 }
+namespace theme {
+Theme &current() {
+    static Theme theme;
+    return theme;
+}
+std::string glassOf(const std::string &asset) {
+    if (asset.compare(0, 11, "wallpaper:g") != 0)
+        return "";
+    const size_t at = asset.find('@');
+    std::string name = asset.substr(0, at), revision = at == std::string::npos ? "" : asset.substr(at);
+    const size_t dash = name.find('-');
+    if (dash != std::string::npos)
+        name.erase(dash);
+    return name + "-blur" + revision;
+}
+} // namespace theme
 } // namespace kit
 } // namespace nativetv
