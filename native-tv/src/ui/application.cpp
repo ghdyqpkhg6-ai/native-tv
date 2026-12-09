@@ -557,42 +557,6 @@ void Application::homeVideoTick() {
     videoAskedAt_ = now_;
 }
 void Application::buildFrame() {
-    // Fork: Home's style (Home settings > Appearance), a choice still being saved already counts.
-    // Home's rows depend on it (Ribbon keeps only the apps), so a change rebuilds them.
-    // A style being previewed in Home settings > Appearance stands in for the chosen one.
-    const std::string previewed = home::previewStyle();
-    const home::Style style = home::styleOf(
-        previewed.empty() ? optimistic_.text("layout.style", state_.catalogue["layout"]["style"].string()) : previewed);
-    // Fork: the app bar and its options (home_layout.hpp), likewise; a change lays Home out again.
-    Json barLayout = Json::object();
-    const Json shownLayout = state_.catalogue["layout"];
-    for (const char *key : {"appBar", "barSize", "barSpacing", "barOpacity", "barGlow", "barAccent", "barPosition",
-                            "barSpeed", "barHide"})
-        barLayout.set(key, Json::text(optimistic_.text(std::string("layout.") + key, shownLayout[key].string())));
-    for (const char *key : {"barNames", "barFade"})
-        barLayout.set(key, Json::flag(optimistic_.flag(std::string("layout.") + key, shownLayout[key].boolean(true))));
-    home::BarConfig barConfig = home::barConfigOf(barLayout);
-    // Fork: Ambient's dock is the app bar in the owner's style, Aurora Glass when none is chosen (the
-    // Glass Pill Tabs' categories need a row Ambient leaves out), and on "auto" it fades away after
-    // eight seconds without a key, leaving the wallpaper and the clock.
-    if (style == home::Style::Ambient) {
-        if (barConfig.design == home::Bar::Off || barConfig.design == home::Bar::Pills)
-            barConfig.design = home::Bar::Aurora;
-        if (barLayout["barHide"].string() == "auto" || barLayout["barHide"].string().empty())
-            barConfig.hideMs = 8000;
-    } else if (style >= home::Style::Spotlight) {
-        // The other layouts of home_styles.cpp lay the apps out themselves: an app bar chosen for
-        // the others (its geometry, the Glass Pill Tabs' row of categories) stays out of them.
-        barConfig.design = home::Bar::Off;
-        barConfig.hideMs = 0;
-    }
-    const bool barChanged = barConfig != home::bar();
-    if (barChanged)
-        home::setBar(barConfig);
-    if (style != home::style() || barChanged) {
-        home::setStyle(style);
-        rebuildHome();
-    }
     scene_.reset();
     scene_.background = {0, 0, 0, 1}; // a screen that leaves it alone is opaque, never see-through
     kit::setMotionLevel(motionLevel());

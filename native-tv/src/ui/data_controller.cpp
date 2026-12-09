@@ -4,69 +4,6 @@
 #include <algorithm>
 
 namespace nativetv {
-namespace {
-// Fork: the Glass Pill Tabs' categories, from what the TV really has: all the apps, each kind of
-// app the TV has (in the owner's order of kinds) and its inputs when it has some. The apps row shows
-// the selected one's apps. Settings is the top bar's gear, not a category.
-void pillTabsOf(HomeState &home, const Json &catalogue, const Json &discover, const Json &guide) {
-    CardRow all;
-    for (const CardRow &row : home.rows)
-        if (home::isApps(row))
-            all = row;
-    if (all.cards.empty())
-        all = appsRow(catalogue, guide, false);
-    struct Category {
-        std::string key, label;
-    };
-    std::vector<Category> categories = {{"all", "Apps"}};
-    for (const Json &kind : catalogue["kinds"].items()) {
-        const std::string key = kind["key"].string();
-        const bool used = std::any_of(all.cards.begin(), all.cards.end(),
-                                      [&key](const Card &card) { return kindOf(card) == key; });
-        if (used && key != "other")
-            categories.push_back({key, kind["label"].string(key)});
-    }
-    std::vector<Card> inputs;
-    for (const CardRow &row : homeRows("inputs", catalogue, discover, guide))
-        inputs.insert(inputs.end(), row.cards.begin(), row.cards.end());
-    if (!inputs.empty())
-        categories.push_back({"inputs", "Inputs"});
-    home.pillTab = std::min(home.pillTab, categories.size() - 1);
-    for (size_t i = 0; i < categories.size(); ++i)
-        if (categories[i].key == home.pillTabKey)
-            home.pillTab = i;
-    CardRow tabs;
-    tabs.key = "tabs";
-    tabs.title = "Categories";
-    for (const Category &category : categories) {
-        Card card;
-        card.id = "tab:" + category.key;
-        card.kind = "tab";
-        card.title = category.label;
-        tabs.cards.push_back(card);
-    }
-    const std::string selected = categories[home.pillTab].key;
-    CardRow apps = all;
-    if (selected == "inputs") {
-        apps.cards = inputs;
-    } else if (selected != "all") {
-        apps.cards.clear();
-        for (const Card &card : all.cards)
-            if (kindOf(card) == selected)
-                apps.cards.push_back(card);
-    }
-    std::vector<CardRow> rows;
-    for (const CardRow &row : home.rows)
-        if (home::videoRow(row))
-            rows.push_back(row); // the videos stand above the categories
-    rows.push_back(tabs);
-    rows.push_back(apps);
-    home.rows = rows;
-}
-} // namespace
-void Application::pillTabs(HomeState &home) {
-    pillTabsOf(home, state_.catalogue, state_.discover, state_.guide);
-}
 void Application::rebuildHome() {
     // The cards being moved are the person's own order until it is saved.
     if (state_.home.editing)
@@ -78,31 +15,6 @@ void Application::rebuildHome() {
     if (home.row < home.rows.size() && home.column < home.rows[home.row].cards.size())
         oldId = home.rows[home.row].cards[home.column].id;
     home.rows = homeRows(home.tabs[home.tab].key, state_.catalogue, state_.discover, state_.guide);
-    // Fork: the Ribbon style's Home, and an app bar's, is its apps and one row of videos above
-    // them (home_layout.hpp): the subscriptions when an account is signed in, else trending.
-    if (home::strip() && home.tabs[home.tab].key == "home") {
-        const bool subs = std::any_of(home.rows.begin(), home.rows.end(),
-                                      [](const CardRow &row) { return row.key == "subs" && !row.cards.empty(); });
-        home.rows.erase(std::remove_if(home.rows.begin(), home.rows.end(),
-                                       [subs](const CardRow &row) {
-                                           if (home::isApps(row))
-                                               return false;
-                                           if (!home::videoRow(row) || row.cards.empty())
-                                               return true;
-                                           return subs && row.key != "subs";
-                                       }),
-                        home.rows.end());
-        // The videos above the apps, whatever the owner's order of Home's rows.
-        std::stable_partition(home.rows.begin(), home.rows.end(),
-                              [](const CardRow &row) { return home::videoRow(row); });
-        if (home::bar().design == home::Bar::Pills)
-            pillTabs(home);
-    }
-    // Fork: Ambient, Spotlight, Dashboard Tiles and Minimal Type show the apps alone.
-    if (home::appsOnly() && home.tabs[home.tab].key == "home")
-        home.rows.erase(std::remove_if(home.rows.begin(), home.rows.end(),
-                                       [](const CardRow &row) { return !home::isApps(row); }),
-                        home.rows.end());
     home.arranging = false; // the rows are the server's again
     home.grid = home.tabs[home.tab].key == "apps" &&
                 state_.catalogue["layout"]["sort"]["app"].string() != "kind";

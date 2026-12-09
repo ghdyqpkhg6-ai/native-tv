@@ -130,15 +130,8 @@ kit::Hero heroOf(const Frame &frame) {
     return hero;
 }
 
-kit::PanelLook panelLook() {
-    return home::style() == home::Style::Glass    ? kit::PanelLook::Glass
-           : home::style() == home::Style::Ribbon ? kit::PanelLook::Ribbon
-                                                  : kit::PanelLook::Classic;
-}
-
 } // namespace
 
-// Fork: for home_styles.cpp, which draws the layouts after Ribbon from the same state.
 kit::Hero homeHeroOf(const Frame &frame) {
     return heroOf(frame);
 }
@@ -147,6 +140,14 @@ Color homeAppColor(const Card &card) {
 }
 std::string homeClockText(const ViewState &state) {
     return clockText(state);
+}
+// "Sunday 30 November", for the screen saver's clock.
+std::string homeDateText(const ViewState &state) {
+    static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char *const months[] = {"January", "February", "March",     "April",   "May",      "June",
+                                         "July",    "August",   "September", "October", "November", "December"};
+    const int day = ((state.weekday % 7) + 7) % 7, month = ((state.month % 12) + 12) % 12;
+    return std::string(days[day]) + " " + std::to_string(state.day) + " " + months[month];
 }
 
 // pageTab: the bar's tab a registered screen belongs to; -1 keeps the pill off every tab. Home
@@ -197,11 +198,7 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
     const bool namedApps = home.tabs[home.tab].key == "apps";
     for (size_t ri = 0; ri < home.rows.size(); ++ri) {
         const CardRow &row = home.rows[ri];
-        // Fork: the app bar draws its own rows (home_bar.cpp); a strip's videos stand above it.
-        if (home::barRow(row, namedApps) || row.key == "tabs")
-            continue;
-        const float shift = home::videoRow(row) && home::strip() ? home::videoRowShift(ri) : 0;
-        float labelY = kit::geometry::rowLabelY(static_cast<int>(ri)) + stack + shift;
+        float labelY = kit::geometry::rowLabelY(static_cast<int>(ri)) + stack;
         // Rows well above the bar or below the screen are not drawn at all.
         if (labelY > kit::canvas::height + 40 || labelY + 260 < 100)
             continue;
@@ -226,25 +223,6 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
             slab.shadow = {0, kit::elevation::raised.dy, kit::elevation::raised.blur, 0,
                            {0, 0, 0, .5f}};
         }
-        const bool tiled = home::tiles(row, namedApps);
-        const bool ribbon = tiled && home::style() == home::Style::Ribbon;
-        if (tiled && !row.cards.empty()) {
-            // Fork: the tray the style lays under its tiles (kit::appTray), as wide as the row shows.
-            const Rect first = home::item(row, ri, 0, namedApps);
-            const float enterAlpha = enterOf(motion, home::id("ER", ri)).alpha;
-            if (ribbon) {
-                kit::appTray(paint, {0, first.y, kit::canvas::width, first.h},
-                             kit::PanelLook::Ribbon, enterAlpha);
-            } else {
-                const Rect last = home::item(row, ri, row.cards.size() - 1, namedApps);
-                const float right = std::min(kit::canvas::width - kit::canvas::safeX / 2,
-                                             last.x + last.w + 18 + static_cast<float>(motion.value(home::id("rx", ri))));
-                const float dim = static_cast<float>(motion.value(home::id("rd", ri)));
-                kit::appTray(paint, {first.x - 18, first.y + stack - 18, std::max(right, first.x + 600) - first.x + 18,
-                                     first.h + 36},
-                             panelLook(), enterAlpha * (1 - .5f * dim));
-            }
-        }
         kit::Row label;
         label.index = static_cast<int>(ri);
         label.label = home.editing && ri == home.row && home::isApps(row) ? "Moving apps" : row.title;
@@ -253,9 +231,8 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
         // The next row's name is not shown cut by the screen's edge: it fades in as it rises.
         label.enter.alpha *=
             kit::focus::clamp01((kit::canvas::height - 40 - labelY) / 48);
-        paint.scene.pushTransform(Transform::translate(0, stack + shift));
-        if (!ribbon) // the Ribbon's focused tile carries its own name
-            kit::row(paint, label);
+        paint.scene.pushTransform(Transform::translate(0, stack));
+        kit::row(paint, label);
         paint.scene.popTransform();
         const float scroll = static_cast<float>(motion.value(home::id("rx", ri)));
         for (size_t ci = 0; ci < row.cards.size(); ++ci) {
@@ -268,24 +245,7 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
             std::string id = home::hit(ri, ci);
             float focus = static_cast<float>(motion.value(home::id("f", ri, ci)));
             kit::Enter enter = enterOf(motion, home::id("EC", ri, ci));
-            if (tiled) {
-                kit::AppPanel panel;
-                panel.rest = rest;
-                panel.id = id;
-                panel.name = card.title;
-                panel.showName = appNames || ribbon;
-                panel.icon = card.id == "lg-home" ? "home" : "apps";
-                panel.image = card.image;
-                panel.color = appColor(card);
-                panel.look = panelLook();
-                panel.focus = focus;
-                panel.enter = enter;
-                if (card.hidden)
-                    panel.enter.alpha *= .4f;
-                if (home.arranging && ri != home.row)
-                    panel.enter.alpha *= .55f;
-                kit::appPanel(paint, panel);
-            } else if (row.key == "app") {
+            if (row.key == "app") {
                 kit::AppCircle circle;
                 circle.rest = rest;
                 circle.id = id;
@@ -433,56 +393,20 @@ void drawHome(kit::Paint paint, const Frame &frame) {
     const bool apps = home.tabs[home.tab].key == "apps";
     const double seconds = frame.nowMs / 1000.0;
     const float stack = static_cast<float>(motion.value("sy"));
-    const home::Style style = home::style();
-    const bool hasWallpaper = !home.wallpaperShown.empty() || !home.wallpaperTarget.empty();
     float wall = static_cast<float>(motion.value("wall"));
     // Fork: a live wallpaper plays on the TV's video plane under the window (home_layout.hpp,
     // daemon/home_video_player.hpp): the background is left see-through and no backdrop is drawn.
     const Json live = home::liveWallpaper(state.catalogue);
-    // Fork: the layouts home_styles.cpp draws lay their own light over the wallpaper; without one,
-    // Home's soft wall and aurora stand in for it.
-    const bool styledPage = home::styled() && !apps;
     if (live.valid()) {
         scene.background = {0, 0, 0, 0};
-    } else if (styledPage) {
-        wallpaper(scene, home, kit::wallpaperDrift(seconds, stack));
-        if (!hasWallpaper) {
-            kit::ambientWall(paint, 1, home.art.wallTint);
-            if (style != home::Style::Minimal)
-                kit::aurora(paint, seconds, 1, home.art.wallTint, stack);
-        }
-    } else if (style == home::Style::Classic) {
-        kit::classicWall(paint, home.art.wallTint);
     } else {
-        if (style == home::Style::Glass && !hasWallpaper)
-            kit::glassWall(paint);
         wallpaper(scene, home, kit::wallpaperDrift(seconds, stack));
-        if (style != home::Style::Ribbon || !hasWallpaper)
-            kit::ambientWall(paint, (1 - wall) * (style == home::Style::Glass ? .5f : 1), home.art.wallTint);
+        kit::ambientWall(paint, 1 - wall, home.art.wallTint);
         // The aurora lives on the wall and the wallpaper, under any art: a film's picture covers it.
-        if (style != home::Style::Ribbon)
-            kit::aurora(paint, seconds, 1 - wall, home.art.wallTint, stack);
+        kit::aurora(paint, seconds, 1 - wall, home.art.wallTint, stack);
         kit::motes(paint, seconds, 1 - wall);
     }
-    if (styledPage) {
-        drawStyledHome(paint, frame);
-        if (home.rows.empty())
-            paint.glyphs.text(scene, {kit::canvas::safeX, 800, 1600, kit::type::body.line},
-                              state.catalogue.valid() ? "No apps to show. Open Settings to arrange Home."
-                                                      : "Loading Home…",
-                              kit::type::body, kit::color::onSurface2);
-    } else if (!apps && (style == home::Style::Ribbon || home::barMode())) {
-        // Fork: an app bar (home_bar.cpp), or the Ribbon style's strip.
-        // The bar first: its shade lies under the videos above it too.
-        if (home::barMode())
-            drawAppBar(paint, frame);
-        rows(paint, frame);
-        if (home.rows.empty())
-            paint.glyphs.text(scene, {kit::canvas::safeX, 800, 1600, kit::type::body.line},
-                              state.catalogue.valid() ? "No apps to show. Open Settings to arrange Home."
-                                                      : "Loading Home…",
-                              kit::type::body, kit::color::onSurface2);
-    } else if (apps) {
+    if (apps) {
         kit::Hero none = heroOf(frame);
         none.wallAlpha = wall;
         kit::heroWall(paint, none);
@@ -533,16 +457,7 @@ void drawHome(kit::Paint paint, const Frame &frame) {
         hide.focus = static_cast<float>(motion.value("f:eh"));
         kit::pillButton(paint, hide);
     }
-    // Fork: Ambient's top bar fades away with its dock, leaving the wallpaper and the clock.
-    const float barShown = styledPage && style == home::Style::Ambient
-                               ? 1 - std::min(1.0f, std::max(0.0f, static_cast<float>(motion.value("bar:hide"))))
-                               : 1;
-    if (barShown < 1)
-        scene.pushOpacity(barShown);
-    if (barShown > .002f)
-        drawTopBar(paint, frame, static_cast<int>(home.tab));
-    if (barShown < 1)
-        scene.popOpacity();
+    drawTopBar(paint, frame, static_cast<int>(home.tab));
     // The video's credit, which its artist's terms ask for, under the clock.
     if (live.valid() && !live["credit"].string().empty())
         paint.glyphs.text(scene, {960, 100, 960 - kit::canvas::safeX, kit::type::labelS.line},

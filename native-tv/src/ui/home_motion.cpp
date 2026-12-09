@@ -60,12 +60,6 @@ size_t rowIndex(const std::vector<CardRow> &rows, const char *key) {
 size_t defaultRow(const HomeState &home) {
     if (home.tabs.empty() || home.tabs[home.tab].key != "home")
         return 0;
-    // Fork: an app bar, or the Ribbon, opens on its apps, under the Glass Pill Tabs' categories
-    // and the videos.
-    if (home::strip() || home::appsOnly()) {
-        const size_t apps = rowIndex(home.rows, "app");
-        return apps < home.rows.size() ? apps : 0;
-    }
     size_t trending = rowIndex(home.rows, "trending");
     return trending < home.rows.size() ? trending : 0;
 }
@@ -309,13 +303,11 @@ void Application::homeFocus(bool jump) {
     auto &home = state_.home;
     if (home.tabs.empty())
         return;
-    // Fork: under an app bar, focus moves at the bar's chosen speed (Instant sets it at once).
-    const int focusMs = home::barMode() ? home::bar().focusMs : ms::focus;
     auto glide = [&](const std::string &name, double to) {
-        if (jump || focusMs <= 0)
+        if (jump)
             motion_.set(name, to);
         else
-            motion_.tween(name, to, focusMs, easing(ease::out));
+            motion_.tween(name, to, ms::focus, easing(ease::out));
     };
     std::string now;
     if (home.navigation) {
@@ -350,16 +342,10 @@ void Application::homeFocus(bool jump) {
         } else {
             std::string name = home::id("rx", home.row);
             bool named = home.tabs[home.tab].key == "apps";
-            float styledTarget = 0;
-            double target = row.key == "tabs" ? 0
-                            : home::barRow(row, named)
-                                ? home::barScrollTarget(row, home.column)
-                            : !named && home::styledScroll(row, home.column, styledTarget)
-                                ? styledTarget
-                                : kit::geometry::rowScrollTarget(
-                                      static_cast<int>(home.column), static_cast<int>(row.cards.size()),
-                                      home::itemWidth(row, named), home::itemGap(row, named));
-            if (jump || (home::barMode() && home::bar().focusMs <= 0))
+            double target = kit::geometry::rowScrollTarget(
+                static_cast<int>(home.column), static_cast<int>(row.cards.size()),
+                home::itemWidth(row, named), home::itemGap(row, named));
+            if (jump)
                 motion_.set(name, target);
             else
                 motion_.spring(name, target, springParams(kit::motion::spring::row));
@@ -367,12 +353,9 @@ void Application::homeFocus(bool jump) {
     }
     // The apps row and the top picks share the hero's screen; the stack rises from the picks on.
     const bool kindRows = home.tabs[home.tab].key == "apps" && !grid;
-    float styledStack = 0;
-    const bool styledRows = !kindRows && !grid && home::styledStack(home.row, home.rows.size(), styledStack);
     double stack = home.navigation || grid ? 0
-                   : kindRows   ? home::kindStackTarget(home.row, home.rows.size())
-                   : styledRows ? styledStack
-                                : kit::geometry::stackTarget(static_cast<int>(home.row) -
+                   : kindRows ? home::kindStackTarget(home.row, home.rows.size())
+                              : kit::geometry::stackTarget(static_cast<int>(home.row) -
                                                              static_cast<int>(defaultRow(home)));
     if (jump)
         motion_.set("sy", stack);
@@ -483,17 +466,6 @@ void Application::homeUpdate() {
         return;
     if (!flow_.entered)
         homeData();
-    // Fork: the app bar's auto-hide ("barHide"): it fades away after the idle time and comes back
-    // with the next key, which only shows it.
-    {
-        const int hideMs = home::barMode() ? home::bar().hideMs : 0;
-        const bool hidden = hideMs > 0 && !home.navigation &&
-                            static_cast<int32_t>(now_ - flow_.lastKeyAt) >= hideMs;
-        if (hidden != barHidden_) {
-            barHidden_ = hidden;
-            motion_.tween("bar:hide", hidden ? 1 : 0, hidden ? 900 : 220, easing(ease::out));
-        }
-    }
     if (flow_.tabPending && due(now_, flow_.commitAt))
         homeSelectTab(home.nav);
     if (flow_.pendingTab >= 0 && due(now_, flow_.swapAt)) {
