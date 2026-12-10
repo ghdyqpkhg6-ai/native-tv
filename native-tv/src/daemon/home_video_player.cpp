@@ -58,11 +58,16 @@ double durationOf(const Json &sourceInfo) {
 
 // Fork: the video after `path` in its folder, in name order and round again, or empty when it is
 // the folder's only one. A drive's folder holding several films plays them one after another.
+// home-videos holds the live wallpapers to choose from, so one picked there loops on its own.
 std::string nextInFolder(const std::string &path) {
     const size_t slash = path.rfind('/');
     if (slash == std::string::npos)
         return "";
     const std::string folder = path.substr(0, slash), current = path.substr(slash + 1);
+    static const std::string kWallpaperFolder = "/home-videos";
+    if (folder.size() >= kWallpaperFolder.size() &&
+        folder.compare(folder.size() - kWallpaperFolder.size(), std::string::npos, kWallpaperFolder) == 0)
+        return "";
     std::vector<std::string> names;
     if (DIR *directory = opendir(folder.c_str())) {
         while (const dirent *entry = readdir(directory))
