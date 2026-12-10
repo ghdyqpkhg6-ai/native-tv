@@ -4,9 +4,9 @@
 // under the app's window; Home leaves its background see-through where it should show.
 //
 // Home asks for the video every few seconds while it is on screen. The player loads and plays the
-// file, a long one from a random place; at its end (the subscription's endOfStream) it plays the
-// next video of the same folder from its start, in name order and round again, or restarts the
-// file when it is the folder's only one. It unloads it when Home asks for
+// file, a long one from a random place; at its end (the subscription's endOfStream) a USB drive's
+// folder plays its next video from its start, in name order and round again, and a live
+// wallpaper (home-videos) or a folder's only file starts again. It unloads it when Home asks for
 // nothing, asks for another file, or stops asking for 20 s (the TV app closed or crashed), so the
 // decoder is never held for a screen that is gone.
 #include "core/json.hpp"

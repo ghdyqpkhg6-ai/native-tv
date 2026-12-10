@@ -1771,7 +1771,7 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
       proxySecret_(std::getenv("TVWEB_PROXY_SECRET") ? std::getenv("TVWEB_PROXY_SECRET") : ""),
       proxy_(std::move(proxy)),
       handoffProxy_(std::move(handoffProxy)), luna_(luna), children_(children),
-      logger_(logger), homeVideo_(luna, logger), historyRecorder_(historyRecorder),
+      logger_(logger), homeVideo_(luna, logger), appCloser_(luna, logger), historyRecorder_(historyRecorder),
       screenTimeEnforcer_(screenTimeEnforcer), commandPolicy_(commandPolicy),
       gameFrameRate_(gameFrameRate), stateSubscriptions_(stateSubscriptions),
       adBlockManager_(adBlockManager), devtoolsFirewall_(devtoolsFirewall),
@@ -1786,6 +1786,10 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
       systemRoot_(std::move(systemRoot)), cpuWindowMs_(cpuWindowMs) {
     if (!appPackageFetcher_)
         appPackageFetcher_ = service::AppPackageFetcher::download;
+    // Fork: on a TV only; the test suites run the daemon against a stand-in luna-send
+    // (TVWEB_LUNA_SEND), which a standing subscription would keep calling.
+    if (config_.allowControl && config_.document["oneAppAtATime"].boolean(true) && !std::getenv("TVWEB_LUNA_SEND"))
+        appCloser_.start();
     // The feed lists only titles that open somewhere: as a YouTube trailer, or on Netflix. Asking is
     // the details lookup the screen uses later, so it is kept for then.
     homeDiscover_.setLinkCheck([this](const std::string &type, const std::string &id) {

@@ -57,7 +57,7 @@ add_library(nativetv_daemon src/daemon/app_tile_manager.cpp
   src/daemon/adblock_manager.cpp src/daemon/config.cpp src/daemon/devtools_firewall.cpp
   src/daemon/daily_backup_scheduler.cpp src/daemon/game_frame_rate.cpp
   src/daemon/home_boot_manager.cpp
-  src/daemon/home_crash_breaker.cpp src/daemon/home_video_player.cpp
+  src/daemon/home_crash_breaker.cpp src/daemon/home_video_player.cpp src/daemon/app_closer.cpp
   src/daemon/home_orchestrator.cpp
   src/daemon/home_probe_gate.cpp
   src/daemon/home_restore_manager.cpp
