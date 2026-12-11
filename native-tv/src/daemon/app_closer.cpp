@@ -13,7 +13,8 @@ namespace {
 // Apps LG loads at boot that only one feature uses, opened again by that feature when needed.
 const char *const kIdleApps[] = {"airplay"};
 // Background services (service::background_services ids) that are dynamic on the bus, so they
-// start again when called. ThinQ AI and the Google Home runtime already exit when idle.
+// start again when called. The Google Home runtime is dynamic too, but is called again within a
+// minute of being stopped, so stopping it saves nothing.
 const char *const kIdleServices[] = {"iotclient", "buddyconnector", "thinqai"};
 } // namespace
 

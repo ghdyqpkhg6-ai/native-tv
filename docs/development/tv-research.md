@@ -1693,13 +1693,16 @@ the subscription opened at load.
 LG's Luna services are either `Type=static` (started at boot by systemd and
 always running) or `Type=dynamic` (started by `ls-hubd` when something first
 calls them, and left running after). The type is in
-`/usr/share/luna-service2/services.d/*.service`. A dynamic service sent SIGTERM
-stays stopped until it is called again.
+`/usr/share/luna-service2/services.d/*.service` (system apps' services are in
+`/var/luna-service2/services.d/`). A dynamic service sent SIGTERM stays stopped
+until it is called again.
 
-With the screen off, ThinQ Smart Home (`iot-client`) and ThinQ Device Pairing
-(`com.webos.service.buddyconnector`) were stopped and had not come back after
-60 s. ThinQ AI (`lg.thinqai.adapter`, run through `jailer`) and the Google Home
-runtime (`com.webos.ghp.runtime`) had already exited on their own.
+With the screen off, ThinQ Smart Home (`iot-client`), ThinQ Device Pairing
+(`com.webos.service.buddyconnector`) and ThinQ AI (`lg.thinqai.adapter`, run
+through `jailer`) were stopped and had not come back after 60 s. The Google
+Home runtime (`com.webos.ghp.runtime`, about 17 MB, also dynamic) was running
+again within the minute. Busybox `ps` cuts command lines short, so these are
+found by `/proc/<pid>/exe`.
 
 AirPlay has three parts. `airplay-adaptor` is static. `/usr/sbin/airplay` is
 dynamic, and the adaptor starts it again within 5 s of being stopped.
