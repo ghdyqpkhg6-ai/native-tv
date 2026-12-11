@@ -84,6 +84,33 @@ const CatalogItem kCatalog[] = {
      "/usr/palm/services/com.webos.service.familycare/index.js", "Family Care",
      nullptr, nullptr, "4.6 MB RAM",
      "Tracks screen time for LG's Family Care limits. Unnecessary unless Family Care is set up.", false},
+    // Receivers: each listens all the time so that a phone or headphones can find the TV, which is
+    // why none of them can start on demand. Sizes measured on an 86NANO81 (webOS 10.3.2).
+    {"airplay", "airplay-adaptor", "/usr/sbin/airplay", "AirPlay", "airplay-adaptor.service",
+     nullptr, "19 MB RAM",
+     "Receives casts and screen mirroring from iPhones, iPads and Macs. Its app (about 70 MB) loads when a cast starts.", false},
+    {"appcasting", "appcasting", nullptr, "Phone App Casting (DIAL)", "appcasting.service",
+     nullptr, "4 MB RAM",
+     "Lets phone apps such as YouTube and Netflix find the TV and cast to it.", false},
+    {"chromecast", "chromecast-provisioning", nullptr, "Chromecast Setup",
+     "chromecast-provisioning.service", nullptr, "3 MB RAM",
+     "Sets up the TV's built-in Chromecast and links it to Google Home.", false},
+    {"miracast", "miracast", nullptr, "Screen Mirroring (Miracast)", "miracast.service",
+     nullptr, "3 MB RAM",
+     "Mirrors the screens of Android phones and Windows PCs on the TV.", false},
+    {"dlna", "dmr", nullptr, "DLNA Media Renderer", "dmr.service", nullptr, "5 MB RAM",
+     "Plays videos, music and photos sent from PCs and phone apps over DLNA.", false},
+    // Stopping the controller also keeps com.webos.ghp.runtime (dynamic, 17 MB) stopped: it was
+    // called again within a minute while the controller ran, and not at all once it stopped.
+    {"googlehome", "google-home-controller", nullptr, "Google Home",
+     "google-home-controller.service", nullptr, "20 MB RAM",
+     "Lets Google Home and Matter devices control the TV, and runs LG's Google Home hub.", false},
+    {"btaudiosink", "btaudiosnk", nullptr, "Bluetooth Audio from Phones", "btaudiosnk.service",
+     nullptr, "12 MB RAM",
+     "Plays a phone's sound through the TV's speakers over Bluetooth.", false},
+    {"btaudiosrc", "btaudiosrc", nullptr, "Bluetooth Headphones and Speakers",
+     "btaudiosrc.service", nullptr, "5 MB RAM",
+     "Sends the TV's sound to Bluetooth headphones, speakers and sound bars. The remote's Bluetooth is separate.", false},
     {"voiceconductor", "voiceconductor", nullptr, "LG Voice Assistant",
      "voiceconductor.service", nullptr, "",
      "LG's voice assistant: the AI button, voice search and the microphone.", true}

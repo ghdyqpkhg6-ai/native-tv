@@ -107,7 +107,7 @@ Switching an app off frees its memory once the app is next closed or the TV rest
 
 ### Turn off LG's bloatware background services
 
-Stops background services that most TVs don't need. None of them is needed for casting to the TV. Only the services present on the TV are listed. A service switched off stays off across restarts, and is stopped again if something on the TV starts it. Most switch in under a second; LG Promotions & Tips Popups takes about 12 seconds, in both directions, so the switch waits that long for the TV.
+Stops background services that most TVs don't need. Only the receivers (casting, AirPlay, Bluetooth audio, Google Home) are needed for casting or Bluetooth sound; switched off, phones and headphones no longer find the TV. Only the services present on the TV are listed. A service switched off stays off across restarts, and is stopped again if something on the TV starts it. Most switch in under a second; LG Promotions & Tips Popups takes about 12 seconds, in both directions, so the switch waits that long for the TV.
 
 | Kind | Service | What it does | RAM |
 | :-- | :-- | :-- | --: |
@@ -128,6 +128,14 @@ Stops background services that most TVs don't need. None of them is needed for c
 | ThinQ | Family Care | Tracks screen time for LG's Family Care limits. Not needed unless Family Care is set up. | 4.6 MB |
 | Hardware | Car-to-Home Telematics | Listens for Hyundai and Kia Bluelink vehicle status in Home Dashboard. Not needed unless a connected vehicle is linked. | 2.1 MB |
 | Hardware | USB Camera Listener | Detects USB webcams in the background. Not needed unless a webcam is attached. | 2.5 MB |
+| Receivers | AirPlay | Receives casts and screen mirroring from iPhones, iPads and Macs. Its app (about 70 MB) loads when a cast starts. | 19 MB |
+| Receivers | Phone App Casting (DIAL) | Lets phone apps such as YouTube and Netflix find the TV and cast to it. | 4 MB |
+| Receivers | Chromecast Setup | Sets up the TV's built-in Chromecast and links it to Google Home. | 3 MB |
+| Receivers | Screen Mirroring (Miracast) | Mirrors the screens of Android phones and Windows PCs on the TV. | 3 MB |
+| Receivers | DLNA Media Renderer | Plays videos, music and photos sent from PCs and phone apps over DLNA. | 5 MB |
+| Receivers | Google Home | Lets Google Home and Matter devices control the TV, and runs LG's Google Home hub (about 17 MB more). | 20 MB |
+| Receivers | Bluetooth Audio from Phones | Plays a phone's sound through the TV's speakers over Bluetooth. | 12 MB |
+| Receivers | Bluetooth Headphones and Speakers | Sends the TV's sound to Bluetooth headphones, speakers and sound bars. The remote's Bluetooth is separate. | 5 MB |
 
 The RAM column is the approximate memory the dashboard shows beside each switch. The three without a figure show a "Telemetry" or "Flash writes" badge instead.
 
