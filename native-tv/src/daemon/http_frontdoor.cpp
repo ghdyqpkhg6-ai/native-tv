@@ -1788,8 +1788,9 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
         appPackageFetcher_ = service::AppPackageFetcher::download;
     // Fork: on a TV only; the test suites run the daemon against a stand-in luna-send
     // (TVWEB_LUNA_SEND), which a standing subscription would keep calling.
-    if (config_.allowControl && config_.document["oneAppAtATime"].boolean(true) && !std::getenv("TVWEB_LUNA_SEND"))
-        appCloser_.start();
+    if (config_.allowControl && !std::getenv("TVWEB_LUNA_SEND"))
+        appCloser_.start(config_.document["oneAppAtATime"].boolean(true),
+                         config_.document["onDemandServices"].boolean(true), eventLoop_, procRoot_);
     // The feed lists only titles that open somewhere: as a YouTube trailer, or on Netflix. Asking is
     // the details lookup the screen uses later, so it is kept for then.
     homeDiscover_.setLinkCheck([this](const std::string &type, const std::string &id) {
@@ -3361,6 +3362,8 @@ service::PiccapStatus *HttpFrontDoor::piccapStatus() const {
     });
     return piccapStatus_.get();
 }
+
+AppCloser &HttpFrontDoor::appCloser() { return appCloser_; }
 
 HomeOrchestrator *HttpFrontDoor::homeOrchestrator() const {
     const char *enabled = std::getenv("TVWEB_NATIVE_HOME_ORCH");

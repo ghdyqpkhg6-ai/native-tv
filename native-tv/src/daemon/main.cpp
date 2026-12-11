@@ -1745,6 +1745,12 @@ int main(int argc, char **argv) {
                                                                               : std::string());
                     }
                 }
+                if (frontDoor && event.group == "application" && event.key == "app_id")
+                    frontDoor->appCloser().onFront(event.value.isString() ? event.value.string()
+                                                                          : std::string());
+                if (frontDoor && event.group == "power" && event.key == "screenOn" &&
+                    event.value.isBoolean())
+                    frontDoor->appCloser().onScreen(event.value.boolean());
                 if (event.group == "surface" && event.key == "control_app_id" &&
                     event.value.isString() && event.value.string() == "com.webos.app.home")
                     refreshHomeTitles();

@@ -1687,3 +1687,27 @@ beside `seekable` and `trickable`. After `play`, `currentTime` (ms) follows abou
 every 200 ms. A subscription started after the load gets neither `sourceInfo`
 nor `currentTime`, only the subscribe reply, so the length has to be taken from
 the subscription opened at load.
+
+## Optional services that stop and start on demand (NANO81, webOS 10.3.2)
+
+LG's Luna services are either `Type=static` (started at boot by systemd and
+always running) or `Type=dynamic` (started by `ls-hubd` when something first
+calls them, and left running after). The type is in
+`/usr/share/luna-service2/services.d/*.service`. A dynamic service sent SIGTERM
+stays stopped until it is called again.
+
+With the screen off, ThinQ Smart Home (`iot-client`) and ThinQ Device Pairing
+(`com.webos.service.buddyconnector`) were stopped and had not come back after
+60 s. ThinQ AI (`lg.thinqai.adapter`, run through `jailer`) and the Google Home
+runtime (`com.webos.ghp.runtime`) had already exited on their own.
+
+AirPlay has three parts. `airplay-adaptor` is static. `/usr/sbin/airplay` is
+dynamic, and the adaptor starts it again within 5 s of being stopped.
+AirPlay's app (`airplay`, a native app of about 70 MB resident) is launched at
+boot by SAM with `"preload":"partial"`, even with `airplay` off in
+`com.webos.service.preloadmanager.supportAppList`. Closed with `closeByAppId`,
+the app stayed closed. Available memory rose from 639 to 685 MB.
+
+LG's preload list names apps that may not be installed: Netflix, Amazon, Vudu,
+pooq and Globoplay were listed as enabled on a TV that had none of them, so
+their `requiredMemory` was never used.

@@ -138,6 +138,8 @@ class HttpFrontDoor {
     // sequence, the wake open, auto launch following the screen), or null unless
     // TVWEB_NATIVE_HOME_ORCH=1.
     HomeOrchestrator *homeOrchestrator() const;
+    // Fork: one app at a time and on-demand services, fed by the state feed in main.cpp.
+    AppCloser &appCloser();
     // Whether Native Tv Home is offered here: the webOS version and the native
     // client's probe. `probe` false uses a verdict the probe already gave (or
     // runs it when there is none); true runs it again.
@@ -473,7 +475,7 @@ class HttpFrontDoor {
     ChildProcessRunner &children_;
     Logger *logger_;
     mutable HomeVideoPlayer homeVideo_; // fork: Home's live wallpaper
-    AppCloser appCloser_;               // fork: one app at a time
+    AppCloser appCloser_;               // fork: one app at a time, on-demand services
     service::HistoryRecorder *historyRecorder_;
     ScreenTimeEnforcer *screenTimeEnforcer_;
     CommandPolicyExecutor *commandPolicy_;
