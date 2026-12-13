@@ -1714,3 +1714,14 @@ the app stayed closed. Available memory rose from 639 to 685 MB.
 LG's preload list names apps that may not be installed: Netflix, Amazon, Vudu,
 pooq and Globoplay were listed as enabled on a TV that had none of them, so
 their `requiredMemory` was never used.
+
+## Closing apps behind the one in front (NANO81, webOS 10.3.2)
+
+With the daemon calling `closeByAppId` on the other running apps as soon as
+an app came to the front, every app outside LG's and Native Tv's prefixes
+(the Homebrew Channel, YouTube AdFree, Lumen) was covered by LG's Home: SAM
+launched `com.webos.app.home` through `last_input_handler`, `mode:
+"last_input"`, 0.12 to 0.2 s after the new app's window showed. The app kept
+running behind Home, so it seemed to close at once. LG's Content Store and
+the Native Tv app, which close nothing, stayed in front, and with the closer
+off the Homebrew Channel and YouTube AdFree stayed in front too.

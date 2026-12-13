@@ -5,7 +5,10 @@
 // holding the TV's memory: a C4 has 1.7 GB, and YouTube left behind Lumen held 84 MB while the TV
 // was swapping. LG's own apps (Live TV, the inputs, settings, LG's Home) and Native Tv's are never
 // closed, and one of them coming to the front closes nothing, so Home and back to an app keeps it.
-// Config key `oneAppAtATime` (default true).
+// Config key `oneAppAtATime` (default false). On an 86NANO81 (webOS 10.3.2), closing the apps
+// behind one that had just come to the front made the app manager's last-input handler open LG's
+// Home over it about 200 ms after it showed, so every app outside those prefixes (the Homebrew
+// Channel, YouTube AdFree, Lumen) seemed to close at once. With the closer off they stayed.
 //
 // An idle sweep, 3 minutes after the server starts and whenever the screen turns off, closes
 // AirPlay's app (70 MB, loaded at boot; AirPlay's listener stays and opens it again when a cast
