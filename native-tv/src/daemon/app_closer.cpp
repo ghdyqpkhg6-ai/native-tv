@@ -16,6 +16,8 @@ const char *const kIdleApps[] = {"airplay"};
 // start again when called. The Google Home runtime is dynamic too, but is called again within a
 // minute of being stopped, so stopping it saves nothing.
 const char *const kIdleServices[] = {"iotclient", "buddyconnector", "thinqai"};
+// How long an app stays in front before the apps behind it are closed (see app_closer.hpp).
+const std::chrono::seconds kSettle(5);
 } // namespace
 
 bool closableApp(const std::string &appId) {
@@ -34,6 +36,7 @@ void AppCloser::start(bool oneAppAtATime, bool onDemandServices, EventLoop *loop
                       const std::string &procRoot) {
     oneApp_ = oneAppAtATime;
     onDemand_ = onDemandServices;
+    loop_ = loop;
     procRoot_ = procRoot.empty() ? "/proc" : procRoot;
     // Boot is when LG loads them; by 3 minutes it has settled.
     if (onDemand_ && loop)
@@ -44,8 +47,19 @@ void AppCloser::onFront(const std::string &appId) {
     if (appId == front_)
         return;
     front_ = appId;
-    if (!oneApp_ || !closableApp(appId))
+    if (closeTimer_ && loop_)
+        loop_->cancelTimer(closeTimer_);
+    closeTimer_ = 0;
+    if (!oneApp_ || !loop_ || !closableApp(appId))
         return;
+    closeTimer_ = loop_->scheduleAfter(kSettle, [this, appId]() {
+        closeTimer_ = 0;
+        if (front_ == appId)
+            closeBehind(appId);
+    });
+}
+
+void AppCloser::closeBehind(const std::string &appId) {
     LunaClient *luna = &luna_;
     Logger *logger = logger_;
     luna_.call("com.webos.applicationManager/running", Json::object(), [luna, logger, appId](const LunaReply &reply) {

@@ -1724,4 +1724,5 @@ launched `com.webos.app.home` through `last_input_handler`, `mode:
 "last_input"`, 0.12 to 0.2 s after the new app's window showed. The app kept
 running behind Home, so it seemed to close at once. LG's Content Store and
 the Native Tv app, which close nothing, stayed in front, and with the closer
-off the Homebrew Channel and YouTube AdFree stayed in front too.
+off the Homebrew Channel and YouTube AdFree stayed in front too. Closing the
+app behind YouTube AdFree 3 s after it showed left YouTube AdFree in front.

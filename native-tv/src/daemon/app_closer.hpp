@@ -8,7 +8,8 @@
 // Config key `oneAppAtATime` (default false). On an 86NANO81 (webOS 10.3.2), closing the apps
 // behind one that had just come to the front made the app manager's last-input handler open LG's
 // Home over it about 200 ms after it showed, so every app outside those prefixes (the Homebrew
-// Channel, YouTube AdFree, Lumen) seemed to close at once. With the closer off they stayed.
+// Channel, YouTube AdFree, Lumen) seemed to close at once. Closed 3 s after the app showed, they
+// stayed in front, so the closer waits kSettle and closes only if that app is still in front.
 //
 // An idle sweep, 3 minutes after the server starts and whenever the screen turns off, closes
 // AirPlay's app (70 MB, loaded at boot; AirPlay's listener stays and opens it again when a cast
@@ -43,13 +44,16 @@ class AppCloser {
 
   private:
     void sweep();
+    void closeBehind(const std::string &appId);
 
     LunaClient &luna_;
     Logger *logger_;
+    EventLoop *loop_ = nullptr;
     bool oneApp_ = false;
     bool onDemand_ = false;
     std::string procRoot_;
     std::string front_; // the last app in front
+    unsigned long long closeTimer_ = 0; // EventLoop::TimerId of the pending closeBehind
 };
 
 } // namespace daemon
