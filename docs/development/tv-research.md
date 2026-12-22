@@ -1704,6 +1704,15 @@ Home runtime (`com.webos.ghp.runtime`, about 17 MB, also dynamic) was running
 again within the minute. Busybox `ps` cuts command lines short, so these are
 found by `/proc/<pid>/exe`.
 
+Stopped this way, the ThinQ services did not come back for the LG ThinQ app:
+the app reaches the TV through them, so with them stopped the TV dropped out
+of the app and its remote. A service that something outside the TV calls has
+to be running already, like a receiver.
+
+LG Cloud Link (`ocp.service`) runs `/etc/systemd/system/scripts/ocp.sh`, which
+starts `ocpservice` only when `tv.hw.displayType` is `OLED` and
+`tv.hw.turnkeyVersion` is `LG`; on the NANO81 it exits at once.
+
 AirPlay has three parts. `airplay-adaptor` is static. `/usr/sbin/airplay` is
 dynamic, and the adaptor starts it again within 5 s of being stopped.
 AirPlay's app (`airplay`, a native app of about 70 MB resident) is launched at

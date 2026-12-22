@@ -1,10 +1,7 @@
 #include "daemon/app_closer.hpp"
 
 #include "daemon/event_loop.hpp"
-#include "service/background_services.hpp"
 #include <chrono>
-#include <csignal>
-#include <sys/types.h>
 
 namespace nativetv {
 namespace daemon {
@@ -12,10 +9,6 @@ namespace daemon {
 namespace {
 // Apps LG loads at boot that only one feature uses, opened again by that feature when needed.
 const char *const kIdleApps[] = {"airplay"};
-// Background services (service::background_services ids) that are dynamic on the bus, so they
-// start again when called. The Google Home runtime is dynamic too, but is called again within a
-// minute of being stopped, so stopping it saves nothing.
-const char *const kIdleServices[] = {"iotclient", "buddyconnector", "thinqai"};
 // How long an app stays in front before the apps behind it are closed (see app_closer.hpp).
 const std::chrono::seconds kSettle(5);
 } // namespace
@@ -37,7 +30,7 @@ void AppCloser::start(bool oneAppAtATime, bool onDemandServices, EventLoop *loop
     oneApp_ = oneAppAtATime;
     onDemand_ = onDemandServices;
     loop_ = loop;
-    procRoot_ = procRoot.empty() ? "/proc" : procRoot;
+    (void)procRoot;
     // Boot is when LG loads them; by 3 minutes it has settled.
     if (onDemand_ && loop)
         (void)loop->scheduleAfter(std::chrono::minutes(3), [this]() { sweep(); });
@@ -96,12 +89,6 @@ void AppCloser::onScreen(bool on) {
 void AppCloser::sweep() {
     if (!onDemand_)
         return;
-    for (const char *id : kIdleServices) {
-        for (int pid : service::backgroundServiceProcessIds(id, procRoot_)) {
-            if (::kill(static_cast<pid_t>(pid), SIGTERM) == 0 && logger_)
-                logger_->info(std::string("apps: stopped idle ") + id + " (starts again when called)");
-        }
-    }
     LunaClient *luna = &luna_;
     Logger *logger = logger_;
     const std::string front = front_;

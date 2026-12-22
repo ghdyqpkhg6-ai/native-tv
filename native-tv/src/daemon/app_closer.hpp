@@ -13,9 +13,9 @@
 //
 // An idle sweep, 3 minutes after the server starts and whenever the screen turns off, closes
 // AirPlay's app (70 MB, loaded at boot; AirPlay's listener stays and opens it again when a cast
-// arrives) and stops ThinQ's services. Those are dynamic Luna services: the bus starts them again
-// the moment anything calls them, so they run only while used. Config key `onDemandServices`
-// (default true). `allowControl: false` turns both off.
+// arrives). Config key `onDemandServices` (default true). `allowControl: false` turns both off.
+// ThinQ's services are left alone: the LG ThinQ app reaches the TV through them, so stopped, the
+// TV dropped out of the app instead of starting them again when called.
 //
 // Events come from the server's state feed (StateSubscriptions), on the event loop thread.
 #include "daemon/logger.hpp"
@@ -51,7 +51,6 @@ class AppCloser {
     EventLoop *loop_ = nullptr;
     bool oneApp_ = false;
     bool onDemand_ = false;
-    std::string procRoot_;
     std::string front_; // the last app in front
     unsigned long long closeTimer_ = 0; // EventLoop::TimerId of the pending closeBehind
 };
