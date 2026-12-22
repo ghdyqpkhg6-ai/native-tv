@@ -53,7 +53,6 @@ class AppCloser {
     bool oneApp_ = false;
     bool onDemand_ = false;
     std::string front_; // the last app in front
-    bool screenOff_ = false; // from the feed; until it reports, the screen counts as on
     unsigned long long closeTimer_ = 0; // EventLoop::TimerId of the pending closeBehind
 };
 

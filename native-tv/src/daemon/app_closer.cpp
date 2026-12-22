@@ -1,6 +1,7 @@
 #include "daemon/app_closer.hpp"
 
 #include "daemon/event_loop.hpp"
+#include "domain/names.hpp"
 #include <chrono>
 
 namespace nativetv {
@@ -82,36 +83,41 @@ void AppCloser::closeBehind(const std::string &appId) {
 }
 
 void AppCloser::onScreen(bool on) {
-    screenOff_ = !on;
     if (!on)
         sweep();
 }
 
 void AppCloser::sweep() {
-    // Only with the screen off: closing AirPlay's app with YouTube in front made the app manager's
-    // last-input handler open LG's Home over YouTube (86NANO81, webOS 10.3.2).
-    if (!onDemand_ || !screenOff_)
+    if (!onDemand_)
         return;
+    // Only with the screen off: closing AirPlay's app with YouTube in front made the app manager's
+    // last-input handler open LG's Home over YouTube (86NANO81, webOS 10.3.2). Asked each time, as
+    // the feed's first power report can come before this listens, and then never changes.
     LunaClient *luna = &luna_;
     Logger *logger = logger_;
     const std::string front = front_;
-    luna_.call("com.webos.applicationManager/running", Json::object(), [luna, logger, front](const LunaReply &reply) {
-        if (reply.timedOut || !reply.error.empty())
+    luna_.call("com.webos.service.tvpower/power/getPowerState", Json::object(), [luna, logger, front](const LunaReply &power) {
+        if (power.timedOut || !power.error.empty() ||
+            names::powerState(power.response["state"])["screenOn"].boolean(true))
             return;
-        for (const Json &app : reply.response["running"].items()) {
-            const std::string id = app["id"].string();
-            bool idle = false;
-            for (const char *candidate : kIdleApps)
-                idle = idle || id == candidate;
-            if (!idle || id == front)
-                continue;
-            Json close = Json::object();
-            close.set("id", Json::text(id));
-            luna->call("com.webos.applicationManager/closeByAppId", close, [logger, id](const LunaReply &closed) {
-                if (logger && closed.response["returnValue"].boolean(false))
-                    logger->info("apps: closed idle " + id);
-            });
-        }
+        luna->call("com.webos.applicationManager/running", Json::object(), [luna, logger, front](const LunaReply &reply) {
+            if (reply.timedOut || !reply.error.empty())
+                return;
+            for (const Json &app : reply.response["running"].items()) {
+                const std::string id = app["id"].string();
+                bool idle = false;
+                for (const char *candidate : kIdleApps)
+                    idle = idle || id == candidate;
+                if (!idle || id == front)
+                    continue;
+                Json close = Json::object();
+                close.set("id", Json::text(id));
+                luna->call("com.webos.applicationManager/closeByAppId", close, [logger, id](const LunaReply &closed) {
+                    if (logger && closed.response["returnValue"].boolean(false))
+                        logger->info("apps: closed idle " + id);
+                });
+            }
+        });
     });
 }
 
