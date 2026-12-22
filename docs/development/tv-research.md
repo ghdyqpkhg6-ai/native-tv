@@ -1718,7 +1718,10 @@ dynamic, and the adaptor starts it again within 5 s of being stopped.
 AirPlay's app (`airplay`, a native app of about 70 MB resident) is launched at
 boot by SAM with `"preload":"partial"`, even with `airplay` off in
 `com.webos.service.preloadmanager.supportAppList`. Closed with `closeByAppId`,
-the app stayed closed. Available memory rose from 639 to 685 MB.
+the app stayed closed. Available memory rose from 639 to 685 MB. With the
+screen on and YouTube in front, the same `closeByAppId` made SAM launch
+`com.webos.app.home` with `"caller_app_id":"last_input_handler"` within 0.2 s,
+which opened Native Tv Home over YouTube; with the screen off nothing showed.
 
 LG's preload list names apps that may not be installed: Netflix, Amazon, Vudu,
 pooq and Globoplay were listed as enabled on a TV that had none of them, so

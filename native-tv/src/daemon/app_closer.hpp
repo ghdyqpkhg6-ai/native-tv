@@ -13,7 +13,8 @@
 //
 // An idle sweep, 3 minutes after the server starts and whenever the screen turns off, closes
 // AirPlay's app (70 MB, loaded at boot; AirPlay's listener stays and opens it again when a cast
-// arrives). Config key `onDemandServices` (default true). `allowControl: false` turns both off.
+// arrives). It runs only while the screen is off: with an app in front, the close made the app
+// manager's last-input handler open LG's Home over that app, as with one app at a time. Config key `onDemandServices` (default true). `allowControl: false` turns both off.
 // ThinQ's services are left alone: the LG ThinQ app reaches the TV through them, so stopped, the
 // TV dropped out of the app instead of starting them again when called.
 //
@@ -52,6 +53,7 @@ class AppCloser {
     bool oneApp_ = false;
     bool onDemand_ = false;
     std::string front_; // the last app in front
+    bool screenOff_ = false; // from the feed; until it reports, the screen counts as on
     unsigned long long closeTimer_ = 0; // EventLoop::TimerId of the pending closeBehind
 };
 

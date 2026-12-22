@@ -31,7 +31,7 @@ void AppCloser::start(bool oneAppAtATime, bool onDemandServices, EventLoop *loop
     onDemand_ = onDemandServices;
     loop_ = loop;
     (void)procRoot;
-    // Boot is when LG loads them; by 3 minutes it has settled.
+    // Boot is when LG loads them; by 3 minutes it has settled. sweep() skips it if the screen is on.
     if (onDemand_ && loop)
         (void)loop->scheduleAfter(std::chrono::minutes(3), [this]() { sweep(); });
 }
@@ -82,12 +82,15 @@ void AppCloser::closeBehind(const std::string &appId) {
 }
 
 void AppCloser::onScreen(bool on) {
+    screenOff_ = !on;
     if (!on)
         sweep();
 }
 
 void AppCloser::sweep() {
-    if (!onDemand_)
+    // Only with the screen off: closing AirPlay's app with YouTube in front made the app manager's
+    // last-input handler open LG's Home over YouTube (86NANO81, webOS 10.3.2).
+    if (!onDemand_ || !screenOff_)
         return;
     LunaClient *luna = &luna_;
     Logger *logger = logger_;
