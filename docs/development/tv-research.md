@@ -2070,6 +2070,18 @@ LG's preload list names apps that may not be installed: Netflix, Amazon, Vudu,
 pooq and Globoplay were listed as enabled on a TV that had none of them, so
 their `requiredMemory` was never used.
 
+## What announces the TV to LG's phone apps (NANO81, webOS 10.3.2)
+
+`com.webos.service.ssg.ssdpmanager` (Node, `ssg-ssdp-manager`) runs once at start: it asks
+`com.webos.service.appcasting/getState` for the casting features, registers the UPnP service
+`urn:lge-com:service:webos-second-screen:1` with `com.webos.service.upnp`, writes
+`/tmp/prevDeviceName` and exits. With `appcasting` switched off the question is never answered and
+nothing handles that case: the process stays for as long as the TV is on, the file is missing, and
+an SSDP search for the service finds no TV, though ports 3000 and 3001 are open. LG's ThinQ app then
+says that the phone and the TV must be on the same network. With `appcasting` on again, ending
+`ssg-ssdp-manager` and calling its `heartbeat/ping` started it anew, and the search was answered
+within seconds.
+
 ## Closing apps behind the one in front (NANO81, webOS 10.3.2)
 
 With the daemon calling `closeByAppId` on the other running apps as soon as

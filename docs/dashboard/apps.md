@@ -129,7 +129,7 @@ Stops background services that most TVs don't need. Only the receivers (casting,
 | Hardware | Car-to-Home Telematics | Listens for Hyundai and Kia Bluelink vehicle status in Home Dashboard. Not needed unless a connected vehicle is linked. | 2.1 MB |
 | Hardware | USB Camera Listener | Detects USB webcams in the background. Not needed unless a webcam is attached. | 2.5 MB |
 | Receivers | AirPlay | Receives casts and screen mirroring from iPhones, iPads and Macs. Its app (about 70 MB) loads when a cast starts. | 19 MB |
-| Receivers | Phone App Casting (DIAL) | Lets phone apps such as YouTube and Netflix find the TV and cast to it. | 4 MB |
+| Receivers | Phone App Casting (DIAL) | Lets phone apps such as YouTube and Netflix find the TV and cast to it. LG's ThinQ app needs it to add the TV. | 4 MB |
 | Receivers | Chromecast Setup | Sets up the TV's built-in Chromecast and links it to Google Home. | 3 MB |
 | Receivers | Screen Mirroring (Miracast) | Mirrors the screens of Android phones and Windows PCs on the TV. | 3 MB |
 | Receivers | DLNA Media Renderer | Plays videos, music and photos sent from PCs and phone apps over DLNA. | 5 MB |

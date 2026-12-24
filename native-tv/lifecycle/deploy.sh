@@ -224,6 +224,11 @@ rm -rf "\$D/tvweb.js" "\$D/lib"
 if [ -f "\$D/native/nativetv-service" ] && [ -f "\$D/native/nativetv-daemon" ]; then
   chmod 755 "\$D/native/nativetv-daemon" "\$D/native/nativetv-service" || fail "could not make native runtimes executable"
 fi
+# Git Bash on Windows has no executable bit for an ARM file, so the bundle carries the client
+# without one, and the server then counts it as missing and gives LG's Home back.
+for client in "\$D/assets/dashboard-app/nativetv-tv" "\$D/assets/splash-app/nativetv-tv"; do
+  [ -f "\$client" ] && { chmod 755 "\$client" || fail "could not make the TV app executable"; }
+done
 if [ -n "$PERSIST" ]; then
   mkdir -p /var/lib/webosbrew/init.d
   # run-parts skips names with a dot in them, so the copy in progress never runs.

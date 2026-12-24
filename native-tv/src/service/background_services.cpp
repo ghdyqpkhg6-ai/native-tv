@@ -131,7 +131,7 @@ const CatalogItem kCatalog[] = {
      "srv.service.appcasting", "Phone App Casting (DIAL)", "appcasting.service", nullptr,
      nullptr, "4 MB RAM",
      "srv.service.appcasting.desc",
-     "Lets phone apps such as YouTube and Netflix find the TV and cast to it.", false},
+     "Lets phone apps such as YouTube and Netflix find the TV and cast to it. LG's ThinQ app needs it to add the TV.", false},
     {"chromecast", "chromecast-provisioning", nullptr,
      "srv.service.chromecast", "Chromecast Setup", "chromecast-provisioning.service", nullptr,
      nullptr, "3 MB RAM",
