@@ -62,7 +62,7 @@ float zoomTarget(float target) {
 }
 
 void focusGlow(Scene &scene, Rect area, float rounding, Color tint, float focus) {
-    if (level_ == MotionLevel::Off)
+    if (level_ == MotionLevel::Off || look::neutral)
         return;
     const float amount = focus::clamp01(focus);
     if (amount <= .004f)
@@ -75,7 +75,7 @@ void focusGlow(Scene &scene, Rect area, float rounding, Color tint, float focus)
 }
 
 void aurora(Paint paint, double seconds, float amount, Color tint, float stackY) {
-    if (level_ == MotionLevel::Off || amount <= .002f)
+    if (level_ == MotionLevel::Off || look::neutral || amount <= .002f)
         return;
     const bool full = level_ == MotionLevel::Full;
     const float strength = (full ? 1.0f : .72f) * focus::clamp01(amount);
@@ -97,7 +97,7 @@ void aurora(Paint paint, double seconds, float amount, Color tint, float stackY)
 }
 
 void auroraFloor(Paint paint, double seconds, float amount, Color tint) {
-    if (level_ == MotionLevel::Off || amount <= .002f)
+    if (level_ == MotionLevel::Off || look::neutral || amount <= .002f)
         return;
     const bool full = level_ == MotionLevel::Full;
     const double t = full ? seconds : seconds * .66;
@@ -112,7 +112,7 @@ void auroraFloor(Paint paint, double seconds, float amount, Color tint) {
 }
 
 void motes(Paint paint, double seconds, float amount) {
-    if (level_ != MotionLevel::Full || amount <= .002f)
+    if (level_ != MotionLevel::Full || look::neutral || amount <= .002f)
         return;
     Scene &scene = paint.scene;
     constexpr int kCount = 16;

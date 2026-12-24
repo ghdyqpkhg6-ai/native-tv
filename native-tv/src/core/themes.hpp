@@ -9,10 +9,11 @@ struct ThemeChoice {
 };
 constexpr ThemeChoice kThemeChoices[] = {
     {"n-google-tv", "Google TV", "Ambient artwork and the white focus pill. The default."},
+    {"n-calm", "Calm", "Black, grey and white. The wallpaper and the app icons bring the colour."},
     {"n-oled-care", "OLED Care", "True black, dimmed controls and a layout that drifts. Made for OLED panels."},
     {"n-apple-tv", "Apple TV", "A glass bar, landscape app tiles that lift, and a white focus fill."}
 };
-constexpr int kThemeChoiceCount = 3;
+constexpr int kThemeChoiceCount = 4;
 constexpr const char *kDefaultTheme = "n-google-tv";
 // The choice with this id, or null.
 inline const ThemeChoice *findTheme(const std::string &id) {

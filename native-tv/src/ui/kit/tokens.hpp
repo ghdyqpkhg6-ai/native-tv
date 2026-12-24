@@ -63,6 +63,10 @@ struct Palette {
     bool discover;
     float homeTop;
     bool ringFocus;
+    bool neutral;
+    bool brand;
+    float ringGap;
+    float labelGap;
     float restFill;
     float restBrightness;
     float driftX;
@@ -125,6 +129,10 @@ constexpr Palette nGoogleTv = {
     true,
     556,
     false,
+    false,
+    true,
+    0,
+    12,
     1,
     1,
     0,
@@ -158,6 +166,72 @@ constexpr Palette nGoogleTv = {
     999,
     18
 };
+constexpr Palette nCalm = {
+    rgb(0x000000),
+    rgb(0x1C1C1E),
+    rgb(0x262629),
+    rgb(0x3A3A3D),
+    rgb(0xFFFFFF),
+    rgb(0xC9C9CE),
+    rgb(0x98989D),
+    rgb(0xFFFFFF),
+    rgb(0x000000),
+    rgb(0xFFFFFF),
+    rgb(0x000000),
+    rgb(0xFF7A70),
+    rgb(0xFF7A70),
+    rgb(0x2C2C2E),
+    rgb(0x262629),
+    {0, 0, 0, 1},
+    rgb(0xFFFFFF, 0),
+    rgb(0xFFFFFF, 0.24f),
+    rgb(0xFFFFFF, 0.14f),
+    rgb(0x000000, 0.86f),
+    rgb(0xFFFFFF, 0.1f),
+    rgb(0xFFFFFF, 0.18f),
+    rgb(0xFFFFFF),
+    0,
+    true,
+    true,
+    516,
+    false,
+    true,
+    false,
+    5,
+    24,
+    1,
+    1,
+    0,
+    0,
+    60,
+    72,
+    80,
+    286,
+    132,
+    132,
+    false,
+    30,
+    0,
+    18,
+    48,
+    0.5f,
+    44,
+    false,
+    false,
+    790,
+    256,
+    54,
+    680,
+    240,
+    226,
+    488,
+    10,
+    18,
+    22,
+    30,
+    999,
+    18
+};
 constexpr Palette nOledCare = {
     rgb(0x000000),
     rgb(0x0E0E0E),
@@ -187,6 +261,10 @@ constexpr Palette nOledCare = {
     false,
     196,
     true,
+    false,
+    true,
+    0,
+    12,
     0,
     0.62f,
     8,
@@ -249,6 +327,10 @@ constexpr Palette nAppleTv = {
     true,
     556,
     false,
+    false,
+    true,
+    0,
+    12,
     1,
     1,
     0,
@@ -288,10 +370,11 @@ struct ThemeInfo {
 };
 constexpr ThemeInfo themes[] = {
     {"n-google-tv", "Google TV", "Ambient artwork and the white focus pill. The default.", &nGoogleTv},
+    {"n-calm", "Calm", "Black, grey and white. The wallpaper and the app icons bring the colour.", &nCalm},
     {"n-oled-care", "OLED Care", "True black, dimmed controls and a layout that drifts. Made for OLED panels.", &nOledCare},
     {"n-apple-tv", "Apple TV", "A glass bar, landscape app tiles that lift, and a white focus fill.", &nAppleTv}
 };
-constexpr int themeCount = 3;
+constexpr int themeCount = 4;
 const Palette &palette();
 const char *themeId();
 // Switches to the theme with this id; false, and no change, when there is none.
@@ -329,6 +412,10 @@ extern const bool &pictures;
 extern const bool &discover;
 extern const float &homeTop;
 extern const bool &ringFocus;
+extern const bool &neutral;
+extern const bool &brand;
+extern const float &ringGap;
+extern const float &labelGap;
 extern const float &restFill;
 extern const float &restBrightness;
 extern const float &driftX;

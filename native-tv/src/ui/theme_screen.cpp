@@ -18,7 +18,11 @@ using say::msg;
 namespace ms = kit::motion::ms;
 
 constexpr double kKeepMs = 10000; // a theme nobody confirms goes back after this
-constexpr float kCardX = 80, kCardPitch = 600, kCardW = 560, kCardH = 315, kCardY = 314;
+// The previews share the width; each is drawn at 560x315 and scaled to its card.
+constexpr float kCardX = 80, kCardY = 314, kCardGap = 40, kPreviewW = 560, kPreviewH = 315;
+constexpr float kCardW = (kit::canvas::width - 2 * kCardX - kCardGap * (kThemeChoiceCount - 1)) / kThemeChoiceCount;
+constexpr float kCardPitch = kCardW + kCardGap, kCardH = kCardW * kPreviewH / kPreviewW;
+constexpr float kNameY = kCardY + kCardH + 23;
 constexpr Rect kSheet = {80, 840, 1760, 148};
 constexpr Rect kHints = {80, 998, 0, 30};
 constexpr const char *kOfferedTheme = "n-oled-care";
@@ -70,9 +74,9 @@ void preview(kit::Paint paint, Rect box, const kit::Palette &p) {
             else if (p.ringFocus)
                 scene.shape({tabX, y + 46, tabWidth[i], 3}, p.onSurface, 1.5f);
             else
-                scene.shape({tabX - 10, y + 20, tabWidth[i] + 20, 30}, p.focusFill, 15);
+                scene.shape({tabX - 10, y + 20, tabWidth[i] + 20, 30}, p.neutral ? p.glassStrong : p.focusFill, 15);
         }
-        scene.shape({tabX, y + 31, tabWidth[i], 8}, i == 0 ? (p.ringFocus ? p.onSurface : p.onFocus)
+        scene.shape({tabX, y + 31, tabWidth[i], 8}, i == 0 ? (p.ringFocus || p.neutral ? p.onSurface : p.onFocus)
                                                               : p.onSurface2,
                     4);
         tabX += tabWidth[i] + 28;
@@ -91,9 +95,12 @@ void preview(kit::Paint paint, Rect box, const kit::Palette &p) {
                 continue;
             }
             const Rect circle = {x + 24 + 44.0f * i, y + top, 32, 32};
-            scene.shape(circle, i == 0 ? apps[i] : dimmed(apps[i]), 16);
-            if (i == 0)
-                scene.shape(circle, kClear, 16).ring = {3, 0, p.focusRingColor};
+            const float rounding = p.appRadius < 0 ? 16 : p.appRadius * 32 / p.appW;
+            scene.shape(circle, i == 0 ? apps[i] : dimmed(apps[i]), rounding);
+            if (i == 0 && p.ringGap > 0)
+                scene.shape(circle, kClear, rounding).ring = {0, 3, p.focusRingColor};
+            else if (i == 0)
+                scene.shape(circle, kClear, rounding).ring = {3, 0, p.focusRingColor};
         }
     };
     if (!p.discover) {
@@ -362,20 +369,22 @@ void ThemeScreen::build(ScreenHost &host, kit::Paint paint) {
             const float shine = kit::focus::mix(kit::look::restBrightness, 1, kit::focus::clamp01(focus));
             if (shine < .999f)
                 scene.pushOpacity(shine);
-            preview(paint, card, *paletteOf(choice.id));
+            scene.pushTransform(Transform::scaleAbout(x, kCardY, kCardW / kPreviewW, kCardW / kPreviewW));
+            preview(paint, {x, kCardY, kPreviewW, kPreviewH}, *paletteOf(choice.id));
+            scene.popTransform();
             if (shine < .999f)
                 scene.popOpacity();
             if (sheet_ == Sheet::None && focus > .004f)
                 scene.shape(card, kClear, 16).ring = {3, 0, kit::focus::withAlpha(kit::elevation::focusRingColor, focus)};
-            paint.glyphs.text(scene, {x, 652, kCardW - 170, kit::type::title.line}, choice.name, kit::type::title,
+            paint.glyphs.text(scene, {x, kNameY, kCardW - 150, kit::type::title.line}, choice.name, kit::type::title,
                               focus > .5f ? kit::color::onSurface : kit::color::onSurface2);
             if (kit::themeId() == std::string(choice.id)) {
-                paint.glyphs.icon(scene, {x + kCardW - 150, 660, 28, 28}, "check", kit::color::accent);
-                paint.glyphs.text(scene, {x + kCardW - 114, 658, 114, kit::type::labelM.line},
+                paint.glyphs.icon(scene, {x + kCardW - 142, kNameY + 8, 28, 28}, "check", kit::color::accent);
+                paint.glyphs.text(scene, {x + kCardW - 106, kNameY + 6, 106, kit::type::labelM.line},
                                   msg("tv.theme.inUse", "In use"), kit::type::labelM, kit::color::onSurface2);
             }
-            paint.glyphs.text(scene, {x, 708, kCardW - 20, kit::type::labelM.line * 3}, choice.summary,
-                              kit::type::labelM, kit::color::onSurface2, Node::Align::Left, 3);
+            paint.glyphs.text(scene, {x, kNameY + 56, kCardW - 20, kit::type::labelM.line * 4}, choice.summary,
+                              kit::type::labelM, kit::color::onSurface2, Node::Align::Left, 4);
             scene.hits.push_back({card, cardId(i)});
         }
     }

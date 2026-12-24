@@ -66,21 +66,28 @@ void packed(Scene &scene, Rect area, Color fill) {
     scene.shape(area, fill, area.h / 2);
 }
 
-// Focus ring and shadow on the node itself; both fade with focus and vanish at 0.
-void applyFocus(Node &node, const focus::Look &look) {
-    if (look.ringAlpha <= 0)
-        return;
-    if (!look::liftFocus)
-        node.ring = {0, look.ringWidth, faded(elevation::focusRingColor, look.ringAlpha)};
-    node.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
-}
-// For a node that already carries its resting outline: the ring goes on a clear overlay, so the
-// shadow stays under the opaque fill.
+// The focus ring on a clear overlay of its own. A theme with look::ringGap stands it off the edge as
+// a frame, so a light picture and the ring stay apart.
 void focusRing(Scene &scene, Rect area, float rounding, float amount) {
     if (amount <= 0 || look::liftFocus)
         return;
+    const float gap = look::ringGap;
+    if (gap > 0) {
+        area = {area.x - gap, area.y - gap, area.w + 2 * gap, area.h + 2 * gap};
+        rounding += gap;
+    }
     Node &overlay = scene.shape(area, clear, rounding);
     overlay.ring = {0, elevation::focusRingWidth, faded(elevation::focusRingColor, amount)};
+}
+// Focus ring and shadow of the shape added last; both fade with focus and vanish at 0.
+void applyFocus(Scene &scene, Node &node, Rect area, float rounding, const focus::Look &look) {
+    if (look.ringAlpha <= 0)
+        return;
+    node.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
+    if (look::ringGap > 0)
+        focusRing(scene, area, rounding, look.ringAlpha);
+    else if (!look::liftFocus)
+        node.ring = {0, look.ringWidth, faded(elevation::focusRingColor, look.ringAlpha)};
 }
 void restOutline(Node &node) {
     node.ring = {1, 0, alpha::outline};
@@ -228,6 +235,11 @@ void tabPill(Paint paint, float left, float right, float alphaFactor, bool barFo
                           area.h / 2);
         return;
     }
+    if (look::neutral && !barFocused) {
+        // Quiet glass until focus is on the bar, so the one white thing on screen is the focus.
+        paint.scene.shape(area, faded(alpha::glassStrong, alphaFactor), roundRadius(area));
+        return;
+    }
     if (look::ringFocus) {
         // The selected tab is underlined, the width of its word; the ring, while the bar has focus,
         // is drawn by topBar.
@@ -247,7 +259,9 @@ void roundButton(Paint paint, const RoundButton &button) {
     Group group(scene, button.enter, look.scale != 1 ? &scale : nullptr);
     float rounding = button.rest.h / 2;
     Node &base = scene.shape(button.rest, button.fill, rounding);
-    if (button.avatar && look::ringFocus)
+    if (button.avatar && look::neutral)
+        base.color = color::surface3;
+    else if (button.avatar && look::ringFocus)
         // Not a lit disc: the avatar keeps its colour as a ring at 62% brightness.
         base.ring = {0, 3, focus::mix({0, 0, 0, 1}, rgb(0xB05E8A), .62f)};
     else if (button.avatar)
@@ -336,9 +350,10 @@ void topBar(Paint paint, const TopBar &bar) {
 
     for (size_t i = 0; i < tabs.size(); ++i) {
         // The selected tab is a light pill with dark ink, whether or not focus is on the bar. On a
-        // centred bar it is lighter glass with light ink, and the light pill only while focused.
+        // centred bar, and in a neutral theme, it is lighter glass with light ink, and the light pill
+        // only while focused.
         Color ink = static_cast<int>(i) == bar.selected
-                        ? (look::barCentred ? (bar.barFocused ? color::onFocus : color::onSurface)
+                        ? (look::barCentred || look::neutral ? (bar.barFocused ? color::onFocus : color::onSurface)
                            : look::ringFocus ? color::onSurface
                                              : color::onFocus)
                         : color::onSurface2;
@@ -359,7 +374,8 @@ void topBar(Paint paint, const TopBar &bar) {
     roundButton(paint, settings);
 
     text(paint, geometry::clock(), bar.clock, type::clock, color::onSurface, Node::Align::Right);
-    text(paint, geometry::brand(), "Native Tv", type::labelL, color::onSurface2, Node::Align::Right);
+    if (look::brand)
+        text(paint, geometry::brand(), "Native Tv", type::labelL, color::onSurface2, Node::Align::Right);
 }
 
 // ---- Hero and pagination -----------------------------------------------------------------------
@@ -393,7 +409,8 @@ void heroWall(Paint paint, const Hero &hero) {
                 // The prototype's radial tint, as a linear fade from the bottom-left corner.
                 Node &tint = scene.shape(screen, clear);
                 tint.gradient =
-                    gradient(55, {{faded(slot.tint, 1), 0}, {faded(slot.tint, 0), .7f}});
+                    gradient(55, {{look::neutral ? color::ink : faded(slot.tint, 1), 0},
+                                  {faded(look::neutral ? color::ink : slot.tint, 0), .7f}});
                 scene.popOpacity();
             }
             scene.popClip();
@@ -401,21 +418,23 @@ void heroWall(Paint paint, const Hero &hero) {
         }
         // Three static layers keep the text legible over any art.
         Color shade = color::ink;
+        // A neutral theme shows the wallpaper itself while no title is up: the shades are lighter then.
+        const float full = !look::neutral ? 1 : hero.title.empty() ? 0 : focus::clamp01(hero.text[1].alpha);
         Node &bottom = scene.shape(screen, clear);
         if (hero.dock)
             bottom.gradient = gradient(0, {{faded(shade, .74f), 0},
                                            {faded(shade, .34f), .22f},
                                            {faded(shade, 0), .46f}});
         else
-            bottom.gradient = gradient(0, {{faded(shade, .97f), 0},
-                                           {faded(shade, .78f), .22f},
+            bottom.gradient = gradient(0, {{faded(shade, focus::mix(.88f, .97f, full)), 0},
+                                           {faded(shade, focus::mix(.68f, .78f, full)), .22f},
                                            {faded(shade, .30f), .46f},
                                            {faded(shade, 0), .64f}});
         Node &left = scene.shape(screen, clear);
-        left.gradient = gradient(90, {{faded(shade, .60f), 0}, {faded(shade, 0), .58f}});
+        left.gradient = gradient(90, {{faded(shade, .60f * full), 0}, {faded(shade, 0), .58f}});
         Node &top = scene.shape(screen, clear);
         // Strong enough that the search and settings buttons keep 3:1 over bright art.
-        top.gradient = gradient(180, {{faded(shade, .72f), 0}, {faded(shade, 0), .26f}});
+        top.gradient = gradient(180, {{faded(shade, focus::mix(.56f, .72f, full)), 0}, {faded(shade, 0), .26f}});
         scene.popOpacity();
     }
     // Rises with the rows so cards stay legible once the hero has scrolled away.
@@ -545,12 +564,13 @@ void card(Paint paint, const PosterCard &poster) {
     // A theme without pictures draws the card as a tile: its title on a dark surface that lifts on
     // focus, with no art and so no veil.
     const bool art = look::pictures;
-    applyFocus(scene.shape(poster.rest,
+    applyFocus(scene,
+               scene.shape(poster.rest,
                            art ? color::surface2
                                : focus::mix(color::surface1, color::surface3,
                                             focus::clamp01(poster.focus)),
                            radius::md),
-               look);
+               poster.rest, radius::md, look);
     if (art && !poster.image.empty())
         scene.picture(poster.rest, 0, radius::md).value = poster.image;
     sheen(scene, poster.rest, radius::md, poster.focus);
@@ -590,7 +610,7 @@ void appCircle(Paint paint, const AppCircle &circle) {
     // The ring and the shadow belong to the circle, not to its fill, which is hidden once an
     // opaque picture covers it (Node::backing).
     if (look.ringAlpha > 0)
-        applyFocus(scene.shape(circle.rest, clear, rounding), look);
+        applyFocus(scene, scene.shape(circle.rest, clear, rounding), circle.rest, rounding, look);
     // The fill and the picture share one anti-aliased edge, so a fill in the app's colour shows
     // through the picture's rim as a light outline (LG gives Netflix, YouTube and Alexa white).
     // Under a picture the fill stops short of the edge, which then comes from the picture alone.
@@ -717,7 +737,7 @@ void appTile(Paint paint, const AppTile &tile) {
         base.gradient = gradient(150, {{tile.color, 0},
                                        {withByteAlpha(tile.color, 0xb0), .6f},
                                        {withByteAlpha(color::ink, 0x99), 1.4f}});
-    applyFocus(base, look);
+    applyFocus(scene, base, tile.rest, radius::md, look);
     if (tile.centred) {
         // No name on the tile: the app's art says it, and the page names the focused one.
         const bool light = .2126f * tile.color.r + .7152f * tile.color.g + .0722f * tile.color.b > .6f;
@@ -832,10 +852,12 @@ void toggle(Paint paint, Rect rect, float on, float rowFocus) {
     float rounding = rect.h / 2;
     Node &ring = scene.shape(rect, clear, rounding);
     ring.ring = {layout::toggleRing, 0, focus::inkAt(color::onSurface3, onFocusAt(.55f), rowFocus)};
+    // A neutral theme's accent is its focus fill, so on a focused row the two change places.
+    const float swapped = look::neutral ? rowFocus : 0;
     if (on > 0)
-        scene.shape(rect, faded(color::accent, on), rounding);
+        scene.shape(rect, faded(focus::inkAt(color::accent, color::onFocus, swapped), on), rounding);
     Color off = focus::inkAt(color::onSurface3, onFocusAt(.6f), rowFocus);
-    Color knobInk = focus::mix(off, color::onAccent, on);
+    Color knobInk = focus::mix(off, focus::inkAt(color::onAccent, color::focusFill, swapped), on);
     float grow = 1 + .18f * on;
     Rect knob = {rect.x + layout::toggleInset + layout::toggleTravel * on,
                  rect.y + layout::toggleInset, layout::toggleKnob, layout::toggleKnob};
@@ -986,14 +1008,16 @@ void keyCap(Paint paint, const KeyCap &key) {
     Scene &scene = paint.scene;
     Transform scale = focus::transformAt(key.rest, scaleNow);
     Group group(scene, key.enter, scaleNow != 1 ? &scale : nullptr);
-    scene.shape(key.rest, key.accent ? color::accent : color::surface2, radius::key);
+    // In a neutral theme the accent is the focus fill, so the main key is a lighter grey until focused.
+    const bool quiet = key.accent && look::neutral;
+    scene.shape(key.rest, quiet ? color::surface3 : key.accent ? color::accent : color::surface2, radius::key);
     if (key.latched)
         scene.shape(key.rest, alpha::accentDim, radius::key);
     if (key.focus > 0)
         scene.shape(key.rest, faded(color::focusFill, focus::clamp01(key.focus)), radius::key);
     focus::ringOnFocus(scene, key.rest, radius::key, key.focus);
     Color ink =
-        focus::inkAt(key.accent ? color::onAccent : color::onSurface, color::onFocus, key.focus);
+        focus::inkAt(key.accent && !quiet ? color::onAccent : color::onSurface, color::onFocus, key.focus);
     const TypeStyle &style = key.hint ? type::labelM : type::key;
     if (key.hint)
         ink = color::onSurface3;

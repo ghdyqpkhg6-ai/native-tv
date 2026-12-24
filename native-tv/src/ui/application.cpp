@@ -290,7 +290,11 @@ kit::MotionLevel Application::motionLevel() const {
 // Fork: whether anything on screen moves with the frame clock. A live wallpaper replaces Home's aurora, motes and
 // drift (home_view.cpp draws none of them over the video), so Home then needs frames only for the Apps page's aurora
 // floor; anything else redraws when it changes, and the TV's GPU rests.
+// A neutral theme has no aurora and no motes: only a still wallpaper's drift moves, on Home.
 bool Application::atmosphereVisible() const {
+    if (kit::look::neutral)
+        return !screen_ && state_.screen == Screen::Home && !home::liveWallpaper(state_.catalogue).valid() &&
+               (!state_.home.wallpaperShown.empty() || !state_.home.wallpaperTarget.empty());
     if (screen_)
         return !screen_->paintsWall();
     if (state_.screen != Screen::Home)

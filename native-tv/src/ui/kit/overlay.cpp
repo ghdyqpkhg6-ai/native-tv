@@ -51,16 +51,18 @@ void pillButton(Paint paint, const PillButton &button) {
     focus::Look look = focus::lookAt(button.rest, pillScale, button.focus);
     Transform scale = focus::transformAt(button.rest, look.scale);
     Group group(scene, button.enter, look.scale != 1 ? &scale : nullptr);
-    Color rest = button.primary ? color::accent : color::surface2;
+    // In a neutral theme the accent is the focus fill, so the main button is a lighter grey until focused.
+    const bool accent = button.primary && !look::neutral;
+    Color rest = accent ? color::accent : button.primary ? color::surface3 : color::surface2;
     Node &base = scene.shape(button.rest, focus::mix(rest, color::focusFill, button.focus),
                              button.rest.h / 2);
     if (look.ringAlpha > 0) {
-        if (!look::liftFocus)
+        if (!look::liftFocus && !look::neutral) // a white button needs no white ring
             base.ring = {0, look.ringWidth,
                          focus::withAlpha(elevation::focusRingColor, look.ringAlpha * .6f)};
         base.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
     }
-    Color ink = focus::inkAt(button.primary ? color::onAccent : color::onSurface, color::onFocus,
+    Color ink = focus::inkAt(accent ? color::onAccent : color::onSurface, color::onFocus,
                              button.focus);
     const TypeStyle &style = button.rest.h >= 64 ? type::title : type::labelL;
     float middle = button.rest.y + button.rest.h / 2;

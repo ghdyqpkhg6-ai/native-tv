@@ -834,7 +834,9 @@ class CatalogScreen final : public ScreenView {
         float room = tile.rest.w - 14 - layout::tilePad - 40 - 8;
         float width = std::min(paint.glyphs.measure(label, kit::type::labelS) + 20, room);
         Rect box = {tile.rest.x + tile.rest.w - 14 - width, tile.rest.y + 14, width, 28};
-        scene.shape(box, update ? kit::color::warn : Color{0, 0, 0, .36f}, 14);
+        scene.shape(box, !update               ? Color{0, 0, 0, .36f}
+                         : kit::look::neutral ? kit::color::focusFill
+                                              : kit::color::warn, 14);
         paint.glyphs.text(
             scene,
             {box.x, box.y + (28 - kit::type::labelS.line) / 2, width, kit::type::labelS.line},

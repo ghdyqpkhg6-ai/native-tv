@@ -107,6 +107,10 @@ HeroText linesOf(const ViewState &state, const Card &card) {
         text.description = "The videos in this row come from this account's subscriptions. Each Home "
                            "profile keeps its own account.";
         text.hint = card.data.size() > 1 ? "Switch" : "Add";
+    } else if (kit::look::neutral) {
+        // The row already shows the app or input and its name, so a neutral theme leaves the picture
+        // behind it alone.
+        return HeroText();
     } else if (card.kind == "dev" || card.kind == "ch") {
         text.source = card.kind == "dev" ? "Input" : "Channel";
         text.facts = card.subtitle;
@@ -737,8 +741,10 @@ void Application::homeRetargetHero(const Card &card, bool instant) {
     }
     HeroText next = linesOf(state_, card);
     if (instant || art.text == HeroText() || art.text == next) {
+        // Lines that follow none (a neutral theme's, after an app) rise in like the first ones.
+        const bool rises = instant || (kit::look::neutral && !(art.text == next));
         art.text = next;
-        if (instant)
+        if (rises)
             for (int i = 0; i < 3; ++i)
                 motion_.play(home::id("hx", i),
                              Tween(1, 0, ms::heroText, easing(ease::out),

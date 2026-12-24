@@ -17,7 +17,7 @@ void drawMark(kit::Paint paint, Rect box, float alpha) {
     const float radius = kDotRadius * box.w;
     paint.scene.shape({box.x + kDotX * box.w - radius, box.y + kDotY * box.h - radius, 2 * radius,
                        2 * radius},
-                      kit::focus::withAlpha(kGreen, alpha), radius);
+                      kit::focus::withAlpha(kit::look::neutral ? kit::color::onSurface : kGreen, alpha), radius);
 }
 
 void drawSplash(kit::Paint paint, double nowMs) {

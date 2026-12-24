@@ -64,8 +64,9 @@ inline Rect brand() {
     return {canvas::width - canvas::safeX - layout::brandW,
             look::barTop + (look::barH - type::labelL.line) / 2, layout::brandW, type::labelL.line};
 }
+// The clock ends where the name begins; in a theme that leaves the name out, at the margin.
 inline Rect clock() {
-    return {brand().x - layout::brandGap - layout::clockW,
+    return {(look::brand ? brand().x - layout::brandGap : canvas::width - canvas::safeX) - layout::clockW,
             look::barTop + (look::barH - type::clock.line) / 2, layout::clockW, type::clock.line};
 }
 inline Rect settingsButton() {
@@ -98,14 +99,14 @@ inline Rect dotSlot(int index, int count = layout::dotSlots, bool dock = false) 
             dock ? look::dotsTop : layout::dotsTop, layout::dotSlotW, layout::dotSlotH};
 }
 
-// Home rows: label, then items 36 px below, 212 px per row.
+// Home rows: label, then items look::labelGap below it, one look::rowPitch per row.
 // The first row sits at the theme's look::homeTop: under the hero (layout::rowsTop) for a theme with
 // a feed, near the top for one without.
 inline float rowLabelY(int row) {
     return look::homeTop + look::rowPitch * row;
 }
 inline float rowItemsY(int row) {
-    return rowLabelY(row) + layout::rowLabelH + layout::rowLabelGap;
+    return rowLabelY(row) + layout::rowLabelH + look::labelGap;
 }
 inline Rect rowLabel(int row) {
     return {canvas::safeX, rowLabelY(row), canvas::width - canvas::safeX, layout::rowLabelH};
@@ -117,7 +118,7 @@ inline float dockItemsY(int row) {
     return look::dockTop + look::dockPitch * row;
 }
 inline float dockLabelY(int row) {
-    return dockItemsY(row) - layout::rowLabelH - layout::rowLabelGap;
+    return dockItemsY(row) - layout::rowLabelH - look::labelGap;
 }
 inline Rect dockCapsule() {
     return {canvas::safeX / 2, look::dockTop - look::dockPad, canvas::width - canvas::safeX,

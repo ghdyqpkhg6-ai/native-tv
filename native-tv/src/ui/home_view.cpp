@@ -231,7 +231,7 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
                                             static_cast<float>(motion.value(home::id("rx", ri))));
                 right = std::max(right, left + 800);
             }
-            const float height = layout::rowLabelH + layout::rowLabelGap +
+            const float height = layout::rowLabelH + kit::look::labelGap +
                                  (home::isApps(row) ? kit::look::appH + 56 : layout::cardH + 12);
             Node &slab = paint.scene.shape({left, labelY - 12, right - left, height + 36},
                                            kit::color::surface2, kit::radius::lg);
@@ -509,6 +509,11 @@ void drawHome(kit::Paint paint, const Frame &frame) {
         kit::aurora(paint, seconds, 1 - wall, wash, stack);
         kit::motes(paint, seconds, 1 - wall);
     }
+    // A neutral theme has no wash of its own, so a page without the hero dims the wallpaper instead:
+    // its names stay readable over a bright picture.
+    if (kit::look::neutral && wall < .998f && (live.valid() || !home.wallpaperShown.empty()))
+        scene.shape({0, 0, kit::canvas::width, kit::canvas::height},
+                    kit::focus::withAlpha(kit::color::ink, .62f * (1 - wall)));
     if (apps) {
         kit::Hero none = heroOf(frame);
         none.wallAlpha = wall;

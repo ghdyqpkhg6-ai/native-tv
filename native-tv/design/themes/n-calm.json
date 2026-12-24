@@ -1,0 +1,80 @@
+{
+ "id": "n-calm",
+ "name": "Calm",
+ "summary": "Black, grey and white. The wallpaper and the app icons bring the colour.",
+ "order": 0,
+ "color": {
+  "ink": "#000000",
+  "surface1": "#1C1C1E",
+  "surface2": "#262629",
+  "surface3": "#3A3A3D",
+  "onSurface": "#FFFFFF",
+  "onSurface2": "#C9C9CE",
+  "onSurface3": "#98989D",
+  "accent": "#FFFFFF",
+  "onAccent": "#000000",
+  "focusFill": "#FFFFFF",
+  "onFocus": "#000000",
+  "warn": "#FF7A70",
+  "bad": "#FF7A70",
+  "pillRest": "#2C2C2E",
+  "navButton": "#262629"
+ },
+ "colorFloat": {
+  "wash": [
+   0,
+   0,
+   0
+  ]
+ },
+ "colorAlpha": {
+  "outline": [
+   "#FFFFFF",
+   0
+  ],
+  "outlineStrong": [
+   "#FFFFFF",
+   0.24
+  ],
+  "accentDim": [
+   "#FFFFFF",
+   0.14
+  ],
+  "scrimStrong": [
+   "#000000",
+   0.86
+  ],
+  "glass": [
+   "#FFFFFF",
+   0.1
+  ],
+  "glassStrong": [
+   "#FFFFFF",
+   0.18
+  ]
+ },
+ "focusRingColor": "#FFFFFF",
+ "radius": {
+  "sm": 10,
+  "md": 18,
+  "lg": 22,
+  "xl": 30,
+  "key": 18
+ },
+ "look": {
+  "wall": 0,
+  "neutral": true,
+  "brand": false,
+  "ringGap": 5,
+  "labelGap": 24,
+  "homeTop": 516,
+  "rowPitch": 286,
+  "appW": 132,
+  "appH": 132,
+  "appRadius": 30,
+  "appGapNamed": 44,
+  "shadowDy": 18,
+  "shadowBlur": 48,
+  "shadowAlpha": 0.5
+ }
+}
