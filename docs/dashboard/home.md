@@ -182,22 +182,9 @@ Over SSH, `tvwebctl restore-nativetv-home` does what **Use LG Home** does. Unins
 
 Earlier builds installed a separate Native Tv Home app and changed the TV's Home and start-up settings to it. The first start of a newer server puts back any of those settings that still name that app, gives the Home button back to LG's filters, and removes the app.
 
-## Layouts
+## App icons
 
-The TV app's Home settings, **Appearance**, choose how Home is laid out. **Google TV** is the layout described above, and stays the default. **Classic**, **Liquid Glass** and **Ribbon** draw the apps as tiles. Six more lay out the same rows differently; the remote, editing the apps and the Apps tab work the same in each, and each is drawn over the wallpaper or live wallpaper:
-
-| Layout | What it shows |
-| :-- | :-- |
-| **Ambient** | The wallpaper whole, with a large clock, the date and the picture's name. The apps are a dock in the chosen **App bar style** (Aurora Glass Bar when none is chosen), which fades away with the top bar after eight seconds without a key press; the next key only brings them back. The clock moves a few pixels each minute. |
-| **Spotlight** | The apps as one row of large tiles along the bottom. The screen behind them washes in the focused app's colour, with its name and description above. |
-| **Side Rail** | Home's rows beside a menu of their names, which follows the focused row. The focused title's art fills the screen behind them. |
-| **Dashboard Tiles** | The apps as a grid of tiles in their own colours, the first one two by two, beside a column with the clock and date, the picture mode and the wallpaper. The arrows go to the nearest tile in their direction. |
-| **Poster Carousel** | One row at a time across the middle of the screen, with the focused item at the centre and the row names along the top. Up and Down change row. |
-| **Minimal Type** | The apps' names as a large list on near-black, the focused one in white beside its icon. Up and Down move along the list. |
-
-Ambient, Spotlight, Dashboard Tiles and Minimal Type show the apps only; Side Rail and Poster Carousel keep every row.
-
-**Appearance** lists the layouts in three groups: **Rows and artwork** (Google TV, Classic, Liquid Glass, Side Rail, Poster Carousel), **Wallpaper first** (Ribbon, Ambient, Spotlight) and **Grids and lists** (Dashboard Tiles, Minimal Type), with **App bar** after them. The focus passes over the groups' names. With the focus on a layout, Home behind the panel is shown in it, under a lighter shade and a **Preview** label, with the TV's own apps, rows and wallpaper; nothing is saved until OK chooses it, and Back leaves the layout as it was.
+The TV app's Home settings, **App icons**, choose how Home's app icons look: **Colourful** (the default), each logo on a tile in its brand's colour; **White**, white logos on dark grey tiles; and **Own colour on grey**, logos in their own colours on the same tiles. An app the icon set does not cover keeps its own icon in all three. The choice belongs to the profile, as `iconStyle` in the Home layout.
 
 ## Arranging
 

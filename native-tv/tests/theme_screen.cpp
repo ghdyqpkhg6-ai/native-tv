@@ -53,11 +53,13 @@ void pickerChecks() {
     World world;
     world.app.open("tvtheme");
     world.settle(600);
-    check(world.screen() == "tvtheme" && world.app.shows("TV theme") && world.app.shows("OLED Care"),
-          "The picker opens and names both themes");
+    check(world.screen() == "tvtheme" && world.app.shows("TV theme") && world.app.shows("OLED Care") &&
+              world.app.shows("Calm"),
+          "The picker opens and names the themes");
     check(world.app.shows("In use") && themeNow() == "n-google-tv", "The theme in use is marked");
 
-    // OK on the other theme: it shows at once, is saved, and a sheet offers to keep it.
+    // OK on another theme, OLED Care after Calm: it shows at once, is saved, and a sheet offers to keep it.
+    world.press(Key::Right, 100);
     world.press(Key::Right, 100);
     world.press(Key::Ok, 400);
     check(themeNow() == "n-oled-care" && kit::look::ringFocus, "OK shows the theme at once");
@@ -85,6 +87,7 @@ void pickerChecks() {
 
     // No answer to the sheet: after ten seconds the TV goes back by itself.
     world.press(Key::Left, 100);
+    world.press(Key::Left, 100);
     world.press(Key::Ok, 400);
     check(themeNow() == "n-google-tv" && world.app.shows("Keep Google TV?"), "Choosing Google TV asks to keep it");
     answerLastWrite(world, 200, R"({"ok":true,"tvTheme":"n-google-tv"})");
@@ -100,6 +103,7 @@ void refusedSaveChecks() {
     World world;
     world.app.open("tvtheme");
     world.settle(600);
+    world.press(Key::Right, 100);
     world.press(Key::Right, 100);
     world.press(Key::Ok, 400);
     check(themeNow() == "n-oled-care", "The theme shows before the server has answered");

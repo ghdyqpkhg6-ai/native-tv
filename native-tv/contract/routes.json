@@ -882,7 +882,7 @@
       "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
       "bodyLimit": {"max": 1024, "unit": "bytes"},
       "owner": "native",
-      "notes": "Fork: Home's live wallpaper. The TV app asks {\"play\": true} every few seconds while Home is on screen and {\"play\": false} when it leaves; {\"saver\": true} plays the screen saver's video, silent. The file is the active profile's liveWallpaper (daemon/home_video_player.hpp)."
+      "notes": "Fork: Home's live wallpaper. The TV app asks {\"play\": true} every few seconds while Home is on screen and {\"play\": false} when it leaves; {\"saver\": true} plays the screen saver's video, silent. Nothing plays while config.json does not switch live wallpapers on (liveWallpapers.enabled). The file is the active profile's liveWallpaper (daemon/home_video_player.hpp)."
     },
     {
       "paths": ["/api/home/saver"],
@@ -892,6 +892,15 @@
       "bodyLimit": {"max": 0, "unit": "bytes"},
       "owner": "native",
       "notes": "Fork: the TV app closed the live wallpaper screen saver; the app open before it comes back. Any body is read and ignored."
+    },
+    {
+      "paths": ["/api/youtube/account"],
+      "methods": ["GET"],
+      "auth": "token",
+      "csrf": "not applicable",
+      "bodyLimit": {"max": 0, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Fork. The YouTube account linked to Home's active profile, and the state of a sign-in in progress."
     },
     {
       "paths": ["/api/youtube/account/link", "/api/youtube/account/unlink", "/api/youtube/account/use"],

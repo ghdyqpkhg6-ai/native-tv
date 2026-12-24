@@ -12,7 +12,27 @@ A TV screen takes its type, colour, shape, spacing and motion from the tokens, n
 
 ## Themes
 
-`tokens.json` is the theme `n-google-tv`. Each file in `native-tv/design/themes/` is another theme, and names only what differs from it: colours (`color`, `colorFloat`, `colorAlpha`, `focusRingColor`), `radius` (the corner radii) and `look`, the values that are not colours: where a theme draws the top bar, how big its app tiles are, how far apart its rows sit, how a focused item lifts, and whether it lays Home out on a dock. An optional `order` puts the theme in the picker (themes without one come last, by name). `gen_tokens.py` writes one `Palette` per theme into `tokens.hpp` and `palette.cpp`. `kit::useTheme(id)` switches the palette in use, and `color::name`, `alpha::name`, `radius::name` and `look::name` read it, so a screen's code does not change with the theme. `nativetv-tv --theme ID` starts the client in a theme; the `oled-*` and `apple-*` golden cases use it. Type, spacing and motion are the same in every theme.
+`tokens.json` is the theme `n-google-tv`. Each file in `native-tv/design/themes/` is another theme, and names only what differs from it: colours (`color`, `colorFloat`, `colorAlpha`, `focusRingColor`), `radius` (the corner radii) and `look`, the values that are not colours: where a theme draws the top bar, how big its app tiles are, how far apart its rows sit, how a focused item lifts, whether it lays Home out on a dock, and whether it is without a hue of its own (`neutral`). An optional `order` puts the theme in the picker (themes without one come last, by name). `gen_tokens.py` writes one `Palette` per theme into `tokens.hpp` and `palette.cpp`. `kit::useTheme(id)` switches the palette in use, and `color::name`, `alpha::name`, `radius::name` and `look::name` read it, so a screen's code does not change with the theme. `nativetv-tv --theme ID` starts the client in a theme; the `calm-*`, `oled-*` and `apple-*` golden cases use it. Type, spacing and motion are the same in every theme.
+
+### n-calm
+
+Black, grey and white. The wallpaper and the app icons bring the colour, so the theme adds none, and white is kept for what is focused, on or chosen. The phone's dashboard uses the same greys (`native-tv/web/ui/theme.css`). Its departures from `n-google-tv`:
+
+| Token | n-calm | n-google-tv | Reason |
+|---|---|---|---|
+| `ink` | #000000 | #0C0B0E | The page is black, so a grey surface is the lightest thing at rest. |
+| `surface1` to `surface3` | #1C1C1E, #262629, #3A3A3D | #16151A, #201F26, #2C2B34 | Three greys without a hue, wide enough apart to read as a row, a card and a control. |
+| `onSurface` to `onSurface3` | #FFFFFF, #C9C9CE, #98989D | #F1EEF4, #B9B4C2, #8A8495 | #98989D is 6:1 on `surface1`. |
+| `accent` / `onAccent` | #FFFFFF / #000000 | #A8C7FA / #062E6F | A switch that is on is white. On a focused row, itself white, the switch and its knob change places. |
+| `focusFill` / `onFocus` | #FFFFFF / #000000 | #F1EEF4 / #131118 | |
+| `warn` and `bad` | #FF7A70 | #FFB784, #FF8A80 | The one hue, for what is wrong. |
+| `alpha::outline` | 0 | 0.12 | Surfaces are told apart by their grey, not by a hairline. |
+| `wash`, `look.wall` and `look.neutral` | black, 0, true | teal, 1, false | No aurora, motes, tint or focus glow. While no title is up, the shades over the wallpaper are lighter, so the picture shows. |
+| `look.brand` | false | true | No product name beside the clock. |
+| `look.ringGap` | 5 | 0 | The ring stands off the edge as a frame: a white ring on a white icon would not show. |
+| `look.appW`, `look.appH`, `look.appRadius` | 132, 132, 30 | 112, 112, a circle | Rounded squares, the shape of the icon pack's tiles. |
+| `look.rowPitch`, `look.homeTop`, `look.labelGap`, `look.appGapNamed` | 286, 516, 24, 44 | 252, 556, 12, 60 | Room for the larger icons and the frame. |
+| `radius` | 10, 18, 22, 30 | 8, 12, 20, 28 | |
 
 ### n-oled-care
 

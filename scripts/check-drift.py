@@ -84,7 +84,7 @@ def check_deploy():
     for d in SHIPPED:
         for f in (ASSETS / d).rglob('*'):
             if f.is_file() and '__pycache__' not in f.parts:
-                on_disk.add('assets/' + str(f.relative_to(ASSETS)))
+                on_disk.add('assets/' + f.relative_to(ASSETS).as_posix())
     if (ASSETS / 'favicon.svg').exists():
         on_disk.add('assets/favicon.svg')
     # The dashboard is installed from native-tv/web (deploy.sh maps assets/ui*).
@@ -92,7 +92,7 @@ def check_deploy():
     if web.exists():
         for f in web.rglob('*'):
             if f.is_file():
-                on_disk.add('assets/' + str(f.relative_to(web)))
+                on_disk.add('assets/' + f.relative_to(web).as_posix())
     for missing in sorted(on_disk - listed):
         problems.append('%s: %s is not in FILES, so it is never installed' % (where, missing))
     for gone in sorted(listed - on_disk):

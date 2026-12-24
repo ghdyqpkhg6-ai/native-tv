@@ -55,11 +55,12 @@ Object.keys(TABS).forEach(function (key) { panelIds[TABS[key]] = true; });
 })();
 
 (function testTabIndicatorLeavesThePageAlone() {
-  // The bar re-places its indicator on every `hidden` write, which an LCD set makes each poll
-  // (the OLED care tab). It used to scrollIntoView, which dragged the page up to the bar (#22).
-  var source = /function placeTabIndicators\(\) \{[\s\S]*?\n\}/.exec(tabsJs);
+  // The bar re-places its indicator on every resize and on every `hidden` write, which an LCD set
+  // makes each poll (the OLED care tab). It used to scrollIntoView, which dragged the page up to
+  // the bar (#22). Only a tab that was chosen is scrolled to.
+  var source = /function placeTabIndicators\(reveal\) \{[\s\S]*?\n\}/.exec(tabsJs);
   assert(source, 'placeTabIndicators is in tabs.js');
-  function place(scrollLeft, offsetLeft) {
+  function place(scrollLeft, offsetLeft, reveal) {
     var indicator = { style: {} };
     var current = {
       offsetLeft: offsetLeft, offsetWidth: 100,
@@ -69,14 +70,15 @@ Object.keys(TABS).forEach(function (key) { panelIds[TABS[key]] = true; });
       scrollLeft: scrollLeft, clientWidth: 300,
       querySelector: function (sel) { return /tab-ind/.test(sel) ? indicator : current; }
     };
-    vm.runInNewContext(source[0] + '\nplaceTabIndicators();', {
+    vm.runInNewContext(source[0] + '\nplaceTabIndicators(' + reveal + ');', {
       document: { querySelectorAll: function () { return [bar]; } }
     });
     return bar.scrollLeft;
   }
-  assert.strictEqual(place(0, 400), 200, 'a tab past the right edge scrolls the bar to show it');
-  assert.strictEqual(place(100, 50), 50, 'a tab past the left edge scrolls the bar back');
-  assert.strictEqual(place(100, 150), 100, 'a tab in view leaves the bar where it is');
+  assert.strictEqual(place(0, 400, true), 200, 'a chosen tab past the right edge scrolls the bar to show it');
+  assert.strictEqual(place(100, 50, true), 50, 'a chosen tab past the left edge scrolls the bar back');
+  assert.strictEqual(place(100, 150, true), 100, 'a chosen tab in view leaves the bar where it is');
+  assert.strictEqual(place(0, 400, false), 0, 'a resize or a poll leaves the bar where it is');
   console.log('  ok: placing the indicator scrolls the bar, not the page');
 })();
 

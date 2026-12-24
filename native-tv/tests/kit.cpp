@@ -1,5 +1,6 @@
 #include "core/themes.hpp"
 #include "ui/application.hpp"
+#include "ui/kit/ambience.hpp"
 #include "ui/kit/components.hpp"
 #include "ui/kit/focus.hpp"
 #include "ui/kit/geometry.hpp"
@@ -110,6 +111,20 @@ void tokens() {
     check(kit::useTheme("n-google-tv") && sameColor(kit::color::ink, kit::rgb(0x0C0B0E)) &&
               kit::look::pictures,
           "A theme can be switched back");
+    // Calm: no hue in any role but the warning's, its wall painted by the wallpaper alone, no brand colours.
+    {
+        check(kit::useTheme("n-calm") && kit::look::neutral && !kit::look::brand && kit::look::wall == 0 &&
+                  kit::look::pictures && !kit::look::ringFocus && kit::look::ringGap == 5,
+              "n-calm keeps its pictures, without a wash, brand colours or a ring for focus");
+        const auto grey = [](const Color &color) { return near(color.r, color.g, .021f) && near(color.g, color.b, .021f); };
+        check(sameColor(kit::color::ink, kit::rgb(0x000000)) && sameColor(kit::color::accent, kit::rgb(0xFFFFFF)) &&
+                  sameColor(kit::color::onAccent, kit::rgb(0x000000)) && grey(kit::color::surface1) &&
+                  grey(kit::color::surface2) && grey(kit::color::surface3) && grey(kit::color::onSurface2) &&
+                  grey(kit::color::onSurface3) && grey(kit::color::pillRest) && grey(kit::color::navButton),
+              "n-calm is black, grey and white");
+        check(kit::useTheme("n-google-tv") && !kit::look::neutral && kit::look::brand,
+              "Back on the default theme, the brand colours return");
+    }
     // Apple TV: a centred glass bar, landscape app tiles and its own radii. What a theme sets does not
     // stick: back on the default, the left-aligned bar, the circles and the radii return.
     {
@@ -252,7 +267,7 @@ void focusMath() {
 
     focus::Look rest = focus::lookAt(card, kit::motion::scale::card, 0);
     check(sameRect(rest.rect, card) && rest.ringAlpha == 0 && rest.shadowAlpha == 0 &&
-              rest.ringWidth == 4,
+              rest.ringWidth == kit::elevation::focusRingWidth,
           "An unfocused card has no ring and no shadow");
     focus::Look half = focus::lookAt(card, kit::motion::scale::card, .5f);
     check(near(half.ringAlpha, .5f) && near(half.shadowAlpha, .31f) && half.shadowDy == 22 &&
@@ -924,6 +939,9 @@ void keys() {
 } // namespace
 
 int main() {
+    // The checks hold the scene as drawn without the fork's atmosphere (a focused item's glow and
+    // the extra zoom).
+    kit::setMotionLevel(kit::MotionLevel::Off);
     try {
         tokens();
         motionTokens();

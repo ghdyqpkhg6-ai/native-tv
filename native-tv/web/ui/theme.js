@@ -37,7 +37,7 @@ const THEME_MARKS = { auto: 'contrast', light: 'light_mode', dark: 'dark_mode' }
       btn.setAttribute('aria-label', label);
     }
     const mc = document.querySelector('meta[name="theme-color"]');
-    if (mc) mc.content = resolved() === 'light' ? '#f7faf8' : '#111411';
+    if (mc) mc.content = resolved() === 'light' ? '#F4F4F6' : '#000000';
   }
 
   function nextSetting() {

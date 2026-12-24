@@ -592,7 +592,8 @@
       ]
     },
     {
-      "name": "live-rest", "timeout": 600,
+      "name": "live-rest",
+      "timeout": 600,
       "time": 14000,
       "fixture": "dashboard",
       "args": [
@@ -601,7 +602,8 @@
       ]
     },
     {
-      "name": "live-focus", "timeout": 600,
+      "name": "live-focus",
+      "timeout": 600,
       "time": 15000,
       "fixture": "dashboard",
       "args": [
@@ -1413,6 +1415,7 @@
     },
     {
       "name": "apple-live-focus",
+      "timeout": 600,
       "time": 15000,
       "fixture": "dashboard",
       "args": [
@@ -1549,6 +1552,147 @@
         "tvtheme",
         "--theme",
         "n-apple-tv"
+      ]
+    },
+    {
+      "name": "calm-home-rest",
+      "time": 3000,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-calm"
+      ]
+    },
+    {
+      "name": "calm-apps-kinds",
+      "time": 3200,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-calm"
+      ],
+      "script": [
+        {
+          "at": 1450,
+          "key": "up"
+        },
+        {
+          "at": 1500,
+          "key": "up"
+        },
+        {
+          "at": 1510,
+          "key": "right"
+        },
+        {
+          "at": 1600,
+          "key": "ok"
+        },
+        {
+          "at": 2260,
+          "key": "right"
+        }
+      ]
+    },
+    {
+      "name": "calm-settings-groups",
+      "time": 3500,
+      "fixture": "dashboard",
+      "args": [
+        "--screen",
+        "dashboard",
+        "--theme",
+        "n-calm"
+      ]
+    },
+    {
+      "name": "calm-quick-main",
+      "time": 3000,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-calm"
+      ],
+      "script": [
+        {
+          "at": 1450,
+          "key": "up"
+        },
+        {
+          "at": 1500,
+          "key": "up"
+        },
+        {
+          "at": 1560,
+          "key": "right"
+        },
+        {
+          "at": 1620,
+          "key": "right"
+        },
+        {
+          "at": 1680,
+          "key": "right"
+        },
+        {
+          "at": 1710,
+          "key": "right"
+        },
+        {
+          "at": 1740,
+          "key": "right"
+        },
+        {
+          "at": 1800,
+          "key": "ok"
+        }
+      ]
+    },
+    {
+      "name": "calm-profiles",
+      "time": 3000,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-calm"
+      ],
+      "script": [
+        {
+          "at": 1450,
+          "key": "up"
+        },
+        {
+          "at": 1500,
+          "key": "up"
+        },
+        {
+          "at": 1560,
+          "key": "left"
+        },
+        {
+          "at": 1620,
+          "key": "ok"
+        }
+      ],
+      "profiles": 3
+    },
+    {
+      "name": "calm-tvtheme-picker",
+      "time": 2400,
+      "fixture": "dashboard",
+      "args": [
+        "--screen",
+        "tvtheme",
+        "--theme",
+        "n-calm"
       ]
     }
   ]

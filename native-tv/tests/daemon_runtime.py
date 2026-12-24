@@ -11462,8 +11462,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                 fresh = control("setReleaseCheck", False)[1]
                 self.assertEqual(fresh["tvTheme"], "n-google-tv")
                 self.assertEqual([theme["id"] for theme in fresh["tvThemes"]],
-                         ["n-google-tv", "n-oled-care", "n-apple-tv"])
-                self.assertEqual(fresh["tvThemes"][1]["name"], "OLED Care")
+                         ["n-google-tv", "n-calm", "n-oled-care", "n-apple-tv"])
+                self.assertEqual([theme["name"] for theme in fresh["tvThemes"]][1:3], ["Calm", "OLED Care"])
                 for bad in ("n-nope", "", 7, None):
                     self.assertEqual(control("setTvTheme", bad)[1]["error"], "That theme does not exist")
                 self.assertNotIn("tvTheme", saved())

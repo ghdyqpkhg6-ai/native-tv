@@ -12,18 +12,14 @@ const FLAT = { net: true };
  *
  * Observed on this panel: ~37C idle, ~61C sustained during Dolby Vision
  * playback. 75C therefore leaves real headroom above anything seen in normal
- * use, so amber means "worth a look" rather than "business as usual".
+ * use, so red means "worth a look" rather than "business as usual".
  */
-var TEMP_WARN = 75, TEMP_CRIT = 85;
+var TEMP_WARN = 75;
 function thermal(deg) {
-  if (deg >= TEMP_CRIT) return 'var(--c-error)';
-  if (deg >= TEMP_WARN) return 'var(--c-warning)';
-  return 'var(--c-primary)';
+  return deg >= TEMP_WARN ? 'var(--c-error)' : 'var(--c-primary)';
 }
 function headroom(pct, warn) {
-  if (pct >= warn) return 'var(--c-error)';
-  if (pct >= warn * 0.8) return 'var(--c-warning)';
-  return 'var(--c-primary)';
+  return pct >= warn ? 'var(--c-error)' : 'var(--c-primary)';
 }
 // A gauge, meter or core bar reads its fill from --v (0 to 1) and its tone from --gauge.
 function setLevel(el, fraction, tone) {
@@ -296,7 +292,7 @@ async function tick() {
       q('remote-pct').textContent = rem.battery;
       const gFill = q('remote-gauge-fill');
       gFill.style.width = Math.max(5, Math.min(100, rem.battery)) + '%';
-      gFill.style.background = rem.battery <= 15 ? 'var(--c-error)' : rem.battery <= 30 ? 'var(--c-warning)' : 'var(--c-primary)';
+      gFill.style.background = rem.battery <= 15 ? 'var(--c-error)' : 'var(--c-primary)';
       q('remote-model-val').textContent = rem.model ? rem.model.replace(/^LGE\s*/i, '') : t('metrics.remote.name', 'Magic Remote');
       q('remote-fw-val').textContent = rem.firmware || '—';
       if (q('remote-fw-row')) q('remote-fw-row').hidden = !rem.firmware;

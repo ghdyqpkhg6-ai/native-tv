@@ -1338,8 +1338,9 @@ int main() {
 
         {
             // Fork: a live wallpaper replaces the aurora, motes and drift, so an idle Home over it asks for no
-            // frames at all; without one the atmosphere keeps its half-rate ambient frames.
-            auto settled = [&](bool live) {
+            // frames at all; without one the atmosphere keeps its half-rate ambient frames. Top picks cycle in
+            // the hero, whose progress is ambient too.
+            auto settled = [&](bool live, bool picks) {
                 FakeTransport transport;
                 Application app(transport);
                 app.update(0);
@@ -1349,7 +1350,7 @@ int main() {
                 if (live)
                     catalogue.replace(catalogue.rfind('}'), 0, R"(,"videos":[{"id":"black-hole.mp4","title":"black hole","credit":""}])");
                 reply(app, "catalogue", catalogue);
-                reply(app, "discover", fullFeed);
+                reply(app, "discover", picks ? fullFeed : R"({"ok":true,"rails":[]})");
                 app.scene();
                 uint32_t at = run(app, 16, 9000);
                 bool anyFrame = false, onlyAmbient = true;
@@ -1360,9 +1361,10 @@ int main() {
                 }
                 return std::make_pair(anyFrame, onlyAmbient);
             };
-            const auto overVideo = settled(true);
+            const auto overVideo = settled(true, false);
             check(!overVideo.first, "An idle Home over a live wallpaper asks for no frames");
-            const auto overWall = settled(false);
+            check(settled(true, true).second, "Top picks cycling over a live wallpaper ask only for ambient frames");
+            const auto overWall = settled(false, true);
             check(overWall.first && overWall.second, "Without a live wallpaper the atmosphere keeps only ambient frames");
         }
         // ---- Fork: the live wallpaper screen saver (saver_screen.cpp) ---------------------------

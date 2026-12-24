@@ -1,4 +1,5 @@
 #include "service/home_profiles.hpp"
+#include "service/home_videos.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -116,6 +117,22 @@ int main() {
     HomeDocumentUpdate resetPage = updateHomeLayout(savedPage.document, resetBody);
     assert(resetPage.document["hidden"]["app"].size() == 5 &&
            resetPage.document["hidden"]["appsTab"].dump() == resetPage.document["hidden"]["app"].dump());
+
+    // The icon style: in colour until another set is chosen; a set nobody has changes nothing.
+    assert(document["iconStyle"].string() == "colour");
+    Json iconLayout = Json::object();
+    iconLayout.set("iconStyle", Json::text("white"));
+    HomeDocumentUpdate whiteIcons = updateHomeLayout(document, iconLayout);
+    assert(whiteIcons.changed && whiteIcons.document["iconStyle"].string() == "white" &&
+           whiteIcons.response["layout"]["iconStyle"].string() == "white");
+    iconLayout.set("iconStyle", Json::text("../white"));
+    assert(updateHomeLayout(whiteIcons.document, iconLayout).document["iconStyle"].string() == "white");
+    assert(normalizeHomeDocument(Json::parse(R"({"iconStyle":"neon"})"))["iconStyle"].string() == "colour");
+
+    // Live wallpapers are off until config.json switches them on.
+    assert(!liveWallpapersOn(Json::object()) &&
+           !liveWallpapersOn(Json::parse(R"({"liveWallpapers":{"enabled":false}})")) &&
+           liveWallpapersOn(Json::parse(R"({"liveWallpapers":{"enabled":true}})")));
 
     Json add = Json::object();
     add.set("action", Json::text("add"));

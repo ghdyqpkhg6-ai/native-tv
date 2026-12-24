@@ -96,6 +96,18 @@ int main() {
     // With no assets root the pack is skipped: that is how the route serves an app's own art (own=1).
     require(service::readAppIcon("com.example.titled", systemRoot, "").bytes == icon,
             "an empty assets root did not serve the app's own icon");
+    // A style is another pack beside the first; what it lacks comes from the first pack, and a style
+    // nobody has is the first pack too.
+    const std::string whitePack = assets + "/app-icons/app-icons-white.pack";
+    writeFile(whitePack, "NTVICONS 1\npacked.id 0 5\n\nWWWWW");
+    require(service::readAppIcon("packed.id", systemRoot, assets, "white").bytes == "WWWWW",
+            "the white set's icon was not served");
+    require(service::readAppIcon("com.example.titled", systemRoot, assets, "white").bytes == "BBBB",
+            "an icon the white set lacks did not come from the first pack");
+    require(service::readAppIcon("packed.id", systemRoot, assets, "tinted").bytes == "AAAAA" &&
+                service::readAppIcon("packed.id", systemRoot, assets, "../white").bytes == "AAAAA",
+            "a missing or unknown style did not fall back to the first pack");
+    unlink(whitePack.c_str());
     unlink(pack.c_str());
     require(service::readAppIcon("com.example.titled", systemRoot, assets).bytes == icon,
             "missing pack did not fall back to the app's own icon");

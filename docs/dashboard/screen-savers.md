@@ -33,6 +33,8 @@ On webOS 12 and later they are experimental: the tab shows a switch above the li
 
 ## Live wallpaper screen saver
 
+Live wallpapers are off unless `config.json` has `"liveWallpapers": {"enabled": true}`, read when the server starts. While they are off, the setting below and Home's live wallpaper and music settings are not shown, and none plays; the choices made before are kept.
+
 The TV app's **System** section, under **Timers**, has **Live wallpaper screen saver**: Off (the default), 1, 2, 3, 5, 10, 15 or 30 minutes. After the TV has sat idle that long, Native Tv Home comes to the front and plays one of the TV's own live wallpapers full screen on the TV's video decoder, silent, with the time and date small in a corner. The time and date move a few pixels each minute. Any key on the remote, or a click, closes it, and the app that was open before comes back; Home and other apps opened from the remote end it too.
 
 Idle means what it does for [Switch off when idle](advanced.md#switch-off-when-idle): no key pressed and no app, input or volume changed. It never starts while anything is playing, on an HDMI input or on Live TV, or over LG's own screen saver; a film paused for good gets it within half a minute of the time. It needs Native Tv Home and `allowControl`. The saver's own video does not keep the TV on: Switch off when idle still switches it off.
