@@ -895,6 +895,12 @@ bool runIdleCase() {
         enforcer->noteActivity();
         settle(600);
         check(saverStarts() == 1, "the idle screen saver skips active playback");
+
+        check(loop.post([&]() {
+            state.update(state::Event{"media", "snapshot", Json::text("{\"state\":\"unloaded\"}"), wall, false, true});
+        }), "the closed video should reach the event loop");
+        check(waitForOccurrences(details, "turnOnScreenSaver", 2, std::chrono::seconds(3)),
+              "a video that has been closed does not hold the idle screen saver back");
         ok = true;
     } catch (const std::exception &error) {
         std::fprintf(stderr, "FAIL: %s\n", error.what());

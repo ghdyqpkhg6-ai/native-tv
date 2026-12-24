@@ -578,11 +578,13 @@ bool ScreenTimeEnforcer::canStartIdleScreensaver() const {
     const std::string powerState = compactState(power["state"].string());
     const std::string app = snapshot["application"]["app"].string();
     const Json media = Json::parse(snapshot["media"]["snapshot"].string());
+    // webOS 10 leaves the last player at "unloaded" once its video is closed, rather than "idle".
     const std::string playback = compactState(media["state"].string());
     return !acting_ && power["systemOn"].boolean() && power["screenOn"].boolean() &&
            (powerState == "active" || powerState == "on") && !app.empty() &&
            !names::isHdmiKey(app) && app != "livetv" &&
-           (playback == "idle" || playback == "paused" || playback == "stopped");
+           (playback == "idle" || playback == "paused" || playback == "stopped" ||
+            playback == "unloaded");
 }
 
 void ScreenTimeEnforcer::updateIdleScreensaver(bool activity) {

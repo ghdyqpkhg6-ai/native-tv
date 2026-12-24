@@ -2005,7 +2005,7 @@ The debloating engine (`background_services`, kept by `services_keeper`) switche
 
 ## Screensaver Staging & Boot Persistence
 
-The one- and two-minute idle timers run on the daemon's event loop. Remote key presses, app changes and audio changes restart the countdown. At expiry the timer checks that the live power, app and playback state still allow the TV's `turnOnScreenSaver` request. This leaves LG's `option.screenSaverTimer` at a firmware-supported value.
+The one- and two-minute idle timers run on the daemon's event loop. Remote key presses, app changes and audio changes restart the countdown. At expiry the timer checks that the live power, app and playback state still allow the TV's `turnOnScreenSaver` request. A player whose video has been closed stays at `unloaded` on webOS 10 instead of returning to `idle`, and counts as no playback. This leaves LG's `option.screenSaverTimer` at a firmware-supported value.
 
 Custom QML screensavers are staged in `/var/lib/tvweb/screensaver` and bind-mounted over `/usr/palm/applications/com.webos.app.screensaver`.
 
