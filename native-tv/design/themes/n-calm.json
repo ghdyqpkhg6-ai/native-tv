@@ -64,6 +64,7 @@
  "look": {
   "wall": 0,
   "neutral": true,
+  "undimmed": true,
   "brand": false,
   "ringGap": 5,
   "labelGap": 24,

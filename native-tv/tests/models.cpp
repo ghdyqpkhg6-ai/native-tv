@@ -71,16 +71,22 @@ int main() {
         auto rows = homeRows("home", catalogue, Json(), Json());
         check(rows.size() == 1 && rows[0].cards.size() == 1 && rows[0].cards[0].id == "a",
               "Hidden apps and LG Home remain hidden");
-        // The LG Home tile has no picture: in a quiet icon style it takes the other tiles' grey.
+        // The LG Home tile has a picture in the quiet icon styles alone, and there the other tiles' grey.
         for (const char *style : {"colour", "white", "tinted"}) {
             Json styled = Json::parse(catalogue.dump()), layout = styled["layout"];
             layout.set("showLgHome", Json::flag(true));
             layout.set("iconStyle", Json::text(style));
             styled.set("layout", layout);
             bool grey = false;
+            std::string picture;
             for (const auto &row : homeRows("home", styled, Json(), Json()))
                 for (const auto &card : row.cards)
-                    grey = grey || (card.id == "lg-home" && card.data["color"].string() == "#38383B");
+                    if (card.id == "lg-home") {
+                        grey = card.data["color"].string() == "#38383B";
+                        picture = card.image;
+                    }
+            check(picture == (std::string(style) == "colour" ? "" : "app:lg-home@" + std::string(style)),
+                  "LG Home's tile asks for its picture from the quiet sets alone");
             check(grey == (std::string(style) != "colour"),
                   "LG Home's tile is grey with quiet icons and keeps its own colour otherwise");
         }

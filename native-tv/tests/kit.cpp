@@ -113,7 +113,7 @@ void tokens() {
           "A theme can be switched back");
     // Calm: no hue in any role but the warning's, its wall painted by the wallpaper alone, no brand colours.
     {
-        check(kit::useTheme("n-calm") && kit::look::neutral && !kit::look::brand && kit::look::wall == 0 &&
+        check(kit::useTheme("n-calm") && kit::look::neutral && kit::look::undimmed && !kit::look::brand && kit::look::wall == 0 &&
                   kit::look::pictures && !kit::look::ringFocus && kit::look::ringGap == 5,
               "n-calm keeps its pictures, without a wash, brand colours or a ring for focus");
         const auto grey = [](const Color &color) { return near(color.r, color.g, .021f) && near(color.g, color.b, .021f); };
@@ -122,7 +122,7 @@ void tokens() {
                   grey(kit::color::surface2) && grey(kit::color::surface3) && grey(kit::color::onSurface2) &&
                   grey(kit::color::onSurface3) && grey(kit::color::pillRest) && grey(kit::color::navButton),
               "n-calm is black, grey and white");
-        check(kit::useTheme("n-google-tv") && !kit::look::neutral && kit::look::brand,
+        check(kit::useTheme("n-google-tv") && !kit::look::neutral && !kit::look::undimmed && kit::look::brand,
               "Back on the default theme, the brand colours return");
     }
     // Apple TV: a centred glass bar, landscape app tiles and its own radii. What a theme sets does not

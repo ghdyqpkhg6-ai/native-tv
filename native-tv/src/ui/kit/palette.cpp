@@ -59,6 +59,7 @@ const bool &discover = active.discover;
 const float &homeTop = active.homeTop;
 const bool &ringFocus = active.ringFocus;
 const bool &neutral = active.neutral;
+const bool &undimmed = active.undimmed;
 const bool &brand = active.brand;
 const float &ringGap = active.ringGap;
 const float &labelGap = active.labelGap;

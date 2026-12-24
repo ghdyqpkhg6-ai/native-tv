@@ -64,6 +64,7 @@ struct Palette {
     float homeTop;
     bool ringFocus;
     bool neutral;
+    bool undimmed;
     bool brand;
     float ringGap;
     float labelGap;
@@ -128,6 +129,7 @@ constexpr Palette nGoogleTv = {
     true,
     true,
     556,
+    false,
     false,
     false,
     true,
@@ -196,6 +198,7 @@ constexpr Palette nCalm = {
     516,
     false,
     true,
+    true,
     false,
     5,
     24,
@@ -262,6 +265,7 @@ constexpr Palette nOledCare = {
     196,
     true,
     false,
+    false,
     true,
     0,
     12,
@@ -326,6 +330,7 @@ constexpr Palette nAppleTv = {
     true,
     true,
     556,
+    false,
     false,
     false,
     true,
@@ -413,6 +418,7 @@ extern const bool &discover;
 extern const float &homeTop;
 extern const bool &ringFocus;
 extern const bool &neutral;
+extern const bool &undimmed;
 extern const bool &brand;
 extern const float &ringGap;
 extern const float &labelGap;

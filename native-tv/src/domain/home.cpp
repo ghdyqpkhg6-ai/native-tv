@@ -155,13 +155,13 @@ CardRow catalogueRow(const std::string &kind, const Json &catalogue, const Json 
         card.hidden = hidden;
         card.data = item;
         card.title = id == "lg-home" ? "LG Home" : item["title"].string(item["name"].string(id));
-        if (kind == "app" && id != "lg-home") {
-            const std::string style = catalogue["layout"]["iconStyle"].string("colour");
+        const std::string style = catalogue["layout"]["iconStyle"].string("colour");
+        if (kind == "app" && (id != "lg-home" || style != "colour")) {
             card.image = "app:" + id + (style == "colour" ? "" : "@" + style);
         }
-        // The LG Home tile has no picture of its own, so in a quiet style its colour is what makes it
-        // match: the grey at the top of the other tiles (design/app-icons.json).
-        if (id == "lg-home" && catalogue["layout"]["iconStyle"].string("colour") != "colour")
+        // LG Home is not an app, so only the quiet sets have a picture of it; until that has loaded its
+        // colour makes it match: the grey at the top of the other tiles (design/app-icons.json).
+        if (id == "lg-home" && style != "colour")
             card.data = fields({{"color", Json::text("#38383B")}});
         if (kind == "dev")
             card.subtitle =

@@ -513,7 +513,7 @@ void drawHome(kit::Paint paint, const Frame &frame) {
     // its names stay readable over a bright picture.
     if (kit::look::neutral && wall < .998f && (live.valid() || !home.wallpaperShown.empty()))
         scene.shape({0, 0, kit::canvas::width, kit::canvas::height},
-                    kit::focus::withAlpha(kit::color::ink, .62f * (1 - wall)));
+                    kit::focus::withAlpha(kit::color::ink, (kit::look::undimmed ? .16f : .62f) * (1 - wall)));
     if (apps) {
         kit::Hero none = heroOf(frame);
         none.wallAlpha = wall;

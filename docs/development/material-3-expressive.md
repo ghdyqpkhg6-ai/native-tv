@@ -27,7 +27,8 @@ Black, grey and white. The wallpaper and the app icons bring the colour, so the 
 | `focusFill` / `onFocus` | #FFFFFF / #000000 | #F1EEF4 / #131118 | |
 | `warn` and `bad` | #FF7A70 | #FFB784, #FF8A80 | The one hue, for what is wrong. |
 | `alpha::outline` | 0 | 0.12 | Surfaces are told apart by their grey, not by a hairline. |
-| `wash`, `look.wall` and `look.neutral` | black, 0, true | teal, 1, false | No aurora, motes, tint or focus glow. While no title is up, the shades over the wallpaper are lighter, so the picture shows. |
+| `wash`, `look.wall` and `look.neutral` | black, 0, true | teal, 1, false | No aurora, motes, tint or focus glow. |
+| `look.undimmed` | true | false | Home shows the wallpaper as it is: a chosen picture at full strength instead of 82%, and while no title is up no shade at the bottom and 26% black at the very top. Each app name, row name, tab and the clock has a soft shade of its own instead, and rests in `onSurface`. The Apps and Inputs pages are 16% darker. |
 | `look.brand` | false | true | No product name beside the clock. |
 | `look.ringGap` | 5 | 0 | The ring stands off the edge as a frame: a white ring on a white icon would not show. |
 | `look.appW`, `look.appH`, `look.appRadius` | 132, 132, 30 | 112, 112, a circle | Rounded squares, the shape of the icon pack's tiles. |

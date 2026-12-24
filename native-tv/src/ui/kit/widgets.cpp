@@ -137,6 +137,20 @@ void text(Paint paint, Rect box, const std::string &value, const TypeStyle &styl
           Node::Align align = Node::Align::Left, int maxLines = 1) {
     paint.glyphs.text(paint.scene, box, value, style, ink, align, maxLines);
 }
+// A soft shade behind one line of text alone, for a theme that leaves the wallpaper as bright as it is.
+// `soft` is for the bar, over open sky: wider and fainter, so it does not show as a smudge there.
+void textShade(Paint paint, Rect box, const std::string &value, const TypeStyle &style, float alpha,
+               Node::Align align = Node::Align::Left, bool soft = false) {
+    if (!look::undimmed || value.empty() || alpha <= .002f)
+        return;
+    const float width = std::min(box.w, paint.glyphs.measure(value, style));
+    const float x = align == Node::Align::Center  ? box.x + (box.w - width) / 2
+                    : align == Node::Align::Right ? box.x + box.w - width
+                                                  : box.x;
+    const Rect line = {x - 4, box.y + box.h * .2f, width + 8, box.h * .6f};
+    paint.scene.shape(line, clear, line.h / 2).shadow = {0, 0, soft ? 64.0f : 22.0f, soft ? 14.0f : 4.0f,
+                                                               faded(color::ink, (soft ? .34f : .7f) * alpha)};
+}
 // A title's facts line, "Film  ·  2026  ·  ★ 6.4": the face has no star, so the "★ " is drawn
 // as the Material icon at the type size between two runs of text.
 // A line that is too wide for its box loses whole items from its end ("Series · 2023 · ★ 7.4"),
@@ -334,6 +348,11 @@ void topBar(Paint paint, const TopBar &bar) {
         Node &glass = scene.shape(capsule, alpha::glass, capsule.h / 2);
         glass.ring = {1, 0, alpha::outline};
     }
+    const auto tabLine = [](const Rect &tab) {
+        return Rect{tab.x, look::barTop + (look::barH - type::nav.line) / 2, tab.w, type::nav.line};
+    };
+    for (size_t i = 0; i < tabs.size(); ++i) // under the pill, which a shade would darken
+        textShade(paint, tabLine(tabs[i]), bar.tabs[i], type::nav, 1, Node::Align::Center, true);
     tabPill(paint, bar.pillLeft, bar.pillRight, bar.pillAlpha, bar.barFocused);
     if (bar.barFocused && !look::barCentred && bar.pillRight - bar.pillLeft >= 1) {
         Rect area = geometry::pill(bar.pillLeft, bar.pillRight);
@@ -356,11 +375,9 @@ void topBar(Paint paint, const TopBar &bar) {
                         ? (look::barCentred || look::neutral ? (bar.barFocused ? color::onFocus : color::onSurface)
                            : look::ringFocus ? color::onSurface
                                              : color::onFocus)
-                        : color::onSurface2;
-        text(paint,
-             {tabs[i].x, look::barTop + (look::barH - type::nav.line) / 2, tabs[i].w,
-              type::nav.line},
-             bar.tabs[i], type::nav, ink, Node::Align::Center);
+                        : look::undimmed ? color::onSurface : color::onSurface2;
+        const Rect line = tabLine(tabs[i]);
+        text(paint, line, bar.tabs[i], type::nav, ink, Node::Align::Center);
         hit(scene, tabs[i], "nav:tab:" + std::to_string(i));
     }
 
@@ -373,6 +390,7 @@ void topBar(Paint paint, const TopBar &bar) {
     settings.focus = bar.settingsFocus;
     roundButton(paint, settings);
 
+    textShade(paint, geometry::clock(), bar.clock, type::clock, 1, Node::Align::Right, true);
     text(paint, geometry::clock(), bar.clock, type::clock, color::onSurface, Node::Align::Right);
     if (look::brand)
         text(paint, geometry::brand(), "Native Tv", type::labelL, color::onSurface2, Node::Align::Right);
@@ -418,7 +436,8 @@ void heroWall(Paint paint, const Hero &hero) {
         }
         // Three static layers keep the text legible over any art.
         Color shade = color::ink;
-        // A neutral theme shows the wallpaper itself while no title is up: the shades are lighter then.
+        // A neutral theme shows the wallpaper itself while no title is up: the shades are lighter then, and
+        // where each line of text has a shade of its own (textShade), only a light one at the top is left.
         const float full = !look::neutral ? 1 : hero.title.empty() ? 0 : focus::clamp01(hero.text[1].alpha);
         Node &bottom = scene.shape(screen, clear);
         if (hero.dock)
@@ -426,15 +445,15 @@ void heroWall(Paint paint, const Hero &hero) {
                                            {faded(shade, .34f), .22f},
                                            {faded(shade, 0), .46f}});
         else
-            bottom.gradient = gradient(0, {{faded(shade, focus::mix(.88f, .97f, full)), 0},
-                                           {faded(shade, focus::mix(.68f, .78f, full)), .22f},
-                                           {faded(shade, .30f), .46f},
+            bottom.gradient = gradient(0, {{faded(shade, focus::mix(look::undimmed ? 0 : .88f, .97f, full)), 0},
+                                           {faded(shade, focus::mix(look::undimmed ? 0 : .68f, .78f, full)), .22f},
+                                           {faded(shade, look::undimmed ? .30f * full : .30f), .46f},
                                            {faded(shade, 0), .64f}});
         Node &left = scene.shape(screen, clear);
         left.gradient = gradient(90, {{faded(shade, .60f * full), 0}, {faded(shade, 0), .58f}});
         Node &top = scene.shape(screen, clear);
         // Strong enough that the search and settings buttons keep 3:1 over bright art.
-        top.gradient = gradient(180, {{faded(shade, focus::mix(.56f, .72f, full)), 0}, {faded(shade, 0), .26f}});
+        top.gradient = gradient(180, {{faded(shade, focus::mix(look::undimmed ? .26f : .56f, .72f, full)), 0}, {faded(shade, 0), .26f}});
         scene.popOpacity();
     }
     // Rises with the rows so cards stay legible once the hero has scrolled away.
@@ -550,8 +569,10 @@ void row(Paint paint, const Row &row) {
     Group group(paint.scene, row.enter);
     // Title Small in on-surface: in on-surface-2 the labels read faint from the sofa (a B3 at 3 m),
     // and at Title Medium or Large they towered over the rows.
-    text(paint, geometry::rowLabel(row.index), row.label, type::labelL,
-         faded(color::onSurface, focus::dimmedRowAlpha(row.dim)));
+    // Over a wallpaper nothing dims, a row out of focus keeps a readable name.
+    const float shown = focus::mix(look::undimmed ? .5f : 0, 1, focus::dimmedRowAlpha(row.dim));
+    textShade(paint, geometry::rowLabel(row.index), row.label, type::labelL, 1);
+    text(paint, geometry::rowLabel(row.index), row.label, type::labelL, faded(color::onSurface, shown));
 }
 void card(Paint paint, const PosterCard &poster) {
     focus::Look look = focus::lookAt(poster.rest, zoomTarget(motion::scale::card), poster.focus);
@@ -648,8 +669,11 @@ void appCircle(Paint paint, const AppCircle &circle) {
                                  : faded(color::onSurface, amount);
         // The gap under the circle is the same at every size.
         float nameTop = circle.rest.h + layout::appNameGap;
-        text(paint, {cx - width / 2, circle.rest.y + nameTop + rise, width, type::labelM.line},
-             circle.name, type::labelM, ink, Node::Align::Center);
+        const Rect line = {cx - width / 2, circle.rest.y + nameTop + rise, width, type::labelM.line};
+        if (look::undimmed && circle.named)
+            ink = color::onSurface;
+        textShade(paint, line, circle.name, type::labelM, circle.named ? 1 : amount, Node::Align::Center);
+        text(paint, line, circle.name, type::labelM, ink, Node::Align::Center);
     }
     hit(scene, look.rect, circle.id);
 }

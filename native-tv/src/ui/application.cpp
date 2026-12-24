@@ -99,8 +99,9 @@ bool galleryWallpaperAt(const Json &catalogue, int month, int day, int hour, int
     choice.asset = "wallpaper:" + item["id"].string() + (mode == "fill" ? "" : "-fit");
     if (!revision.empty())
         choice.asset += "@" + revision;
-    // A picture chosen for itself shows more strongly than the time-of-day washes.
-    choice.opacity = .82f;
+    // A picture chosen for itself shows more strongly than the time-of-day washes, and as it is in a
+    // theme that brings its own shade for the text (look::undimmed).
+    choice.opacity = kit::look::undimmed ? 1 : .82f;
     choice.look.mode = mode;
     choice.look.fitW = static_cast<float>(item["fitW"].number(kit::canvas::width));
     choice.look.fitH = static_cast<float>(item["fitH"].number(kit::canvas::height));
