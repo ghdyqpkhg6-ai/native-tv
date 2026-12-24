@@ -138,19 +138,6 @@ kit::Hero homeHeroOf(const Frame &frame) {
 Color homeAppColor(const Card &card) {
     return appColor(card);
 }
-// Fork (Horizon): every page sits on the wallpaper Home shows, under a deep veil; without a
-// picture (or under a live wallpaper, which plays only behind Home) the ambient wall stands in.
-void drawPageBackdrop(kit::Paint paint, const ViewState &state, double nowMs) {
-    const HomeState &home = state.home;
-    const bool picture = !home.wallpaperShown.empty() || !home.wallpaperTarget.empty();
-    if (picture && !home::liveWallpaper(state.catalogue).valid()) {
-        wallpaper(paint.scene, home, Transform());
-        kit::pageVeil(paint);
-        return;
-    }
-    kit::ambientWall(paint, 1, home.art.wallTint);
-    kit::aurora(paint, nowMs / 1000.0, .8f, home.art.wallTint);
-}
 std::string homeClockText(const ViewState &state) {
     return clockText(state);
 }
@@ -235,20 +222,6 @@ void rows(kit::Paint paint, const Frame &frame, float top = 0) {
             slab.ring = {1, 0, kit::alpha::outline};
             slab.shadow = {0, kit::elevation::raised.dy, kit::elevation::raised.blur, 0,
                            {0, 0, 0, .5f}};
-        }
-        if (home::isApps(row) && !namedApps && !row.cards.empty()) {
-            // Horizon: Home's apps stand on a glass dock that holds the focused app's name, as
-            // wide as the row shows, staying put while the apps scroll along it.
-            const Rect first = home::item(row, ri, 0, false), last = home::item(row, ri, row.cards.size() - 1, false);
-            const float pad = kit::space::x24, left = first.x - pad;
-            const float right = std::min(kit::canvas::width - kit::canvas::safeX + pad,
-                                         last.x + last.w + pad + static_cast<float>(motion.value(home::id("rx", ri))));
-            const float bottom = first.y + layout::appNameTop + kit::type::labelM.line + kit::space::x16;
-            const float dim = static_cast<float>(motion.value(home::id("rd", ri)));
-            kit::glass(paint,
-                       {left, first.y + stack - kit::space::x16, std::max(right, left + 480) - left,
-                        bottom - first.y + kit::space::x16},
-                       kit::radius::xl, enterOf(motion, home::id("ER", ri)).alpha * kit::focus::dimmedRowAlpha(dim));
         }
         kit::Row label;
         label.index = static_cast<int>(ri);
@@ -444,13 +417,6 @@ void drawHome(kit::Paint paint, const Frame &frame) {
             appRows(paint, frame);
     } else {
         kit::Hero hero = heroOf(frame);
-        // Horizon: Home's own wallpaper, still or live, stays in view: a title's art shows on its
-        // card, not over the screen, and the shades that keep the hero's text legible are lighter.
-        if (live.valid() || !home.wallpaperShown.empty() || !home.wallpaperTarget.empty()) {
-            for (kit::HeroSlot &slot : hero.slot)
-                slot.opacity = 0;
-            hero.wallAlpha *= .6f;
-        }
         kit::heroWall(paint, hero);
         // Over the hero's shade at the bottom, where the rows sit, never over the picture.
         kit::auroraFloor(paint, seconds, wall, home.art.wallTint);
@@ -484,9 +450,7 @@ void drawHome(kit::Paint paint, const Frame &frame) {
                                          : (onApps ? "Hide from Apps" : "Hide from Home");
         hintBand(paint, {{"", "Move"}, {"OK", "Done"}, {"Red", label}});
         kit::PillButton hide;
-        // Clear of the top bar's glass, which reaches 8 px below its buttons.
-        hide.rest = {kit::canvas::width - kit::canvas::safeX - 380, layout::navTop + layout::navH + kit::space::x24,
-                     380, 56};
+        hide.rest = {kit::canvas::width - kit::canvas::safeX - 380, 136, 380, 56};
         hide.id = "edit:hide";
         hide.label = label;
         hide.icon = hidden ? "eye" : "eyeoff";
@@ -496,7 +460,7 @@ void drawHome(kit::Paint paint, const Frame &frame) {
     drawTopBar(paint, frame, static_cast<int>(home.tab));
     // The video's credit, which its artist's terms ask for, under the clock.
     if (live.valid() && !live["credit"].string().empty())
-        paint.glyphs.text(scene, {960, layout::navTop + layout::navH + kit::space::x24, 960 - kit::canvas::safeX, kit::type::labelS.line},
+        paint.glyphs.text(scene, {960, 100, 960 - kit::canvas::safeX, kit::type::labelS.line},
                           live["credit"].string(), kit::type::labelS, kit::focus::withAlpha({1, 1, 1, 1}, .7f),
                           Node::Align::Right);
     float fault = static_cast<float>(motion.value("fault"));

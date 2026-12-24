@@ -1,5 +1,4 @@
 #include "ui/application.hpp"
-#include "ui/kit/theme.hpp"
 #include "ui/home_layout.hpp"
 #include <clocale>
 #include <cmath>
@@ -1224,21 +1223,6 @@ int main() {
             still.update(at);
         check(!still.update(3016), "Idle UI with motion off does not request a continuous redraw");
 
-        // ---- Fork (Horizon): the look the wallpaper gives (kit/theme.hpp) ----------------------
-        {
-            namespace theme = kit::theme;
-            check(theme::glassOf("wallpaper:g07") == "wallpaper:g07-blur" &&
-                      theme::glassOf("wallpaper:g07-fit@r3") == "wallpaper:g07-blur@r3" &&
-                      theme::glassOf("wallpaper:morning").empty(),
-                  "Glass shows a gallery picture's blurred copy, and nothing for the other wallpapers");
-            const Json gallery = Json::parse(R"([{"id":"g07","accent":"#ff8800"},{"id":"g08","accent":"orange"}])");
-            const Color accent = theme::accentOf("wallpaper:g07-fit@r3", gallery);
-            check(std::fabs(accent.r - 1) < .01f && std::fabs(accent.g - 136 / 255.0f) < .01f && accent.b < .01f,
-                  "The accent is the one the gallery gives the picture on show");
-            const Color fallback = theme::accentOf("wallpaper:g08", gallery);
-            check(std::fabs(fallback.r - kit::color::accent.r) < .001f && std::fabs(fallback.b - kit::color::accent.b) < .001f,
-                  "A malformed accent leaves the token's");
-        }
         // ---- Fork: the live wallpaper screen saver (saver_screen.cpp) ---------------------------
         {
             // With a saver time set, an idle screen is left to the saver: no dimming first.

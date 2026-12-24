@@ -1,8 +1,6 @@
 #include "ui/kit/ambience.hpp"
-#include "ui/kit/theme.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 
 namespace nativetv {
 namespace kit {
@@ -149,36 +147,5 @@ Transform wallpaperDrift(double seconds, float stackY) {
     const float dy = reachY * wave(seconds, full ? 53 : 67, .6) + depth;
     return Transform::scaleAbout(canvas::width / 2, canvas::height / 2, scale, scale, dx, dy);
 }
-namespace theme {
-Theme &current() {
-    static Theme theme;
-    return theme;
-}
-std::string glassOf(const std::string &asset) {
-    if (asset.compare(0, 11, "wallpaper:g") != 0)
-        return "";
-    const size_t at = asset.find('@');
-    std::string name = asset.substr(0, at), revision = at == std::string::npos ? "" : asset.substr(at);
-    const size_t dash = name.find('-');
-    if (dash != std::string::npos)
-        name.erase(dash);
-    return name + "-blur" + revision;
-}
-Color accentOf(const std::string &asset, const Json &gallery) {
-    if (asset.compare(0, 11, "wallpaper:g") != 0)
-        return color::accent;
-    const std::string id = asset.substr(10, asset.find_first_of("-@", 10) - 10);
-    for (const Json &item : gallery.items()) {
-        if (item["id"].string() != id)
-            continue;
-        const std::string hex = item["accent"].string();
-        if (hex.size() != 7 || hex[0] != '#' ||
-            hex.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos)
-            break;
-        return rgb(static_cast<unsigned>(std::strtoul(hex.c_str() + 1, nullptr, 16)));
-    }
-    return color::accent;
-}
-} // namespace theme
 } // namespace kit
 } // namespace nativetv

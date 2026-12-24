@@ -118,7 +118,6 @@ struct Frame {
     double nowMs;
 };
 void drawHome(kit::Paint paint, const Frame &frame);
-void drawPageBackdrop(kit::Paint paint, const ViewState &state, double nowMs);
 kit::Hero homeHeroOf(const Frame &frame);
 Color homeAppColor(const Card &card);
 std::string homeClockText(const ViewState &state);
