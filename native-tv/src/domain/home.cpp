@@ -159,6 +159,10 @@ CardRow catalogueRow(const std::string &kind, const Json &catalogue, const Json 
             const std::string style = catalogue["layout"]["iconStyle"].string("colour");
             card.image = "app:" + id + (style == "colour" ? "" : "@" + style);
         }
+        // The LG Home tile has no picture of its own, so in a quiet style its colour is what makes it
+        // match: the grey at the top of the other tiles (design/app-icons.json).
+        if (id == "lg-home" && catalogue["layout"]["iconStyle"].string("colour") != "colour")
+            card.data = fields({{"color", Json::text("#38383B")}});
         if (kind == "dev")
             card.subtitle =
                 item["unused"].boolean() ? "Nothing connected" : "HDMI " + item["port"].string();

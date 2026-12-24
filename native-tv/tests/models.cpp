@@ -71,6 +71,19 @@ int main() {
         auto rows = homeRows("home", catalogue, Json(), Json());
         check(rows.size() == 1 && rows[0].cards.size() == 1 && rows[0].cards[0].id == "a",
               "Hidden apps and LG Home remain hidden");
+        // The LG Home tile has no picture: in a quiet icon style it takes the other tiles' grey.
+        for (const char *style : {"colour", "white", "tinted"}) {
+            Json styled = Json::parse(catalogue.dump()), layout = styled["layout"];
+            layout.set("showLgHome", Json::flag(true));
+            layout.set("iconStyle", Json::text(style));
+            styled.set("layout", layout);
+            bool grey = false;
+            for (const auto &row : homeRows("home", styled, Json(), Json()))
+                for (const auto &card : row.cards)
+                    grey = grey || (card.id == "lg-home" && card.data["color"].string() == "#38383B");
+            check(grey == (std::string(style) != "colour"),
+                  "LG Home's tile is grey with quiet icons and keeps its own colour otherwise");
+        }
         auto inputs = homeRows("inputs", catalogue, Json(), Json());
         check(inputs[0].cards[0].command.body["kind"].string() == "dev",
               "Input launch uses the existing API contract");
