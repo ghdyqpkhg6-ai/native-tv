@@ -203,13 +203,15 @@ bool packedIcon(const std::string &packPath, const std::string &key, AppIconFile
 } // namespace
 
 AppIconFile readAppIcon(const std::string &appId, const std::string &systemRoot,
-                        const std::string &assetsRoot) {
+                        const std::string &assetsRoot, const std::string &style) {
     AppIconFile result;
     if (!validAppId(appId))
         return result;
-    const std::string packPath =
-        assetsRoot.empty() ? std::string() : assetsRoot + "/app-icons/app-icons.pack";
-    if (packedIcon(packPath, appId, result))
+    const std::string packs = assetsRoot.empty() ? std::string() : assetsRoot + "/app-icons/app-icons";
+    const std::string packPath = packs.empty() ? std::string() : packs + ".pack";
+    const std::string stylePath =
+        !packs.empty() && (style == "white" || style == "tinted") ? packs + "-" + style + ".pack" : std::string();
+    if (packedIcon(stylePath, appId, result) || packedIcon(packPath, appId, result))
         return result;
 
     std::string locatedDirectory;
@@ -229,7 +231,8 @@ AppIconFile readAppIcon(const std::string &appId, const std::string &systemRoot,
     const Json appInfo = Json::parse(appInfoText);
     if (!appInfo.isObject())
         return result;
-    if (packedIcon(packPath, titleKey(appInfo["title"].string()), result))
+    const std::string title = titleKey(appInfo["title"].string());
+    if (packedIcon(stylePath, title, result) || packedIcon(packPath, title, result))
         return result;
     std::string iconRelative = appInfo["largeIcon"].string();
     if (iconRelative.empty())

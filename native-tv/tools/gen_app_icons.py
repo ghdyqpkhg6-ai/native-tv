@@ -15,17 +15,25 @@ entry is a glyph name (the default tile) or {"glyph", "bg", "color"}. The square
 them. The daemon looks an app up by its id, then by its title, and serves the
 app's own icon when the pack has neither (src/service/app_icons.cpp).
 
+Two quiet styles go with the Calm theme ("styles"), each a pack of its own
+beside the colourful one: on one dark grey tile, "white" draws every logo and
+glyph in white, "tinted" in its brand's colour, lightened until it reads on the
+grey. "ownColours" keeps a logo that is drawn in several colours as it is
+(in light greys for "white"), and "quiet" holds what else a brand needs.
+
 Pack format: "NTVICONS 1\\n", one "key offset length\\n" line per icon with the
 offset counted from the first data byte, an empty line, then the PNGs.
 """
+import colorsys
 import io
 import json
+import re
 import sys
 import tempfile
 import urllib.request
 from pathlib import Path
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 import resvg_py
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +43,7 @@ GLYPHS = ROOT / "assets" / "icons" / "material"
 # as they are by a "glyphs" entry {"art": name}.
 ART = ROOT / "design" / "app-icon-art"
 OUTPUT = ROOT / "assets" / "app-icons" / "app-icons.pack"
+STYLE_OUTPUT = "app-icons-{style}.pack"
 SOURCE_URL = "https://raw.githubusercontent.com/{repo}/{commit}/{path}"
 # Rendered large and shrunk, so edges stay clean at the tile's size.
 RENDER_PX = 512
@@ -55,8 +64,14 @@ def render(svg):
 
 def shape(art, mask):
     """Where the glyph is: the logo's alpha, or, for a logo drawn on its own tile, the
-    light marks on it ("light") or everything but its white marks ("dark")."""
+    light marks on it ("light"), everything but its white marks ("dark") or its saturated
+    ones ("vivid")."""
     alpha = art.getchannel("A")
+    if mask == "vivid":
+        _, saturation, value = art.convert("RGB").convert("HSV").split()
+        vivid = ImageChops.multiply(saturation.point(lambda v: 255 if v > 90 else 0),
+                                    value.point(lambda v: 255 if v > 120 else 0))
+        return ImageChops.multiply(alpha, vivid)
     if mask == "light":
         # Stretched so the logo's own dark tile drops out entirely.
         return ImageChops.multiply(alpha, art.convert("L").point(lambda v: max(0, (v - 80) * 255 // 175)))
@@ -98,8 +113,72 @@ def tile(art, spec, fill, color=None, mask=None, bg=None):
     return out.getvalue()
 
 
+def channels(color):
+    return tuple(int(color[index:index + 2], 16) for index in (1, 3, 5))
+
+
+def lightened(color, lightest):
+    """A brand's colour with at least `lightest` of HLS lightness, so it reads on a dark tile."""
+    hue, lightness, saturation = colorsys.rgb_to_hls(*(value / 255 for value in channels(color)))
+    return "#%02X%02X%02X" % tuple(
+        round(value * 255) for value in colorsys.hls_to_rgb(hue, max(lightness, lightest), saturation))
+
+
+def light_greys(art):
+    """A logo of several colours in white and light greys: its darkest shade 168, its lightest 255."""
+    grey, alpha = art.convert("L"), art.getchannel("A")
+    solid = alpha.point(lambda v: 255 if v > 200 else 0)
+    low, high = ImageStat.Stat(grey, solid).extrema[0]
+    flat = high - low <= 24
+    shades = grey.point(lambda v: 255 if flat else round(168 + 87 * min(1, max(0, (v - low) / (high - low)))))
+    return Image.merge("RGBA", (shades, shades, shades, alpha))
+
+
+def quiet_logo(brand, art, spec, style):
+    """A brand's tile in a quiet style: the logo in white ("ink" the marks cut out of it) or in the
+    brand's colour."""
+    quiet = brand.get("quiet", {})
+    white = "lightest" not in style
+    fill = quiet.get("fill", brand.get("fill", spec["fill"]))
+    ground = [style["top"], style["bottom"]]
+    if "mark" in quiet:  # drawn in two flat colours: both change
+        svg = brand["svg"].replace(quiet["mark"], "MARK").replace(quiet["ink"], style["ink"])
+        return tile(render(svg.replace("MARK", "#FFFFFF" if white else quiet["tint"])), spec, fill, None, None, ground)
+    if brand.get("ownColours"):
+        return tile(light_greys(art) if white else art, spec, fill, None, None, ground)
+    color = "#FFFFFF" if white else quiet.get("tint") or lightened(brand["bg"][0], style["lightest"])
+    return tile(art, spec, fill, color, quiet.get("mask", brand.get("mask")), ground)
+
+
+def quiet_art(svg, style):
+    """A whole tile drawn here, in a quiet style: the ground dark grey without its light, the glyph
+    white (its colours as light greys) or in what was the tile's colour."""
+    ground = re.search(r'id="bg".*?stop-color="(#\w{6})".*?stop-color="(#\w{6})"', svg).groups()
+    for old, new in zip(ground, (style["top"], style["bottom"])):
+        svg = svg.replace('stop-color="%s"' % old, 'stop-color="%s"' % new, 1)
+    head, glyph = svg.replace('stop-opacity="0.10"', 'stop-opacity="0"').split("<g filter", 1)
+    if "lightest" not in style:
+        def grey(match):
+            red, green, blue = channels(match[2])
+            level = round(150 + 105 * (.3 * red + .59 * green + .11 * blue) / 255)
+            return '%s="#%02X%02X%02X"' % (match[1], level, level, level)
+        glyph = re.sub(r'(fill|stroke)="(#\w{6})"', grey, glyph)
+        at = head.index('id="gl"')
+        head = head[:at] + re.sub(r'(stop-color)="(#\w{6})"', grey, head[at:])
+    elif max(channels(ground[0])) - min(channels(ground[0])) >= 30:  # a grey tile's glyph stays white
+        at = head.index('id="gl"')
+        head = head[:at] + head[at:].replace("#FFFFFF", lightened(ground[0], style["lightest"]))
+    return head + "<g filter" + glyph
+
+
 def main():
-    config = json.loads(CONFIG.read_text())
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    write_pack(config, None, OUTPUT)
+    for name, style in config["styles"].items():
+        write_pack(config, style, OUTPUT.with_name(STYLE_OUTPUT.format(style=name)))
+
+
+def write_pack(config, style, output):
     spec = config["tile"]
     cache = Path(tempfile.gettempdir()) / "nativetv-app-icon-sources"
 
@@ -113,6 +192,9 @@ def main():
             folder = cache / brand["source"]
             folder.mkdir(parents=True, exist_ok=True)
             svg = fetch_logo(source, brand["name"], folder)
+        if style:
+            blobs[("logo", name)] = quiet_logo(brand, render(svg), spec, style)
+            continue
         blobs[("logo", name)] = tile(render(svg), spec, brand.get("fill", spec["fill"]), brand.get("color"),
                                      brand.get("mask"), brand.get("bg"))
     glyphs = {}
@@ -123,12 +205,18 @@ def main():
             continue
         entry = entry if isinstance(entry, dict) else {"glyph": entry}
         if "art" in entry:
-            whole = render((ART / (entry["art"] + ".svg")).read_text()).resize((spec["size"], spec["size"]), Image.LANCZOS)
+            svg = (ART / (entry["art"] + ".svg")).read_text(encoding="utf-8")
+            whole = render(quiet_art(svg, style) if style else svg).resize((spec["size"], spec["size"]), Image.LANCZOS)
             out = io.BytesIO()
             whole.convert("RGB").save(out, "PNG", optimize=True)
             blobs[("glyph", name)] = out.getvalue()
             continue
-        art = render((GLYPHS / (entry["glyph"] + ".svg")).read_text())
+        art = render((GLYPHS / (entry["glyph"] + ".svg")).read_text(encoding="utf-8"))
+        if style:
+            color = "#FFFFFF" if "lightest" not in style or "bg" not in entry else lightened(entry["bg"][0], style["lightest"])
+            blobs[("glyph", name)] = tile(art, spec, entry.get("fill", spec["glyphFill"]), color, None,
+                                          [style["top"], style["bottom"]])
+            continue
         blobs[("glyph", name)] = tile(art, spec, entry.get("fill", spec["glyphFill"]),
                                       entry.get("color", "#FFFFFF" if "bg" in entry else spec["glyphColor"]),
                                       None, entry.get("bg"))
@@ -149,9 +237,9 @@ def main():
             placed[source] = (len(data), len(blobs[source]))
             data += blobs[source]
         lines.append("%s %d %d\n" % ((key,) + placed[source]))
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_bytes(b"NTVICONS 1\n" + "".join(lines).encode() + b"\n" + bytes(data))
-    print("%d keys, %d icons, %d bytes" % (len(keys), len(placed), OUTPUT.stat().st_size))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(b"NTVICONS 1\n" + "".join(lines).encode() + b"\n" + bytes(data))
+    print("%s: %d keys, %d icons, %d bytes" % (output.name, len(keys), len(placed), output.stat().st_size))
 
 
 if __name__ == "__main__":

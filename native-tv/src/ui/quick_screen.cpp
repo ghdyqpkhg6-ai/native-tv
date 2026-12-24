@@ -89,6 +89,8 @@ struct LayoutChoice {
 };
 const LayoutChoice kChoices[] = {
     {"motion", "speed", "subtle", {"off", "subtle", "full"}},
+    // Fork: which set of app icons Home shows (service/app_icons.hpp).
+    {"iconStyle", "apps", "colour", {"colour", "white", "tinted"}},
     {"wallpaperMode", "display", "auto", {"auto", "fit", "fill", "blur"}},
     {"wallpaperRotate", "timer", "off", {"off", "5", "15", "30", "60", "daylight"}},
     // Fork: the live wallpaper's playing speed.
@@ -135,6 +137,10 @@ std::string choiceLabel(const std::string &key, const std::string &value) {
         return value == "off"    ? msg("tv.quick.motionOff", "Off")
                : value == "full" ? msg("tv.quick.motionFull", "Full")
                                  : msg("tv.quick.motionSubtle", "Subtle");
+    if (key == "iconStyle")
+        return value == "white"    ? msg("tv.quick.iconsWhite", "White")
+               : value == "tinted" ? msg("tv.quick.iconsTinted", "Own colour on grey")
+                                   : msg("tv.quick.iconsColour", "Colourful");
     if (key == "wallpaperMode")
         return value == "fit"    ? msg("tv.quick.wallFit", "Fit")
                : value == "fill" ? msg("tv.quick.wallFill", "Fill")
@@ -771,6 +777,7 @@ class QuickScreen final : public ScreenView {
                     add(Row::Kind::Plain, "liveMusicVolume", "speaker", msg("tv.quick.liveMusicVolume", "Music volume"));
             }
             add(Row::Kind::Plain, "motion", "speed", msg("tv.quick.motion", "Animations"));
+            add(Row::Kind::Plain, "iconStyle", "apps", msg("tv.quick.icons", "App icons"));
             if (hasGallery(host)) {
                 add(Row::Kind::Plain, "wallpapers", "palette", msg("tv.quick.wallpapers", "Wallpapers"), "",
                     true);

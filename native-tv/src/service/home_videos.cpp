@@ -218,6 +218,10 @@ std::string mediaPath(const std::string &dataRoot, const std::string &id, Kind k
 }
 } // namespace
 
+bool liveWallpapersOn(const Json &config) {
+    return config["liveWallpapers"]["enabled"].boolean();
+}
+
 bool homeVideoName(const std::string &name) {
     return mediaName(name, Kind::Video);
 }

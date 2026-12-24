@@ -16,7 +16,7 @@ const char *kColors[] = {"#a8c7fa", "#f2b8b5", "#6dd58c", "#ffb74d",
                          "#7fcfff", "#d0bcff"};
 const char *kLayoutKeys[] = {"rows", "order", "hidden", "kinds", "channels",
                              "picture", "appNames", "clockFormat", "showInputs",
-                             "showLgHome", "showLive", "colours", "motion",
+                             "showLgHome", "showLive", "colours", "motion", "iconStyle",
                              "wallpaper", "wallpaperMode", "wallpaperRotate",
                              "feedOrder", "feedHidden", "liveWallpaper", "liveSound", "liveFolder",
                              "liveSpeed", "liveMusic", "liveMusicVolume"};
@@ -34,6 +34,9 @@ const char *const kMotionLevels[] = {"off", "subtle", "full"};
 const char *const kLiveSpeeds[] = {"normal", "slow", "slower"};
 // Fork: how loud the song over the live wallpaper plays: background levels, "low" by default.
 const char *const kMusicVolumes[] = {"quiet", "low", "medium", "high"};
+// Fork: the set the app icons come from (app_icons.hpp): each on its brand's colour, or on one dark
+// grey tile in white or in the brand's colour.
+const char *const kIconStyles[] = {"colour", "white", "tinted"};
 const char *const kWallpaperModes[] = {"auto", "fit", "fill", "blur"};
 // "daylight": the gallery's bright pictures by day, warm or dim ones in the evening, dark ones at night.
 const char *const kRotateMinutes[] = {"off", "5", "15", "30", "60", "daylight"};
@@ -208,6 +211,7 @@ Json defaultDocument() {
     document.set("openOnPowerOn", Json::flag(false));
     document.set("colours", Json::parse("null"));
     document.set("motion", Json::text("subtle"));
+    document.set("iconStyle", Json::text("colour"));
     document.set("liveWallpaper", Json::text(""));
     document.set("liveSound", Json::flag(false));
     document.set("liveFolder", Json::flag(false));
@@ -393,6 +397,7 @@ Json normalizeHomeDocument(const Json &raw) {
     result.set("openOnPowerOn", Json::flag(raw["openOnPowerOn"].boolean()));
     result.set("colours", validColours(raw["colours"]));
     result.set("motion", Json::text(oneOf(raw["motion"], kMotionLevels, "subtle")));
+    result.set("iconStyle", Json::text(oneOf(raw["iconStyle"], kIconStyles, "colour")));
     result.set("liveSound", Json::flag(raw["liveSound"].boolean()));
     // Fork: the live wallpaper moves on to the next video of its folder at its end; off, it loops.
     result.set("liveFolder", Json::flag(raw["liveFolder"].boolean()));
@@ -524,6 +529,7 @@ HomeDocumentUpdate updateHomeLayout(const Json &input, const Json &body) {
     proposed.set("colours", body.has("colours") ? body["colours"] : current["colours"]);
     proposed.set("motion", Json::text(oneOf(body["motion"], kMotionLevels,
                                             current["motion"].string())));
+    proposed.set("iconStyle", Json::text(oneOf(body["iconStyle"], kIconStyles, current["iconStyle"].string("colour"))));
     // Fork: the live wallpaper, a file in home-videos ("" for none); a name that could not be one
     // keeps the current choice.
     if (body["liveWallpaper"].isString() &&

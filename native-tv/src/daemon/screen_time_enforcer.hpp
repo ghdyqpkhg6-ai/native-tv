@@ -35,6 +35,7 @@ struct ScreenTimeTimings {
     std::function<double()> steadyNowMs; // for the idle power-off; the steady clock when unset
     std::function<bool()> idleSaverInputAvailable;
     std::function<bool()> idleSaverStateLive;
+    bool saverAllowed = true; // fork: false keeps the live wallpaper screen saver from starting
 };
 
 // Runs the screen-time policy on the daemon loop using the native state and

@@ -155,8 +155,10 @@ CardRow catalogueRow(const std::string &kind, const Json &catalogue, const Json 
         card.hidden = hidden;
         card.data = item;
         card.title = id == "lg-home" ? "LG Home" : item["title"].string(item["name"].string(id));
-        if (kind == "app" && id != "lg-home")
-            card.image = "app:" + id;
+        if (kind == "app" && id != "lg-home") {
+            const std::string style = catalogue["layout"]["iconStyle"].string("colour");
+            card.image = "app:" + id + (style == "colour" ? "" : "@" + style);
+        }
         if (kind == "dev")
             card.subtitle =
                 item["unused"].boolean() ? "Nothing connected" : "HDMI " + item["port"].string();

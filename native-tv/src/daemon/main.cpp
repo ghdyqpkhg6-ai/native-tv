@@ -50,6 +50,7 @@
 #include "domain/say_translation.hpp"
 #include "platform/client_config.hpp"
 #include "service/home_status.hpp"
+#include "service/home_videos.hpp"
 #include "service/piccap.hpp"
 #include "service/adblock_store.hpp"
 #include "service/history_recorder.hpp"
@@ -1806,6 +1807,7 @@ int main(int argc, char **argv) {
                     return stateSubscriptions->isLive("power") && stateSubscriptions->isLive("application") &&
                            stateSubscriptions->isLive("media");
                 };
+                timings.saverAllowed = service::liveWallpapersOn(loaded.config.document);
                 screenTimeEnforcer.reset(new ScreenTimeEnforcer(
                     loop, stateSubscriptions->cache(), *historyRecorder, luna,
                     dataDirectory(), procRoot, systemRoot,

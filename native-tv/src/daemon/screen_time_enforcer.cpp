@@ -628,7 +628,7 @@ void ScreenTimeEnforcer::cancelIdle() {
 
 int ScreenTimeEnforcer::saverMinutes() const {
     const Json minutes = settings_["saverMinutes"];
-    return minutes.isNumber() ? static_cast<int>(minutes.number()) : 0;
+    return timings_.saverAllowed && minutes.isNumber() ? static_cast<int>(minutes.number()) : 0;
 }
 
 bool ScreenTimeEnforcer::saverShowing() const {

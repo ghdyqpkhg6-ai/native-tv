@@ -25,6 +25,9 @@ Every file is a baseline JPEG of at most 1920x1080 and well under 5 MB, which is
 wallpaper route accepts. Ids are kept by file name across runs (from the previous gallery.json),
 so the wallpaper chosen on the TV stays chosen when pictures are added.
 
+A skip.txt in the wallpaper folder names pictures to leave out, one file name a line ("#" starts a
+comment), so a grainy or soft one can go from the gallery while the original stays.
+
     prepare-wallpapers.py <walls folder> <output folder>
 """
 
@@ -228,7 +231,13 @@ def build(source, out):
     if old.is_file():
         for item in json.loads(old.read_text(encoding='utf-8')).get('items', []):
             previous[item.get('file')] = item.get('id')
-    files = sorted(p for p in source.iterdir() if p.is_file() and p.suffix.lower() in EXTENSIONS)
+    skip = source / 'skip.txt'
+    left_out = {line.strip() for line in skip.read_text(encoding='utf-8').splitlines()
+                if line.strip() and not line.startswith('#')} if skip.is_file() else set()
+    files = sorted(p for p in source.iterdir()
+                   if p.is_file() and p.suffix.lower() in EXTENSIONS and p.name not in left_out)
+    for name in sorted(left_out - {p.name for p in source.iterdir()}):
+        print('skip.txt names a picture that is not there: ' + name)
     used = {v for v in previous.values() if v}
     next_number = 1
     items = []

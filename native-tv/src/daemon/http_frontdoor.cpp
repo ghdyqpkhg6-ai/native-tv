@@ -15768,8 +15768,12 @@ void HttpFrontDoor::sendAppIcon(HttpExchange &exchange) const {
     // (the Apps tab); without it the themed icon from the pack, where the pack has one.
     std::string own;
     const bool ownArt = uniqueQueryParameter(request.query, "own", own) && own == "1";
+    // Fork: style=white or style=tinted is the same icon from a quiet set ("iconStyle" in the Home
+    // layout); it is part of the address, so a cached icon of another style is never shown for it.
+    std::string style;
+    (void)uniqueQueryParameter(request.query, "style", style);
     const service::AppIconFile icon =
-        service::readAppIcon(appId, systemRoot_, ownArt ? std::string() : assetsRoot_);
+        service::readAppIcon(appId, systemRoot_, ownArt ? std::string() : assetsRoot_, style);
     if (!icon.found) {
         (void)exchange.respond(404, {{"Content-Type", "application/json"}},
                               "{\"ok\":false,\"error\":\"icon not found\"}");
@@ -16234,8 +16238,10 @@ Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
     if (homeWallpaperUploadActive_.load())
         wallpaperStatus.set("uploading", Json::flag(true));
     response.set("wallpapers", wallpaperStatus);
-    response.set("videos", service::homeVideoList(dataRoot_));
-    response.set("songs", service::homeMusicList(dataRoot_)); // fork: for "liveMusic"
+    // Fork: for "liveWallpaper" and "liveMusic".
+    const bool liveWallpapers = service::liveWallpapersOn(currentConfigDocument());
+    response.set("videos", liveWallpapers ? service::homeVideoList(dataRoot_) : Json::array());
+    response.set("songs", liveWallpapers ? service::homeMusicList(dataRoot_) : Json::array());
 
     struct stat homeInfo = {};
     int64_t layoutVersion = 0;
@@ -18180,7 +18186,8 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         double rate = 1;                    // liveSpeed
         std::string music;                  // the song over the wallpaper (liveMusic), Home's only
         int musicVolume = 25;               // liveMusicVolume
-        if (body["play"].boolean() && body["saver"].boolean()) {
+        const bool plays = body["play"].boolean() && service::liveWallpapersOn(currentConfigDocument());
+        if (plays && body["saver"].boolean()) {
             // Fork: the screen saver's video, silent: the one chosen ("saverVideo"), else the first
             // of the TV's own videos, so an unplugged drive never leaves the saver dark.
             const std::string chosen = screenTimeEnforcer_ ? screenTimeEnforcer_->saverVideo() : std::string();
@@ -18193,7 +18200,7 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                         break;
                     }
                 }
-        } else if (body["play"].boolean()) {
+        } else if (plays) {
             std::lock_guard<std::mutex> lock(homeConfigMutex_);
             JsonFile file(dataFilePath(dataRoot_, "home.json"), 8 * 1024 * 1024);
             const JsonFileResult stored = file.load();
@@ -18720,7 +18727,8 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                 Json copy = Json::object();
                 for (const std::string &key : stats.keys()) copy.set(key, stats[key]);
                 copy.set("idlePowerOff", idle);
-                copy.set("saverIdle", saver);
+                if (service::liveWallpapersOn(currentConfigDocument()))
+                    copy.set("saverIdle", saver);
                 stats = copy;
             }
             if (withSettings && stats["ok"].boolean()) {

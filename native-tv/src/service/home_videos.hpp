@@ -12,6 +12,12 @@
 namespace nativetv {
 namespace service {
 
+// Whether the TV has live wallpapers at all: "liveWallpapers": {"enabled": true} in config.json, off
+// by default. Off, Home lists no videos or songs and plays none, so its menu has no rows for them and
+// the still wallpaper shows, and the live wallpaper screen saver never starts; the files and each
+// profile's choice stay for when it is on again.
+bool liveWallpapersOn(const Json &config);
+
 // A file name Home may play: letters, digits, '.', '_', '-' and spaces, no leading dot, a video
 // extension (.mp4, .m4v, .mov, .mkv, .webm, .ts), at most 120 bytes.
 bool homeVideoName(const std::string &name);

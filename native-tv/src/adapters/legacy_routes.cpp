@@ -3,8 +3,12 @@
 
 namespace nativetv {
 std::string legacyAssetRoute(const std::string &asset) {
-    if (asset.compare(0, 4, "app:") == 0)
-        return "/api/home/icon?id=" + encode(asset.substr(4));
+    // "app:<id>", or "app:<id>@<style>" for the icon of another set (the layout's "iconStyle").
+    if (asset.compare(0, 4, "app:") == 0) {
+        const size_t style = asset.find('@', 4);
+        return "/api/home/icon?id=" + encode(asset.substr(4, style == std::string::npos ? style : style - 4)) +
+               (style == std::string::npos ? "" : "&style=" + encode(asset.substr(style + 1)));
+    }
     // The app's own art, not the themed icon: the Apps tab composes it on the app's colour.
     if (asset.compare(0, 4, "own:") == 0)
         return "/api/home/icon?id=" + encode(asset.substr(4)) + "&own=1";
