@@ -1,3 +1,7 @@
+---
+description: "Set an LG webOS TV's clock from a time server on the local network (NTP) instead of LG's servers, for networks that block LG's time servers."
+---
+
 # Network time (NTP)
 
 Native Tv can set the TV's clock from a time server on the local network, instead of leaving it to LG's time servers.
@@ -15,6 +19,8 @@ The TV normally gets its time from LG's servers. The ad blocker's **Everything**
 On the [Server tab](../dashboard/server.md), open **Advanced** and switch on **Set the clock from a time server**. Type the time server's address and press **Save**: a name such as `time.lan`, or an address such as `192.168.1.1`. A port other than the usual 123 goes after a colon, as in `time.lan:1123`.
 
 The tab then shows a status line: when the clock was last set and last checked or, if the server did not answer, the reason in red. The TV keeps the time it has, and the server is asked again every 30 seconds.
+
+A TV's time service can accept a time and leave the clock where it was. After each set the clock is read back, and one still 5 seconds or more out is shown in red as not taking the time, with how far out it is. It is not counted as set, and is tried again every hour.
 
 Switching it off stops it and keeps the address, so switching it back on needs no retyping.
 

@@ -54,7 +54,7 @@ flowchart TD
   system snapshots, HDMI input mapping, the syslog parser and formatter), LG
   settings rows, OLED care, privacy and ad blocking, app lists, package
   inspection and install previews, background services, backup, watch history
-  (`nativetv_history`), screen time, PicCap, Prometheus rendering and the
+  (`nativetv_history`), screen time, the volume ceiling, PicCap, Prometheus rendering and the
   Home content services. `nativetv_tv_services` holds device-service request
   rules separately from metrics collection, including Quick Access target
   validation and volume parsing.
@@ -92,8 +92,9 @@ flowchart TD
   - `HomeTakeoverLifecycleManager` sequences LG Home's overlay, saved layout and
     SAM verification; `HomeRestoreManager` owns the standalone Home disable flow;
     `HomeOrchestrator` runs Native Tv Home's start, wake and LG auto-launch
-    handling, and watches the native client that the Home stub (a web app
-    mounted over LG's Home, with no screen) starts: `HomeProbeGate` runs the
+    handling, and watches Native Tv Home, the native client that
+    `HomeTakeoverStager` stages under LG's Home's id and sam starts as LG's
+    Home: `HomeProbeGate` runs the
     client's `--probe` before the takeover is offered or taken, and
     `HomeCrashBreaker` counts the client's failures, three in two minutes
     giving LG's Home its place back until the server restarts or Home is

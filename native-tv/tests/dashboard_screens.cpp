@@ -231,6 +231,32 @@ void models() {
     snapshot("rows-privacy-services",
              describe(settingPages("privacy",
                                    dashboardRows("privacy", data["privacy"], caps, "services"))));
+    {
+        // A TV that reports LG's log upload settings gets a section for them, switched with the
+        // same lgSetting command as the ad rows; one that does not has none.
+        const auto uploadRows = [](const std::vector<MenuRow> &rows) {
+            size_t found = 0;
+            for (const MenuRow &row : rows)
+                found += row.label == "Log uploads to LG" || row.label == "Debug log upload";
+            return found;
+        };
+        check(uploadRows(dashboardRows("privacy", data["privacy"], caps)) == 0,
+              "No log upload settings, no section for them");
+        Json withUploads = Json::parse(data["privacy"].dump());
+        Json settings = withUploads["lgSettings"].isArray() ? withUploads["lgSettings"] : Json::array();
+        settings.add(Json::parse(
+            R"({"id":"dbgLogUpload","section":"uploads","type":"switch","title":"Debug log upload","desc":"Sent to LG.","on":true})"));
+        withUploads.set("lgSettings", settings);
+        const auto rows = dashboardRows("privacy", withUploads, caps);
+        check(uploadRows(rows) == 2, "A log upload setting gets a heading and its row");
+        for (const MenuRow &row : rows)
+            if (row.label == "Debug log upload")
+                check(row.value == "On" && row.state == 1 &&
+                          row.command.body["action"].string() == "lgSetting" &&
+                          row.command.body["value"]["id"].string() == "dbgLogUpload" &&
+                          !row.command.body["value"]["on"].boolean(),
+                      "The row says it is on and its switch turns it off");
+    }
     check(settingGroups().size() == dashboardTabs().size(),
           "Settings lists the ten dashboard sections");
     for (size_t i = 0; i < settingGroups().size(); ++i)
@@ -456,6 +482,26 @@ void settings() {
           "A section that says it is absent leaves the list");
     check(!app.snapshot()["loading"].boolean() && app.snapshot()["pages"].number() == 3,
           "Metrics arrive as three subsections");
+    {
+        // A section that was absent last time is asked again on the next opening, and comes back
+        // when it is there now (Home after a server change, with the app left open).
+        FakeTransport again;
+        Application reopened(again, "dashboard");
+        uint32_t at = run(reopened, 16, 300);
+        reply(reopened, "caps", R"({"ok":true})");
+        reply(reopened, "settings:data:home", R"({"ok":true,"available":false})");
+        at = run(reopened, at, 800);
+        check(reopened.snapshot()["sections"].number() == 9, "Home leaves the list when absent");
+        reopened.key(Key::Back);
+        reopened.open("dashboard");
+        at = run(reopened, at, 300);
+        check(again.count("settings:data:home") == 2,
+              "A section kept as absent is asked again on the next opening");
+        reply(reopened, "settings:data:home", section("home"));
+        run(reopened, at, 800);
+        check(reopened.snapshot()["sections"].number() == 10,
+              "A section that is there now comes back into the list");
+    }
     check(app.shows("Settings") && app.shows("Changes apply as soon as they are made.") &&
               app.shows("Load") && app.shows("Memory and storage") && app.shows("This TV"),
           "The list, the title and the subsections' tabs are drawn");
@@ -597,23 +643,34 @@ void settings() {
               std::fabs(home.animation().value("set:sy") - scrolled) < .5,
           "Down on the last row stays on it");
 
-    // Inputs has its own Order row, with the title the Apps page's has: it stays itself.
+    // An app is listed twice on the Apps subsection, for Native Tv Home and for the Apps tab, under the
+    // same title: the second keeps its own focus.
     FakeTransport twin;
     Application order(twin, "dashboard:home");
     reply(order, "settings:data:home", section("home"));
     t = run(order, 16, 700);
     order.key(Key::Up);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 2; ++i)
         order.key(Key::Right);
-    check(order.snapshot()["page"].string() == "Inputs", "The Inputs subsection");
-    order.key(Key::Down);
-    check(order.snapshot()["focusId"].string() == "Order#1",
-          "Its Order row is the second of that title");
+    check(order.snapshot()["page"].string() == "Apps", "The Apps subsection");
+    for (int i = 0; i < 6; ++i)
+        order.key(Key::Down);
+    check(order.snapshot()["focusId"].string() == "Streamline#1",
+          "The Apps tab's Streamline is the second of that title");
     reply(order, "settings:data:home", section("home"));
     run(order, t, 600);
-    check(order.snapshot()["focusId"].string() == "Order#1" &&
-              order.snapshot()["page"].string() == "Inputs",
-          "A refresh leaves the focus on the Order it was on, not the first one");
+    check(order.snapshot()["focusId"].string() == "Streamline#1" &&
+              order.snapshot()["page"].string() == "Apps",
+          "A refresh leaves the focus on the Streamline it was on, not the first one");
+
+    // Hidden apps in an app's menu on Home opens the Home section on its Apps page.
+    FakeTransport hiddenApps;
+    Application hidden(hiddenApps, "dashboard:home/Apps");
+    reply(hidden, "settings:data:home", section("home"));
+    run(hidden, 16, 700);
+    check(hidden.screenName() == "dashboard:home" && zone(hidden) == "rows" &&
+              hidden.snapshot()["page"].string() == "Apps",
+          "A route that names a page opens the section on it, with the focus in its rows");
 }
 
 // Every change shows at once, goes through the layer, and is taken back with a message when the
@@ -1183,6 +1240,88 @@ void idle() {
     }
 }
 
+// The text of the QR code on screen ("" for none): the renderer encodes what follows "qr:".
+std::string qrText(const Scene &scene) {
+    for (const auto &node : scene.nodes)
+        if (node.kind == Node::Kind::Image && node.value.compare(0, 3, "qr:") == 0)
+            return node.value.substr(3);
+    return "";
+}
+// Settings' Address code. The caps the client read as it opened can lack the origin (the
+// dashboard was opened to the network later, or the TV had no address yet), so the code is built
+// from caps read as it opens, and is never a bare path.
+void address() {
+    FakeTransport transport;
+    Application app(transport, "dashboard");
+    uint32_t clock = run(app, 16, 300);
+    reply(app, "caps", R"({"ok":true,"origin":null})");
+    {
+        // The Address row of Settings is what opens the code.
+        Json data = fields({{"network", Json::flag(true)},
+                            {"address", Json::text("192.168.1.239:8080")}});
+        bool found = false;
+        for (const auto &row : dashboardRows("settings", data, Json::object()))
+            found = found || row.command.route == "qr:address";
+        check(found, "Settings' Address row opens the code");
+    }
+    const size_t asked = transport.count("caps");
+    app.open("qr:address");
+    clock = run(app, clock, 100);
+    check(transport.count("caps") == asked + 1, "Opening the code asks the server for the address again");
+    check(qrText(app.frame()).empty() && app.shows("Reading the address…"),
+          "No code is drawn before the address is known");
+    reply(app, "caps", R"({"ok":true,"origin":"http://192.168.1.239:8080","key":"a b&c"})");
+    clock = run(app, clock, 100);
+    check(qrText(app.frame()) == "http://192.168.1.239:8080/?k=a%20b%26c",
+          "The code is the dashboard's full link, with the TV's key, from the fresh caps");
+    check(!app.shows("Reading the address…"), "The code replaces the waiting line");
+
+    app.key(Key::Back);
+    clock = run(app, clock, 100);
+    app.open("qr:address");
+    reply(app, "caps", R"({"ok":true,"origin":null})");
+    clock = run(app, clock, 100);
+    check(qrText(app.frame()).empty() && app.shows("No address"),
+          "Without an origin no code is drawn, and the screen says why");
+    run(app, clock, 100);
+}
+// A caps read that fails does not leave the code's screen waiting: without caps it says so and OK
+// asks again; with caps held it draws the address from them; the refresh asks again meanwhile.
+void addressUnanswered() {
+    FakeTransport transport;
+    Application app(transport, "dashboard");
+    uint32_t clock = run(app, 16, 300);
+    app.open("qr:address");
+    clock = run(app, clock, 100);
+    reply(app, "caps", "{}", 500);
+    clock = run(app, clock, 100);
+    check(!app.shows("Reading the address…") && app.shows("Could not read the address"),
+          "A failed caps read replaces the waiting line with a retry");
+    size_t asked = transport.count("caps");
+    app.key(Key::Ok);
+    clock = run(app, clock, 100);
+    check(transport.count("caps") > asked && app.shows("Reading the address…"),
+          "OK on the failure asks for the address again");
+    reply(app, "caps", R"({"ok":true,"origin":"http://192.168.1.239:8080"})");
+    clock = run(app, clock, 100);
+    check(qrText(app.frame()) == "http://192.168.1.239:8080/", "The retry's answer draws the code");
+
+    app.key(Key::Back);
+    clock = run(app, clock, 100);
+    app.open("qr:address");
+    clock = run(app, clock, 100);
+    asked = transport.count("caps");
+    clock = run(app, clock, 10500);
+    check(transport.count("caps") > asked, "The screen's refresh asks again while it waits");
+    reply(app, "caps", "{}", 500);
+    clock = run(app, clock, 100);
+    check(qrText(app.frame()) == "http://192.168.1.239:8080/",
+          "A failed read falls back to the address in the caps already held");
+    asked = transport.count("caps");
+    run(app, clock, 10500);
+    check(transport.count("caps") == asked, "Once the code is drawn the refresh stops asking");
+}
+
 } // namespace
 
 int main() {
@@ -1194,6 +1333,8 @@ int main() {
         writes();
         catalog();
         idle();
+        address();
+        addressUnanswered();
         std::printf("%d dashboard screen checks passed\n", checks);
         return 0;
     } catch (const std::exception &error) {

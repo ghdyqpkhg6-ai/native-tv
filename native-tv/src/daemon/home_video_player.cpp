@@ -35,6 +35,15 @@ Json withMedia(const std::string &mediaId) {
     return payload;
 }
 void ignore(const LunaReply &) {}
+// Fork: the playing speed, set after each play (a seek may take it back to 1). Its own speed needs no call.
+void applyRate(LunaClient *client, const std::string &mediaId, double rate) {
+    if (rate == 1)
+        return;
+    Json payload = withMedia(mediaId);
+    payload.set("playRate", Json::numeric(rate));
+    payload.set("audioOutput", Json::flag(false));
+    client->call("com.webos.media/setPlayRate", payload, ignore, kAppId);
+}
 
 // Fork: a long video (a drive's 4K film) starts somewhere new each time it loads or loops, so Home
 // does not open on the same minute every time; a short one (the TV's own 12 s clip) plays whole.
@@ -47,6 +56,9 @@ double shuffledStart(double durationMs) {
     std::uniform_real_distribution<double> pick(0, durationMs - kShuffleTailMs);
     return static_cast<double>(static_cast<long long>(pick(generator)) / 1000 * 1000);
 }
+// Fork: how long before its end a looping file is sought back to its start. currentTime arrives
+// about every 200 ms, so this always catches one; the last fraction of a second is not missed.
+const double kLoopLeadMs = 300;
 double durationOf(const Json &sourceInfo) {
     if (!sourceInfo["seekable"].boolean(true))
         return 0;
@@ -99,15 +111,29 @@ HomeVideoPlayer::~HomeVideoPlayer() {
     stop(luna_, state_, lock);
 }
 
-Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId, bool sound) {
+Json HomeVideoPlayer::want(const std::string &path, const std::string &windowId, bool sound, bool folder,
+                           double rate, int volume) {
     std::unique_lock<std::mutex> lock(state_->mutex);
     state_->lastWant = std::chrono::steady_clock::now();
-    if (sound != state_->sound) {
+    state_->folder = folder; // read at the next end
+    if (rate != state_->rate) {
+        state_->rate = rate;
+        // The playing pipeline follows at once; a new one starts at this speed.
+        if (!state_->mediaId.empty()) {
+            Json payload = withMedia(state_->mediaId);
+            payload.set("playRate", Json::numeric(rate));
+            payload.set("audioOutput", Json::flag(false));
+            luna_.call("com.webos.media/setPlayRate", payload, ignore, kAppId);
+        }
+    }
+    volume = std::max(0, std::min(100, volume));
+    if (sound != state_->sound || volume != state_->volume) {
         state_->sound = sound;
+        state_->volume = volume;
         // The playing pipeline follows at once; a new one starts at this volume.
         if (!state_->mediaId.empty()) {
             Json volume = withMedia(state_->mediaId);
-            volume.set("volume", Json::numeric(sound ? 100 : 0));
+            volume.set("volume", Json::numeric(sound ? state_->volume : 0));
             luna_.call("com.webos.media/setVolume", volume, ignore, kAppId);
         }
     }
@@ -171,40 +197,65 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                 return;
             }
             state->mediaId = mediaId;
-            // At its end the next video of the folder follows (the watcher loads it); a folder's
-            // only file starts again, a long one at a new place (shuffledStart).
+            // A file loops by default, sought back to its start just before its end (kLoopLeadMs);
+            // with `folder` the next video of its folder follows at the end (the watcher loads it).
+            // A long file starts again at a new place (shuffledStart).
             LunaSubscriptionHandlers handlers;
             handlers.message = [weak, generation, client, mediaId, logger](const Json &event) {
                 const bool loaded = event.has("sourceInfo"), ended = event.has("endOfStream");
-                if (!loaded && !ended)
+                const bool tick = event.has("currentTime");
+                if (!loaded && !ended && !tick)
                     return;
                 const std::shared_ptr<State> state = weak.lock();
                 if (!state)
                     return;
-                double position = 0;
+                double position = 0, rate = 1;
                 {
                     std::lock_guard<std::mutex> lock(state->mutex);
                     if (generation != state->generation || state->mediaId != mediaId)
                         return;
                     if (loaded)
                         state->durationMs = durationOf(event["sourceInfo"]);
-                    if (ended) {
-                        const std::string next = nextInFolder(state->playing);
+                    const std::string next = state->folder ? nextInFolder(state->playing) : std::string();
+                    if (tick) {
+                        // A looping file is sought back while it still plays, so its picture runs on
+                        // with no stop and reload; with a next video to follow, the end is awaited.
+                        // The media server nests it ({"currentTime": {"currentTime": ms, "mediaId": ..}});
+                        // a bare number is taken too.
+                        const Json at = event["currentTime"];
+                        const double now = at.isObject() ? at["currentTime"].number(-1) : at.number(-1);
+                        if (now < 0 || state->durationMs <= kLoopLeadMs * 2 || !next.empty())
+                            return;
+                        if (now < state->durationMs / 2) {
+                            state->loopSought = false;
+                            return;
+                        }
+                        if (state->loopSought || now < state->durationMs - kLoopLeadMs)
+                            return;
+                        state->loopSought = true;
+                    } else if (ended) {
                         if (!next.empty()) {
                             state->next = next;
                             return;
                         }
+                        state->loopSought = false;
                     }
                     position = loaded && state->fromStart ? 0 : shuffledStart(state->durationMs);
+                    rate = state->rate;
                 }
                 if (loaded && position <= 0)
                     return; // short: it plays from its start
                 if (loaded && logger)
                     logger->info("home video: starting at " + std::to_string(static_cast<long long>(position / 1000)) + " s");
+                if (tick && logger)
+                    logger->info("home video: looping before the end");
+                if (ended && logger)
+                    logger->info("home video: looping at the end");
                 Json seek = withMedia(mediaId);
                 seek.set("position", Json::numeric(position));
-                client->call("com.webos.media/seek", seek, [client, mediaId](const LunaReply &) {
+                client->call("com.webos.media/seek", seek, [client, mediaId, rate](const LunaReply &) {
                     client->call("com.webos.media/play", withMedia(mediaId), ignore, kAppId);
+                    applyRate(client, mediaId, rate);
                 }, kAppId);
             };
             state->events = client->subscribe("com.webos.media/subscribe", withMedia(mediaId), kAppId,
@@ -213,9 +264,10 @@ void HomeVideoPlayer::start(LunaClient &luna, Logger *logger, const std::shared_
                 (void)state->events->start();
             // Played once subscribed, so the sourceInfo that names the length is not missed.
             client->call("com.webos.media/play", withMedia(mediaId), ignore, kAppId);
+            applyRate(client, mediaId, state->rate);
             // Silent unless Home settings switch the wallpaper's sound on.
             Json volume = withMedia(mediaId);
-            volume.set("volume", Json::numeric(state->sound ? 100 : 0));
+            volume.set("volume", Json::numeric(state->sound ? state->volume : 0));
             client->call("com.webos.media/setVolume", volume, ignore, kAppId);
             if (logger)
                 logger->info("home video: playing " + state->playing);

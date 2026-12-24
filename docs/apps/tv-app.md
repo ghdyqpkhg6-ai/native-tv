@@ -6,7 +6,7 @@ description: "The Native Tv app on an LG webOS TV’s home screen: the same read
 
 The dashboard can also run directly on the TV's home screen, driven by the remote, for when there is no phone or laptop to hand.
 
-It is drawn by the Native Tv client in the style of Google TV: a dark page with one accent colour, cards that lift and glow when they are focused, and a top bar with the profile, the tabs and the clock. The pages below are its own screens, not web pages. Its type, colour, shape, spacing, focus, motion and icons follow Google's TV Design Kit (Material 3); [Material 3 Expressive](../development/material-3-expressive.md) records the values and where the client differs.
+It is drawn by the Native Tv client in the style of Google TV: a dark page with one accent colour, cards that lift and glow when they are focused, and a top bar with the profile, the tabs, the clock and the name Native Tv. The pages below are its own screens, not web pages. Its type, colour, shape, spacing, focus, motion and icons follow Google's TV Design Kit (Material 3); [Material 3 Expressive](../development/material-3-expressive.md) records the values and where the client differs.
 
 Because the panel is an OLED, no screen of the app holds still at full brightness: thirty seconds without a key or a click dim it to two thirds black, and the first key or click after that only wakes it. This holds for Home, Live, Settings, the catalogue and the setup pages alike; the TV's own screen saver is left as it is set.
 
@@ -33,6 +33,8 @@ The **Live** tab is the TV's own readings as cards: the processor's load with a 
 
 ![Settings on a B3: the sections on the left and the Metrics page on the right](../screenshots/tv-settings.png)
 
+Under **Screen Saver → Options**, **Start after** includes **1 minute** and **2 minutes** where Native Tv can watch remote input. The [Screen savers page](../dashboard/screen-savers.md) describes when those timers run.
+
 * **Up / Down**, or the Magic Remote's wheel: in the list, another section; in the page, through the rows, skipping section headings; from the first row, up to the subsection pills.
 * **Right** or **OK** in the list: into the page. **Left** or **Back** in the page: back to the list. **Back** in the list: close Settings. **Left** and **Right** never change the section. On a row whose value has a chevron on each side, **Left** and **Right** step to the previous and the next value (the way back to the list is **Back**).
 * **Left / Right** on the pills: the previous or next subsection; **Down** returns to the rows. A section opens on the subsection it was left on.
@@ -43,9 +45,39 @@ The **Live** tab is the TV's own readings as cards: the processor's load with a 
 
 A change shows the moment OK is pressed: the switch has already slid and a faint dot says it is on its way. It is sent to the same server routes as the browser dashboard behind the page, and the section is read again afterwards. A refusal puts the old value back and says why. Metrics and System refresh every ten seconds while open; a refresh keeps the focused row, the subsection and the scroll where they were. The first read of a section shows a thin turning arc where its rows will be. Opening or closing the web dashboard to the network restarts the server: the row reads "Switching…" and the page waits until the server answers again.
 
+### TV theme
+
+**Settings, TV theme** (in the Settings section) opens the picker: a card for each theme, drawn from that theme's own colours and layout, with the one in use marked. A theme changes how the screens look. Apple TV also lays Home out differently, and OLED Care changes what Home shows and has no title search (below); everything else, every row and key, is the same in every theme.
+
+* **Google TV** (`n-google-tv`) is the default: ambient artwork behind Home and the filled white focus pill.
+* **OLED Care** (`n-oled-care`) is for OLED panels. The canvas is `#000000`, so pixels that are off do not wear. App icons rest at 62% brightness and the focused one is at full. Focus is a thin ring, the selected tab an underline, and Settings rows have no background until focused. The whole screen moves a few pixels as the minutes pass: up to 8 px sideways and 6 px up or down, in whole pixels, at most 3 px between two minutes. Its Home is the apps, the inputs and two cards from the panel's own figures (its hours with the compensation cycle's progress, and the hours to the Pixel Refresher), and OK on a card opens OLED Care in Settings. It has no hero, no film or series picks and no YouTube row, so it asks neither TMDB nor YouTube for anything, and without TMDB there is no title search. The [design notes](../development/material-3-expressive.md#n-oled-care) give each value and its reason.
+* **Apple TV** (`n-apple-tv`) is in the manner of tvOS. Apps are landscape tiles, six across, each filled by the app's icon with the logo whole; the focused one lifts on a soft shadow with a diagonal light across it, and its name appears under it. Corners are rounder and the accent is green.
+  * **Home** is laid out as tvOS's Home. The current pick fills the screen, with its source line, title, facts and summary at the top left and its dots above the dock. The apps are one dark glass dock of six tiles at the bottom, with the next row showing under it. The dock's tiles carry no names, not even the focused one. Search (when title search is on) and Settings, which opens Quick settings, are tiles that take the dock's last places, so it holds the first four apps, Search and Settings, or the first five apps and Settings without search. Down from the dock raises the page until the dock is the top row of a grid: the rest of the apps six to a row, then Top picks and the feed's other rows with their titles. A tile below the dock shows its name only while it is focused, so **Show app names** has no effect on this Home.
+  * **The top bar** rests as one glass pill at the top right with the clock and the profile, and fades as the page rises. Up from the first row, or a click in the band at the top of the screen, brings the whole bar in: the profile, the tabs in one glass capsule at the middle, Search, Settings and the clock. Down takes it away.
+  * **Moving an app** (Move in the menu that holding OK on it opens) shows the apps as one row, lifted clear of the hint keys; Search and Settings leave it until the app is put down, and have no menu of their own.
+  * **The other screens**: Apps, Inputs, Live, Settings, Details, Quick settings and the profile screen keep their layouts in the Apple TV colours, with the whole bar. The [design notes](../development/material-3-expressive.md#n-apple-tv) give each value and its reason.
+
+  ![Apple TV Home at rest: the featured title at the top left and the dock of apps](../screenshots/tv-home-apple-tv.jpg)
+
+  ![Apple TV Home scrolled: the dock as the first row of the app grid, the top picks under it](../screenshots/tv-home-apple-tv-grid.jpg)
+
+  ![Apple TV Home with the bar in: tabs, Search, Settings and the clock](../screenshots/tv-home-apple-tv-bar.jpg)
+
+  The pictures are from the Mac client against a webOS OSE VM's daemon with its apps and feed, not from a TV.
+
+The idle behaviour is the same in every theme: the dim after 30 seconds and the screen saver's start time in Settings are not the theme's.
+
+**OK** on a theme shows it at once and saves it, and a sheet asks **Keep** and the theme's name, for example **Keep Apple TV?**. **Keep** ends it. **Go back**, Back, or ten seconds without a key put the previous theme back, and so does a save the TV refuses. A change made from the phone's [Server tab](../dashboard/server.md) reaches the open app with Home's next ten-second refresh.
+
+An OLED panel still on the default theme is offered OLED Care once, on Home: **Use it** or **Not now** (Back is Not now). Either answer ends the offer.
+
+The setting is the `tvTheme` section of `config.json` (`id`, and `suggested` once the offer has been answered). [Settings backup](../dashboard/server.md) carries `id`.
+
 ### First-run setup wizard
 
-Opening the TV app on a fresh install starts an on-screen setup wizard to configure the TV in a few quick steps with the remote. Whatever the app is opened on (its tile, Home, or a Settings page), it first asks the server whether first-run setup is done, as the browser dashboard always did, and opens the wizard's welcome page when it is not; the first frames wait behind the dark cover for the answer, and a server that is still starting is asked again every two seconds.
+Opening the native TV app on a fresh install starts an on-screen setup wizard to configure the TV with the remote. The native app checks the server's setup state wherever it is opened, including from the Homebrew Channel tile. It shows the welcome page when setup is pending and asks a server that is still starting again every two seconds.
+
+If the setup request through Homebrew Channel fails, the launcher shows the available reason or error code. Homebrew Channel 0.7.3 refuses the request on webOS 11 (`Denied method call "exec"`), and the launcher then shows the command that runs setup once over SSH as root; that run grants the app Homebrew Channel's service, so later opens and updates go through ([Installing](../getting-started/install.md#troubleshooting)). If webOS refuses to open the native app after setup, the launcher reports the failure. **OK** retries.
 
 1. **Name this TV**: The keyboard comes up with the name the TV's model gives it: `B3` on an OLED65B3PUA, `C2` on an OLED42C24LA, `UQ8000` on a 55UQ8000, `LGTV` when the model is not known. OK on **Next** keeps it, or type another name. It is the name of the main profile on Home, which the profile editor can change later, and it shows on the summary at once; if the server refuses it, the old name comes back with a message.
 2. **Admin PIN**: Four digits that the TV and the web dashboard ask for before installing or removing apps, changing SSH keys, restoring a backup, restarting or powering off the TV, and the other actions that open the TV to more of the network. **Use 0000** sets the default in one press; the page says that anyone who knows it can use it, so a PIN of the person's own is better, chosen now or changed later on the web dashboard's Server tab. **Choose my own** opens a digit pad for four digits, masked as they are typed, and Next refuses fewer than four. A TV that already has a PIN skips this step, and the steps after it count one fewer.
@@ -79,7 +111,7 @@ All choices made during setup can be changed at any time from the TV app's **Set
 *The final summary screen confirming your settings before opening the dashboard.*
 
 > [!TIP]
-> **Testing the setup wizard**: To try the setup flow without changing the TV, set `"emulateSetup": true` in `/var/lib/tvweb/config.json`: the TV app then opens setup, and its actions change nothing. A browser can open the same screens at `/assets/google-tv/pages/dashboard/index.html?setup=1` on the server's address.
+> **Testing the setup wizard**: Set `"emulateSetup": true` in `/var/lib/tvweb/config.json` to open the native setup flow in demo mode. The browser setup demo is available at `/assets/google-tv/pages/setup/index.html?demo=1` on the server's address.
 
 ### The admin PIN prompt
 
@@ -91,9 +123,9 @@ Once a PIN is set, the server refuses the actions it guards until it is given th
 
 ### Pairing and settings
 
-In Settings, the **Settings** section gives the web dashboard's address, with a QR code to scan on a phone (OK on the address), and the TV's DNS name under it where the home network's DNS has one. Opening the web dashboard to the network or closing it restarts the server, and the TV app waits until it answers again.
+In Settings, the **Settings** section gives the web dashboard's address, with a QR code to scan on a phone (OK on the address), and the TV's DNS name under it where the home network's DNS has one. Its last row, under About, is the Native Tv version on the TV, as the web dashboard's footer shows it: a release such as `0.126.0`, or with the commit after a `+` for a build from a git checkout. Opening the web dashboard to the network or closing it restarts the server, and the TV app waits until it answers again.
 
-Scanning the code automatically pairs the phone with the TV, passing the access token if one is configured, allowing the dashboard to be opened without typing an IP address with the remote.
+Scanning the code automatically pairs the phone with the TV, passing the access token if one is configured, allowing the dashboard to be opened without typing an IP address with the remote. The code holds the full link (`http://<address>:<port>/`), read from the server as the code opens; while the web dashboard is closed to the network, or the TV has no network address, the screen says so instead of showing a code.
 
 ### Installing apps and system app hiding
 
@@ -103,7 +135,7 @@ The **Apps** section lists the apps installed from outside LG's store, each with
 
 ### Native Tv Home
 
-The **Home** section sets up [Native Tv Home](../dashboard/home.md) from the TV, as the browser dashboard's Home tab does, and is left out on a TV Native Tv Home is not offered on. It has the on/off switch (a second press confirms), a way to open Native Tv Home while it is on, the order of its rows, then a section for each row in that order: each row's Order (Your order or Last opened, and By kind for the apps, with a **Kinds** list where OK moves a kind up one), apps and inputs each shown or hidden (an app has two switches, one for Native Tv Home's Your apps row and one for the Apps tab, which keep separate lists), and the channels added, each removed with OK, with **Add channels** listing the TV's channels not yet on Home. Then **Reset the layout**. Apps are moved and hidden on Native Tv Home itself, by holding OK on an app ([editing the apps](../dashboard/home.md#editing-the-apps)), and the other tiles on the browser dashboard's Home tab; with the apps by kind, holding OK on a row of the Apps screen lifts it, Up and Down move it, OK saves and Back puts it back.
+The **Home** section sets up [Native Tv Home](../dashboard/home.md) from the TV, as the browser dashboard's Home tab does, and is left out on a TV Native Tv Home is not offered on. It has the on/off switch (a second press confirms), a way to open Native Tv Home while it is on, the order of its rows, then a section for each row in that order: a **Kinds** list for the apps, where OK moves a kind up one, then apps and inputs each shown or hidden (an app has two switches, one for Native Tv Home's Your apps row and one for the Apps tab, which keep separate lists), and the channels added, each removed with OK, with **Add channels** listing the TV's channels not yet on Home. Then **Reset the layout**. Apps are moved and hidden on Native Tv Home itself, from the menu that holding OK on an app opens ([editing the apps](../dashboard/home.md#editing-the-apps)), whose **Hidden apps** item opens this section on its Apps page, and the other tiles on the browser dashboard's Home tab; with the apps by kind, holding OK on a row of the Apps screen lifts it, Up and Down move it, OK saves and Back puts it back.
 
 ### Sleep timer and power
 
@@ -111,11 +143,11 @@ The **System** section has the sleep timer under **Timers**: each press of OK mo
 
 ### Adding and removing the app
 
-A first install of Native Tv adds the app to the TV's home screen; updating an existing install leaves the home screen alone. The app is the Native Tv client itself, opened on the dashboard screen, and it is brought up to date with the server at each start of the server.
+An SSH install adds the native app to the TV's home screen as a tile of its own. A Homebrew Channel install has one tile, the package's, which opens the native app and registers it if needed; the native app itself is registered without a tile, so LG's edit mode cannot remove it on its own, and removing the package's tile uninstalls Native Tv. Installed native apps are refreshed at server start when they are closed. [Native Tv Home](../dashboard/home.md) runs a copy of the app of its own as the TV's Home and does not need the tile; while it holds Home, the app opened from its tile is closed when Native Tv Home comes back to the front.
 
 The app can be added or removed at any time:
 
-* **From the web dashboard**: Go to the **Server** tab and toggle the TV app.
+* **From the web dashboard**: Go to the **Server** tab and toggle the TV app (SSH installs). On a Homebrew package install there is no switch; opening the package's tile adds the native app again if it was removed.
 * **From deploy.sh**: Pass `--app` to add it or `--no-app` to omit it during installation.
 
 [Native Tv Home](../dashboard/home.md) is this same app opened on its Home screen, so it needs the app on the home screen: with the app removed Home cannot be switched on, and Home that is on gives LG's Home back. Removing the app changes nothing else, since the dashboard server continues to run in the background and reaches any browser on the network regardless. Where a TV model will not take the app, the control is hidden and everything else works as before.

@@ -222,6 +222,8 @@ bool Application::update(uint32_t now) {
     if (state_.screen == Screen::Splash)
         return true;
     clock_.tick();
+    if (shownTheme_ != kit::themeId())
+        themeChanged();
     bool moved = motion_.update(clock_);
     keepAtmosphere();
     updateWallpaperTransition();
@@ -285,6 +287,19 @@ kit::MotionLevel Application::motionLevel() const {
 // ambient tween keeps the loop at its half rate while they are on screen. Nothing runs while the
 // client is hidden (update() returns before this), once the screen has dimmed for idleness, with
 // the level Off, or under the splash and setup.
+// Fork: whether anything on screen moves with the frame clock. A live wallpaper replaces Home's aurora, motes and
+// drift (home_view.cpp draws none of them over the video), so Home then needs frames only for the Apps page's aurora
+// floor; anything else redraws when it changes, and the TV's GPU rests.
+bool Application::atmosphereVisible() const {
+    if (screen_)
+        return !screen_->paintsWall();
+    if (state_.screen != Screen::Home)
+        return true;
+    const HomeState &home = state_.home;
+    if (home.tab < home.tabs.size() && home.tabs[home.tab].key == "apps")
+        return true;
+    return !home::liveWallpaper(state_.catalogue).valid();
+}
 void Application::keepAtmosphere() {
     // Only while the frame draws it: Home (aurora, motes, a wallpaper's drift) and the pages over
     // the ambient wall (drawPageBackdrop). A page over a still picture, one that paints its own
@@ -296,7 +311,7 @@ void Application::keepAtmosphere() {
                                : state_.screen == Screen::Home || isRecents();
     const bool wanted = drawn && motionLevel() != kit::MotionLevel::Off && !flow_.idle &&
                         state_.screen != Screen::Splash && state_.screen != Screen::Setup &&
-                        !coveredForCaps();
+                        !coveredForCaps() && atmosphereVisible();
     if (!wanted) {
         // Stopped at once: a cycle left to run asks for frames for up to 4 s more.
         if (motion_.moving("atmosphere"))
@@ -480,7 +495,10 @@ void Application::resolvePictures() {
                      : wide ? 900
                             : pictureTexels(node.rect.h, headroom);
         ImageView view = pictures_->view(node.value, width, height,
-                                         node.contain ? ImageFit::Contain : ImageFit::Cover, now);
+                                         node.extend    ? ImageFit::Extend
+                                         : node.contain ? ImageFit::Contain
+                                                        : ImageFit::Cover,
+                                         now);
         node.value.clear();
         if (view.texture) {
             node.texture = view.texture;
@@ -586,6 +604,14 @@ void Application::buildFrame() {
         scene.background = kit::color::ink;
         return;
     }
+    // A theme with drift moves everything it draws, pointer hits included, by a few pixels as the
+    // minutes pass; the idle veil stays put so it still covers the whole screen.
+    const kit::geometry::Drift drift =
+        kit::geometry::driftAt(state_.hour * 60 + state_.minute, kit::look::driftX, kit::look::driftY);
+    const bool drifting = drift.x != 0 || drift.y != 0;
+    const size_t hitsBefore = scene.hits.size();
+    if (drifting)
+        scene.pushTransform(Transform::translate(drift.x, drift.y));
     if (screen_) {
         scene.background = kit::color::ink;
         const bool ownWall = screen_->paintsWall();
@@ -623,6 +649,13 @@ void Application::buildFrame() {
                           kit::type::title, kit::color::onSurface);
         scene.popTransform();
         scene.popOpacity();
+    }
+    if (drifting) {
+        scene.popTransform();
+        for (size_t i = hitsBefore; i < scene.hits.size(); ++i) {
+            scene.hits[i].rect.x += drift.x;
+            scene.hits[i].rect.y += drift.y;
+        }
     }
     drawIdleDim(paint);
 }
@@ -697,7 +730,10 @@ Json Application::snapshot() const {
         value.set("nav", Json::numeric(home.nav));
         value.set("arranging", Json::flag(home.arranging));
         value.set("editing", Json::flag(home.editing));
-        value.set("editHide", Json::flag(home.editHide));
+        value.set("appMenu", Json::flag(home.appMenu));
+        value.set("appMenuItem", Json::text(home.appMenu && home.appMenuItem < home.appMenuItems.size()
+                                                ? home.appMenuItems[home.appMenuItem]
+                                                : ""));
         value.set("focusCard", Json::text(home.row < home.rows.size() &&
                                                   home.column < home.rows[home.row].cards.size()
                                               ? home.rows[home.row].cards[home.column].id

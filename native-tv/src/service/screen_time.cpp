@@ -160,6 +160,7 @@ const std::vector<int> &screenTimeSaverChoices() {
     static const std::vector<int> choices = {0, 1, 2, 3, 5, 10, 15, 30};
     return choices;
 }
+bool screenTimeValidClock(const Json &value) { return validClock(value); }
 
 bool validateScreenTimePatch(const Json &patch, Json &value, std::string &error) {
     value = Json::object();
@@ -217,6 +218,7 @@ ScreenTimeBedtime screenTimeBedtime(const Json &settings, int64_t localNowMs) {
     const int minute = static_cast<int>(seconds / 60);
     result.inside = from < to ? minute >= from && minute < to
                               : minute >= from || minute < to;
+    result.startedYesterday = result.inside && from > to && minute < to;
     const int64_t secondsUntilStart = static_cast<int64_t>(from) * 60 - seconds;
     result.untilStartSeconds = (secondsUntilStart % 86400 + 86400) % 86400;
     return result;

@@ -208,8 +208,12 @@ span.pill.fixed { box-shadow: none; }
 
 /* The switch: the pill's words stay for a screen reader, its state is the track. */
 button.pill.sw { width: 52px; height: 32px; min-height: 32px; padding: 0; border-radius: var(--shape-full); box-shadow: none; font-size: 0; color: transparent; background: var(--c-surface-container-highest); border: 2px solid var(--c-outline); flex: none; }
-button.pill.sw::before { position: absolute; z-index: 1; left: 6px; top: 50%; inset: auto auto auto 6px; width: 16px; height: 16px; margin-top: -8px; border-radius: 50%; background: var(--c-outline); opacity: 1; transform: translateX(0); transition: transform var(--dur-short) var(--ease-out), background-color var(--dur-state); }
-button.pill.sw::after { content: ""; position: absolute; inset: -2px; z-index: -1; border-radius: inherit; background: var(--c-primary); opacity: 0; transition: opacity var(--dur-state) var(--ease-standard); }
+/* The handle: 16 px centred 16 px in while off, 24 px centred 16 px from the end while on (M3). */
+button.pill.sw::before { position: absolute; z-index: 1; left: 8px; top: 50%; width: 16px; height: 16px; margin-top: -8px; border-radius: 50%; background: var(--c-outline); opacity: 1; transform: translateX(0); transition: transform var(--dur-short) var(--ease-out), background-color var(--dur-state); }
+button.pill.sw::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--c-primary); opacity: 0; transition: opacity var(--dur-state) var(--ease-standard); }
+/* On, the track has no outline: the border takes the track's colour. */
+button.pill.sw[aria-pressed="true"] { border-color: var(--c-primary); }
+button.pill.sw[aria-pressed="true"].warn { border-color: var(--c-warning); }
 button.pill.sw[aria-pressed="true"]::after { opacity: 1; }
 button.pill.sw[aria-pressed="true"].warn::after { background: var(--c-warning); }
 button.pill.sw[aria-pressed="true"]::before { background: var(--c-on-primary); transform: translateX(20px) scale(1.5); }
@@ -228,6 +232,11 @@ input[type=text], input[type=search], input[type=password], input[type=number], 
 .toast-form button { min-height: 40px; padding: 0 24px; border-radius: var(--shape-full); background: var(--c-secondary-container); color: var(--c-on-secondary-container); font: var(--type-label-l); letter-spacing: var(--track-label); }
 .toast-form button:disabled { opacity: .38; }
 #port-input { max-width: 120px; flex: 0 1 120px; }
+#kbd-form { margin-bottom: 8px; }
+#cfg-haconfig { grid-column: 1 / -1; }
+#cfg-haconfig .cfg-save, #srv-report .cfg-save { margin-top: 12px; }
+.copy-box { display: block; width: 100%; min-height: 260px; box-sizing: border-box; margin: 8px 0 0; padding: 12px 16px; border: 0; border-radius: var(--shape-md); background: var(--c-surface-container-lowest); color: var(--c-on-surface); font: 400 .8125rem/1.5 var(--font-mono); white-space: pre; overflow: auto; resize: vertical; }
+.copy-box:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
 .pill-sel { appearance: none; -webkit-appearance: none; min-height: 40px; max-width: 100%; padding: 0 36px 0 14px; border: 0; border-radius: var(--shape-md); background: var(--c-surface-container-highest) var(--caret) right 10px center / 20px no-repeat; font: var(--type-label-l); cursor: pointer; outline: none; }
 input[type=time].pill-sel, #home-tmdb-key, #home-youtube-key { padding-right: 14px; background-image: none; }
 #home-tmdb-key, #home-youtube-key { width: min(100%, 360px); margin-top: 8px; cursor: text; }
@@ -879,3 +888,32 @@ button.tools-switch.on { color: var(--c-on-surface); }
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M480-361q-8 0-15-2.5t-13-8.5L268-556q-11-11-11-28t11-28q11-11 28-11t28 11l156 156 156-156q11-11 28-11t28 11q11 11 11 28t-11 28L508-372q-6 6-13 8.5t-15 2.5Z'/%3E%3C/svg%3E");
   --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='%23888'%3E%3Cpath d='M480-361q-8 0-15-2.5t-13-8.5L268-556q-11-11-11-28t11-28q11-11 28-11t28 11l156 156 156-156q11-11 28-11t28 11q11 11 11 28t-11 28L508-372q-6 6-13 8.5t-15 2.5Z'/%3E%3C/svg%3E");
 }
+
+/* ---------- Right to left ---------- */
+/* i18n.js sets dir="rtl" for Arabic. Flex and grid rows then run the other way by themselves;
+   these rules mirror what names a side (an offset, a margin, an alignment, the switch's handle)
+   and keep a slider as it is, since the fill and the number beside it grow to the right. A key
+   with no translation shows its English, so keyed text takes the direction of its own words and
+   an English sentence keeps its full stop at the end. */
+[dir="rtl"] [data-t] { unicode-bidi: plaintext; text-align: right; }
+[dir="rtl"] .sheet .hint { text-align: center; }
+[dir="rtl"] input[type=range], [dir="rtl"] .vol-wrap { direction: ltr; }
+[dir="rtl"] .appbar-logo { margin-right: 0; margin-left: 12px; }
+[dir="rtl"] .btn .ic { margin-left: 0; margin-right: -8px; }
+[dir="rtl"] .fab { right: auto; left: 16px; }
+@media (min-width: 600px) { [dir="rtl"] .fab { left: 24px; } }
+[dir="rtl"] .nav-search span, [dir="rtl"] .nav-shortcut, [dir="rtl"] .ss-card { text-align: right; }
+[dir="rtl"] .dl dd, [dir="rtl"] details > summary .cur, [dir="rtl"] .search-result-kind,
+[dir="rtl"] .search-result-section, [dir="rtl"] .lgs-range .num { text-align: left; }
+[dir="rtl"] .prot-status { margin-left: 0; margin-right: auto; }
+[dir="rtl"] .tools-search-count, [dir="rtl"] .tools-actions { margin-left: 0; margin-right: auto; }
+[dir="rtl"] .tools-search-count { padding-left: 0; padding-right: 12px; }
+[dir="rtl"] .figure small, [dir="rtl"] .unit, [dir="rtl"] .tools-cnt { margin-left: 0; margin-right: 2px; }
+[dir="rtl"] .cfg-ent-chk .ent-type, [dir="rtl"] .n em { margin-left: 0; margin-right: 6px; }
+[dir="rtl"] .err-note b, [dir="rtl"] .log-detail-meta .lbl { margin-right: 0; margin-left: 6px; }
+[dir="rtl"] .prot-title .prot-sub, [dir="rtl"] .proc .p-pid, [dir="rtl"] .oled-sub { margin-left: 0; margin-right: 8px; }
+[dir="rtl"] input[type=file]::file-selector-button { margin-right: 0; margin-left: 12px; }
+[dir="rtl"] button.pill.sw::before { left: auto; right: 8px; }
+[dir="rtl"] button.pill.sw[aria-pressed="true"]::before { transform: translateX(-20px) scale(1.5); }
+[dir="rtl"] button.pill.sw:not(:disabled):active::before { transform: translateX(0) scale(1.75); }
+[dir="rtl"] button.pill.sw[aria-pressed="true"]:not(:disabled):active::before { transform: translateX(-20px) scale(1.75); }

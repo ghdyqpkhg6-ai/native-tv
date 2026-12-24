@@ -57,7 +57,7 @@ bool translate(SDL_Keycode code, Key &key) {
 }
 struct Options {
     std::string server, font = "/usr/share/fonts/LG_Smart_UI-Regular.ttf",
-                screen = "home", capture, script, report, perf;
+                screen = "home", capture, script, report, perf, theme;
     Uint32 duration = 0;
     long long time = -1; // --time: fixed clock, stop and capture at this many ms; -1 is off
     bool windowed = false, probe = false;
@@ -86,7 +86,8 @@ Options options(int argc, char **argv) {
             std::puts("nativetv-tv [--server http://127.0.0.1:PORT] [--font font.ttf] [--screen "
                       "splash|home|dashboard|setup:welcome|kit:keyboard] [--windowed] [--script "
                       "steps.json] [--capture image.ppm] [--duration-ms N] [--time=MS] "
-                      "[--perf=log.jsonl] [--report report.json] [--probe]");
+                      "[--perf=log.jsonl] [--report report.json] [--theme n-google-tv|n-oled-care|n-apple-tv] "
+                      "[--probe]");
             std::exit(0);
         } else if (inlineValue || i + 1 < argc) {
             if (!inlineValue)
@@ -105,6 +106,11 @@ Options options(int argc, char **argv) {
                 result.report = value;
             else if (arg == "--perf")
                 result.perf = value;
+            else if (arg == "--theme") {
+                if (!kit::useTheme(value))
+                    throw std::runtime_error("Unknown theme: " + value);
+                result.theme = value;
+            }
             else if (arg == "--duration-ms")
                 result.duration = static_cast<Uint32>(std::stoul(value));
             else if (arg == "--time") {
@@ -305,6 +311,16 @@ int main(int argc, char **argv) {
         Options opts = options(argc, argv);
         if (opts.probe)
             return runProbe(opts.windowed);
+        // The theme the client last drew in: it opens in it, before the server has said (caps answer
+        // after the first frame), so an OLED panel never lights Google TV's wash first and never asks
+        // for a feed it will not draw. Not with a fixed clock, so captures stay the same everywhere.
+        const std::string themeFile = clientThemePath(clientServerConfigPath());
+        if (opts.theme.empty() && opts.time < 0) {
+            const std::string saved = readClientTheme(themeFile);
+            if (!saved.empty())
+                kit::useTheme(saved);
+        }
+        const char *savedTheme = kit::themeId();
         std::setlocale(LC_TIME, "");
         // The loop wakes on the display's schedule while the TV runs a load average near 30, and
         // at normal priority the wake-ups come up to several ms late: 16.7 ms frames spread over
@@ -314,12 +330,12 @@ int main(int argc, char **argv) {
         SDL_SetHint("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true");
         SDL_SetHint("SDL_WEBOS_ACCESS_POLICY_KEYS_EXIT", "true");
         // Registers the app with sam (registerNativeApp), the only way sam can send a running
-        // native app its relaunch: without it a launch of the app behind the Home stub leaves
-        // the stub in front (a black screen) until the client is restarted. Only the client sam
+        // native app its relaunch: without it a launch of the running client (the Home key, when
+        // the client is Native Tv Home) changes nothing until the client is restarted. Only the client sam
         // starts registers: a bounded run (E2E cases, screenshots, `--time`) is started by hand
         // under the jailer, and sam keeps its registration after it exits, so the next launch of
         // the app finds a client that is gone and starts nothing (measured on a B3: the Home
-        // key after such a run stayed on the stub for 5 s and more).
+        // key after such a run opened nothing for 5 s and more).
         if (!opts.duration && opts.time < 0)
             SDL_SetHint("SDL_HINT_WEBOS_REGISTER_APP", "true");
         // Milliseconds from here, written to the --report file, to see where start-up goes.
@@ -376,7 +392,7 @@ int main(int argc, char **argv) {
             const bool stops = fixed || opts.duration;
             const Uint32 stopAt = fixed ? static_cast<Uint32>(opts.time) : opts.duration;
             AppClock clock(fixed, SDL_GetTicks());
-            // OK and Back act when released, unless held for 650 ms: then OK starts editing and
+            // OK and Back act when released, unless held for 650 ms: then OK opens an app's menu and
             // Back opens the recent apps, once, and the release is swallowed.
             Uint32 okAt = 0, backAt = 0;
             bool okDown = false, held = false, backDown = false, backHeld = false, draw = true,
@@ -477,6 +493,10 @@ int main(int argc, char **argv) {
                     app.wallClock(local.tm_hour, local.tm_min, local.tm_wday, local.tm_mday,
                                   local.tm_mon);
                     wallClockAt = now + 1000;
+                    if (kit::themeId() != savedTheme) { // the theme changed: the next start opens in it
+                        savedTheme = kit::themeId();
+                        writeClientTheme(themeFile, savedTheme);
+                    }
                 }
                 for (bool more = pending || SDL_PollEvent(&event); more;
                      more = SDL_PollEvent(&event)) {

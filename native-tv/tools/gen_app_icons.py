@@ -31,6 +31,9 @@ import resvg_py
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "design" / "app-icons.json"
 GLYPHS = ROOT / "assets" / "icons" / "material"
+# Fork: whole tiles drawn here (design/app-icon-art/<name>.svg: background, light and glyph), used
+# as they are by a "glyphs" entry {"art": name}.
+ART = ROOT / "design" / "app-icon-art"
 OUTPUT = ROOT / "assets" / "app-icons" / "app-icons.pack"
 SOURCE_URL = "https://raw.githubusercontent.com/{repo}/{commit}/{path}"
 # Rendered large and shrunk, so edges stay clean at the tile's size.
@@ -119,6 +122,12 @@ def main():
         if ("glyph", name) in blobs:
             continue
         entry = entry if isinstance(entry, dict) else {"glyph": entry}
+        if "art" in entry:
+            whole = render((ART / (entry["art"] + ".svg")).read_text()).resize((spec["size"], spec["size"]), Image.LANCZOS)
+            out = io.BytesIO()
+            whole.convert("RGB").save(out, "PNG", optimize=True)
+            blobs[("glyph", name)] = out.getvalue()
+            continue
         art = render((GLYPHS / (entry["glyph"] + ".svg")).read_text())
         blobs[("glyph", name)] = tile(art, spec, entry.get("fill", spec["glyphFill"]),
                                       entry.get("color", "#FFFFFF" if "bg" in entry else spec["glyphColor"]),

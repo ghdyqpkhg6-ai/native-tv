@@ -17,6 +17,12 @@ int main() {
     assert(!support["ok"].boolean());
     support = homeStatusSupported("11.0.0", true);
     assert(support["ok"].boolean() && support["experimental"].boolean());
+    // Offered on webOS 11 unless config.json switches it off.
+    assert(nativetv::service::experimentalHomeAllowed(Json::parse("{}")));
+    assert(nativetv::service::experimentalHomeAllowed(
+        Json::parse(R"({"allowExperimentalHome":true})")));
+    assert(!nativetv::service::experimentalHomeAllowed(
+        Json::parse(R"({"allowExperimentalHome":false})")));
     support = homeStatusSupported("10.3.1", false);
     assert(support["ok"].boolean() && support["experimental"].boolean());
     support = homeStatusSupported("", false);
@@ -49,7 +55,6 @@ int main() {
     assert(status["hideLgHomeAtStartAvailable"].boolean());
     assert(status["history"].boolean());
     assert(status["wallpapers"]["available"].boolean());
-    assert(status["colourPresets"].size() == 6);
     assert(status["profiles"].size() == 1);
     assert(status["profiles"][0]["active"].boolean());
     assert(status["profile"].string() == "family");

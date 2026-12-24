@@ -96,6 +96,8 @@ def main():
 
             status, body = get(port, "/api/home/discover", token)
             assert status == 200
+            # Fork: titlesEnabled says the films and series are off too (a signed-in YouTube
+            # account's subscriptions can still fill the feed without any key).
             assert json.loads(body) == {
                 "ok": True, "enabled": False, "titlesEnabled": False, "rows": []
             }

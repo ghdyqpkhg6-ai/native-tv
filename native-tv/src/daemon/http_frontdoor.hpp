@@ -21,6 +21,7 @@
 #include "service/home_picture.hpp"
 #include "service/home_open.hpp"
 #include "service/home_recent_apps.hpp"
+#include "service/lg_settings.hpp"
 #include "service/network_rates.hpp"
 #include <atomic>
 #include <chrono>
@@ -38,6 +39,7 @@ namespace service {
 class HistoryRecorder;
 class PiccapStatus;
 class ReleaseChecker;
+class ReleaseUpdate;
 struct BackgroundServiceInfo;
 }
 namespace daemon {
@@ -49,6 +51,7 @@ class AdBlockManager;
 class GameFrameRate;
 class Logger;
 class ScreenTimeEnforcer;
+class VolumeCeilingEnforcer;
 class StateSubscriptions;
 class DevtoolsFirewall;
 class HomeScreenManager;
@@ -83,14 +86,6 @@ struct HomeRecentHistoryState {
     std::string path;
 };
 
-// The input a device tile just opened: its arrival in front is the tile, not
-// the remote, so the foreground watcher skips that stamp.
-struct HomeTileInputState {
-    std::mutex mutex;
-    std::string appId;
-    int64_t at = 0;
-};
-
 class HttpFrontDoor {
   public:
     HttpFrontDoor(ServerConfig config, std::string version, std::string dataRoot,
@@ -112,12 +107,16 @@ class HttpFrontDoor {
                   service::AppCatalogFetcher appCatalogFetcher = {},
                   service::AppPackageDownload appPackageFetcher = {},
                   HomeTakeoverLifecycleManager *homeTakeoverLifecycleManager = nullptr,
-                  EventLoop *eventLoop = nullptr);
+                  EventLoop *eventLoop = nullptr,
+                  VolumeCeilingEnforcer *volumeCeilingEnforcer = nullptr);
     ~HttpFrontDoor();
     void handle(HttpExchange &exchange) const;
     // A live state event: the next stats read is made afresh, and the cached
     // reads the event's group makes stale are dropped.
     void expireStats(const std::string &group) const;
+    // An app was installed or removed outside an HTTP request: the next stats read lists the
+    // apps again.
+    void noteInstalledAppsChanged() const;
     // What Node's private routes answer, for a start with no Node (see NodeFreeHooks).
     bool nodeFreeRestart(bool checkOnly, int &status, std::string &body, std::string &error) const;
     bool nodeFreeSetupContext(bool demo, Json &context, std::string &error) const;
@@ -160,6 +159,13 @@ class HttpFrontDoor {
     // owner's apps are told off again at every switch-on and after boot.
     void resendPreload() const;
     void reapplyPreloadAfterBoot() const;
+    // LG's own start-up writes the log upload settings on again (a C5 on webOS
+    // 11.2 has debug log upload back on after every start), so an off chosen on
+    // the Privacy tab is recorded in lgsettings-held.json and written again: 60 s
+    // after the daemon starts, hourly, and at each switch-on, when a read finds it on.
+    void rememberHeldSetting(const service::LgSettingWrite &write) const;
+    void reapplyHeldSettings() const;
+    void scheduleHeldSettings() const;
     // Live NTP and syslog status for /api/update. The forwarders belong to the
     // daemon's main scope, so it hands the front door their accessors.
     void setStatusProviders(std::function<Json()> ntp, std::function<Json()> syslog);
@@ -168,6 +174,8 @@ class HttpFrontDoor {
     // the opt-in daily check (checkReleaseIfDue, run hourly).
     void setReleaseChecker(service::ReleaseChecker *checker) { releaseChecker_ = checker; }
     bool checkReleaseIfDue(std::string &error) const;
+    // Installs the release the check found, from the Server tab (installRelease).
+    service::ReleaseUpdate *releaseUpdate() const;
     // Where the MQTT bridge stands, when the daemon owns it: {state, detail,
     // sinceMs, lastPublishMs, latencyMs}. Without it /api/settings asks Node.
     void setMqttStatusProvider(std::function<Json()> provider) { mqttStatus_ = std::move(provider); }
@@ -294,6 +302,12 @@ class HttpFrontDoor {
     // config.json as it is now. config_ is read once at start, so settings
     // written since (by this daemon or by hand) show only through this.
     Json currentConfigDocument() const;
+    Json screensaverTimerRows(const Json &rows) const;
+    std::string saveIdleScreensaverMinutes(int minutes) const;
+    // The TV theme in `document`: its `tvTheme` when that names a theme, else the default.
+    static std::string tvThemeId(const Json &document);
+    // Whether to offer OLED Care once: an OLED panel, still on the default theme, never asked.
+    bool suggestTvTheme(const Json &document) const;
     void sendOledCare(HttpExchange &exchange) const;
     void sendPrivacyProjection(HttpExchange &exchange) const;
     void setSshKeys(HttpExchange &exchange) const;
@@ -356,13 +370,14 @@ class HttpFrontDoor {
     void persistHomeRecent(HttpExchange &exchange) const;
     void syncHomeAutoLaunch(HttpExchange &exchange) const;
     Json synchronizeHomeAutoLaunch(bool escaped) const;
-    Json recordHomeRecent(const std::string &row, const std::string &id) const;
     service::HomeRecentApps queryHomeRecentApps() const;
     Json homeChannelSnapshot(bool &tunerAvailable) const;
     void setNativeHomeScreen(HttpExchange &exchange) const;
     void setNativeHomeInput(HttpExchange &exchange, const Json &payload) const;
     void invalidateOledCareCache() const;
     void invalidatePrivacyCache() const;
+    // A write the TV accepted, from the dashboard or MQTT: the next stats read is made afresh.
+    void invalidateStatsAfterWrite() const;
     void sendGameSettings(HttpExchange &exchange) const;
     void sendGameFrameRate(HttpExchange &exchange) const;
     void sendLgSettings(HttpExchange &exchange) const;
@@ -420,7 +435,6 @@ class HttpFrontDoor {
     mutable std::shared_ptr<LunaSubscription> homePictureVideoSubscription_;
     mutable std::shared_ptr<HomeNowTrackingState> homeNowState_;
     mutable std::shared_ptr<HomeRecentHistoryState> homeRecentHistoryState_;
-    mutable std::shared_ptr<HomeTileInputState> homeTileInputState_;
     mutable std::shared_ptr<std::atomic<bool>> homeEscapeActive_;
     mutable std::shared_ptr<std::atomic<bool>> homeEscapeReturnPending_;
     mutable std::mutex homeRecentAppsMutex_;
@@ -475,6 +489,7 @@ class HttpFrontDoor {
     ChildProcessRunner &children_;
     Logger *logger_;
     mutable HomeVideoPlayer homeVideo_; // fork: Home's live wallpaper
+    mutable HomeVideoPlayer homeMusic_; // fork: the owner's song over it ("liveMusic")
     AppCloser appCloser_;               // fork: one app at a time, on-demand services
     service::HistoryRecorder *historyRecorder_;
     ScreenTimeEnforcer *screenTimeEnforcer_;
@@ -489,10 +504,14 @@ class HttpFrontDoor {
     SamRescanManager *samRescanManager_;
     AppTileManager *appTileManager_;
     EventLoop *eventLoop_;
+    VolumeCeilingEnforcer *volumeCeilingEnforcer_;
     TvAppManager *tvAppManager_ = nullptr;
     mutable std::unique_ptr<ScreensaverControl> screensaverControl_;
     mutable std::once_flag screensaverControlOnce_;
     mutable std::unique_ptr<StatsCollector> statsCollector_;
+    // Counts the writes invalidateStatsAfterWrite saw, so the OLED readings kept beside the
+    // collector know to read again.
+    mutable std::atomic<unsigned long long> statsWrites_{0};
     mutable std::once_flag homeOrchestratorOnce_;
     mutable std::unique_ptr<HomeOrchestrator> homeOrchestrator_;
     mutable std::once_flag homeProbeGateOnce_;
@@ -515,6 +534,8 @@ class HttpFrontDoor {
     mutable std::string liveConfigStamp_;
     std::function<Json()> ntpStatus_;
     service::ReleaseChecker *releaseChecker_ = nullptr;
+    mutable std::once_flag releaseUpdateOnce_;
+    mutable std::unique_ptr<service::ReleaseUpdate> releaseUpdate_;
     std::function<Json()> mqttStatus_;
     std::function<Json()> syslogStatus_;
     std::chrono::steady_clock::time_point startedAt_ = std::chrono::steady_clock::now();
@@ -550,6 +571,9 @@ class HttpFrontDoor {
     mutable std::mutex inputControlMutex_;
     mutable std::mutex systemSettingsControlMutex_;
     mutable std::mutex remoteKeysMutex_;
+    // Set when sam answered the block of Alexa's view "exist in listLaunchPoint" (a C3 on webOS
+    // 11.2): it is not asked again from this start, and the Alexa button is not offered.
+    mutable std::atomic<bool> alexaBlockRefused_{false};
     mutable std::mutex oledControlMutex_;
     mutable std::mutex oledCareCacheMutex_;
     mutable Json oledCareCache_;
@@ -560,6 +584,7 @@ class HttpFrontDoor {
     mutable bool privacyCacheValid_ = false;
     mutable std::chrono::steady_clock::time_point privacyCachedAt_{};
     mutable std::mutex lgSettingsCacheMutex_;
+    mutable std::mutex screensaverTimerMutex_;
     mutable Json lgSettingsCacheSettings_;
     mutable Json lgSettingsCacheDescriptions_;
     mutable Json lgSettingsCacheDescriptionCoverage_;
@@ -573,6 +598,7 @@ class HttpFrontDoor {
     mutable std::mutex applicationControlMutex_;
     mutable std::mutex quickAccessMutex_;
     mutable std::mutex preloadMutex_;
+    mutable std::mutex heldSettingsMutex_;
     mutable std::mutex quickAccessInputMutex_;
     mutable Json quickAccessInputDevices_ = Json::array();
     mutable std::chrono::steady_clock::time_point quickAccessInputScannedAt_;

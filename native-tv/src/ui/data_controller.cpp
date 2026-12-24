@@ -14,10 +14,9 @@ void Application::rebuildHome() {
     std::string oldId;
     if (home.row < home.rows.size() && home.column < home.rows[home.row].cards.size())
         oldId = home.rows[home.row].cards[home.column].id;
-    home.rows = homeRows(home.tabs[home.tab].key, state_.catalogue, state_.discover, state_.guide);
+    home.rows = homeRowsFor(home.tabs[home.tab].key);
+    home.picksTaken = false; // homeData() takes the spotlight out of the whole top picks row
     home.arranging = false; // the rows are the server's again
-    home.grid = home.tabs[home.tab].key == "apps" &&
-                state_.catalogue["layout"]["sort"]["app"].string() != "kind";
     home.row = clampIndex(home.row, home.rows.size());
     if (home.row < home.rows.size()) {
         const auto &cards = home.rows[home.row].cards;
@@ -26,11 +25,68 @@ void Application::rebuildHome() {
             if (cards[i].id == oldId)
                 home.column = i;
     }
+    // A dock's apps run six to a row, so an edit or a feed that adds Search can move the focused app to
+    // another of its rows: the focus follows it.
+    if (!oldId.empty() && home::onDock(home.tabs[home.tab].key)) {
+        bool held = false;
+        if (home.row < home.rows.size())
+            for (const Card &card : home.rows[home.row].cards)
+                held = held || card.id == oldId;
+        for (size_t r = 0; !held && r < home.rows.size(); ++r)
+            if (home::isApps(home.rows[r]))
+                for (size_t c = 0; !held && c < home.rows[r].cards.size(); ++c)
+                    if (home.rows[r].cards[c].id == oldId) {
+                        home.row = r;
+                        home.column = c;
+                        held = true;
+                    }
+    }
     auto stops = navigationStops(state_);
     if (std::find(stops.begin(), stops.end(), home.nav) == stops.end())
         home.nav = home.tab;
     homeData();
     dirty_ = true;
+}
+std::vector<CardRow> Application::homeRowsFor(const std::string &tab) const {
+    if (tab == "home" && !kit::look::discover)
+        return compactHomeRows(state_.catalogue, state_.guide, state_.stats);
+    std::vector<CardRow> rows = homeRows(tab, state_.catalogue, state_.discover, state_.guide);
+    if (tab == "home" && kit::look::dock)
+        rows = dockRows(std::move(rows), state_.titleSearch());
+    return rows;
+}
+void Application::themeChanged() {
+    // The theme the client started in has nothing to redo, unless Home's data was already asked for under
+    // another one: a server that names the theme before the first frame.
+    const bool first = shownTheme_ == nullptr && (refreshedTheme_ == nullptr || refreshedTheme_ == kit::themeId());
+    shownTheme_ = kit::themeId();
+    // The wash the Home art falls back to is the theme's.
+    state_.home.art.wallTint = neutralWash();
+    state_.home.art.tint[0] = state_.home.art.tint[1] = neutralWash();
+    if (first)
+        return;
+    if (!state_.home.arranging && !state_.home.editing && state_.catalogue.valid())
+        rebuildHome();
+    if (kit::look::discover || state_.screen != Screen::Home)
+        refresh(); // back to a theme with a feed: ask for it
+    else
+        services_.read("stats", Operation::Metrics);
+    dirty_ = true;
+}
+void Application::followTheme(const Json &data) {
+    const std::string server = data["tvTheme"].string();
+    if (!server.empty()) {
+        const char *before = kit::themeId();
+        // A theme the person has just chosen shows until the server has it, not the one it still has.
+        if (kit::useTheme(optimistic_.text("tvTheme", server)) && kit::themeId() != before)
+            dirty_ = true;
+    }
+    // Offered on Home only, so never over setup, and once a run: the server keeps sending the offer
+    // until it is answered.
+    if (data["suggestTvTheme"].boolean() && !themeOffered_ && !screen_ && state_.screen == Screen::Home) {
+        themeOffered_ = true;
+        route("tvtheme:suggest");
+    }
 }
 void Application::refresh() {
     if (!active_)
@@ -47,10 +103,17 @@ void Application::refresh() {
         services_.read("install", Operation::InstallStatus);
     } else {
         services_.read("catalogue", Operation::HomeCatalogue);
+        if (state_.screen == Screen::Qr && addressWaiting_)
+            services_.read("caps", Operation::Capabilities);
         if (state_.screen == Screen::Home) {
-            services_.read("discover", Operation::HomeDiscover);
-            if (state_.catalogue["layout"]["showLive"].boolean())
-                services_.read("guide", Operation::HomeGuide);
+            refreshedTheme_ = kit::themeId();
+            // A theme without a feed asks neither TMDB nor YouTube for one; it asks for the panel.
+            if (kit::look::discover) {
+                services_.read("discover", Operation::HomeDiscover);
+                if (state_.catalogue["layout"]["showLive"].boolean())
+                    services_.read("guide", Operation::HomeGuide);
+            } else
+                services_.read("stats", Operation::Metrics);
         }
     }
     refreshAt_ = now_ + (state_.screen == Screen::Catalog ||
@@ -83,6 +146,8 @@ void Application::response(const Response &response) {
     dirty_ = true;
     if (response.channel == "action") {
         state_.busy = false;
+        const bool toastShown = saveToastShown_;
+        saveToastShown_ = false;
         if (!response.ok() || !data.valid() || (data.has("ok") && !data["ok"].boolean())) {
             toast(data["error"].string("That did not work. Try again."));
             refresh();
@@ -110,7 +175,7 @@ void Application::response(const Response &response) {
         } else if (pending_.operation == Operation::YouTubeUse) {
             toast("Showing " + data["account"]["name"].string("the next account") + "'s subscriptions");
         } else if (pending_.operation != Operation::OpenHomeItem &&
-                   pending_.operation != Operation::Recents)
+                   pending_.operation != Operation::Recents && !toastShown)
             toast("Saved");
         if (pending_.operation == Operation::Recents && state_.screen == Screen::Quick &&
             state_.menu.level == "recents") {
@@ -140,12 +205,26 @@ void Application::response(const Response &response) {
                 fields({{"ok", Json::flag(false)},
                         {"error", Json::text("The server did not answer. Press OK to retry.")}});
             rebuildMenu();
+        } else if (response.channel == "caps" && state_.screen == Screen::Qr && addressWaiting_) {
+            // The caps already held still name the address; without them, OK (or the next
+            // refresh) asks again.
+            if (state_.caps.valid())
+                showAddress();
+            else {
+                state_.menu = MenuState();
+                state_.menu.rows.push_back(option("Could not read the address",
+                                                  navigate("qr:address"), "",
+                                                  "The server did not answer. Press OK to retry."));
+            }
         }
         return;
     }
     if (response.channel == "caps") {
         state_.caps = data;
         capsAnswered_ = true;
+        followTheme(data);
+        if (state_.screen == Screen::Qr)
+            showAddress();
         // The rule of the old dashboard page: a server that says setup is needed opens setup first,
         // whichever screen the client was asked for. A setup screen already open (Settings'
         // phone link, or setup itself) stays: it is where the person was sent.
@@ -154,6 +233,7 @@ void Application::response(const Response &response) {
             route("setup:welcome");
     } else if (response.channel == "catalogue") {
         state_.catalogue = data;
+        followTheme(data);
         if (state_.serverSilent) {
             state_.serverSilent = false;
             motion_.tween("fault", 0, kit::motion::ms::fast, Easing::out());
@@ -177,6 +257,8 @@ void Application::response(const Response &response) {
             rebuildHome();
     } else if (response.channel == "stats") {
         state_.stats = data;
+        if (!kit::look::discover && state_.screen == Screen::Home && !state_.home.arranging)
+            rebuildHome();
     } else if (response.channel == "menu" && state_.screen == Screen::Dashboard) {
         state_.menuData = data;
         rebuildMenu();

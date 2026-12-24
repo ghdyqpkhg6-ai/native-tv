@@ -90,7 +90,11 @@ struct LayoutChoice {
 const LayoutChoice kChoices[] = {
     {"motion", "speed", "subtle", {"off", "subtle", "full"}},
     {"wallpaperMode", "display", "auto", {"auto", "fit", "fill", "blur"}},
-    {"wallpaperRotate", "timer", "off", {"off", "5", "15", "30", "60", "daylight"}}};
+    {"wallpaperRotate", "timer", "off", {"off", "5", "15", "30", "60", "daylight"}},
+    // Fork: the live wallpaper's playing speed.
+    {"liveSpeed", "speed", "normal", {"normal", "slow", "slower"}},
+    // Fork: how loud the song over the live wallpaper plays.
+    {"liveMusicVolume", "speaker", "low", {"quiet", "low", "medium", "high"}}};
 // Fork: Home's rows as Home settings > Home rows lists them; v0.118.0's order is the default.
 const char *const kFeedRows[] = {"apps", "trending", "movies", "series", "netflix", "youtube", "subs"};
 std::string feedRowTitle(const std::string &key) {
@@ -118,6 +122,15 @@ const LayoutChoice *layoutChoice(const std::string &key) {
     return nullptr;
 }
 std::string choiceLabel(const std::string &key, const std::string &value) {
+    if (key == "liveMusicVolume")
+        return value == "quiet"    ? msg("tv.quick.quiet", "Quiet")
+               : value == "medium" ? msg("tv.quick.medium", "Medium")
+               : value == "high"   ? msg("tv.quick.high", "High")
+                                   : msg("tv.quick.low", "Low");
+    if (key == "liveSpeed")
+        return value == "slow"     ? msg("tv.quick.liveSlow", "Slow")
+               : value == "slower" ? msg("tv.quick.liveSlower", "Slower")
+                                   : msg("tv.quick.normal", "Normal");
     if (key == "motion")
         return value == "off"    ? msg("tv.quick.motionOff", "Off")
                : value == "full" ? msg("tv.quick.motionFull", "Full")
@@ -467,6 +480,33 @@ class QuickScreen final : public ScreenView {
                 return video["title"].string(id);
         return msg("tv.quick.off", "Off");
     }
+    // Fork: the song over the live wallpaper: Off, then the songs on the TV or its USB drive
+    // (the catalogue's "songs"), in turn.
+    std::string musicValue(ScreenHost &host) {
+        return host.optimistic().text("layout.liveMusic", host.view().catalogue["layout"]["liveMusic"].string());
+    }
+    std::string musicTitle(ScreenHost &host, const std::string &id) {
+        for (const Json &song : host.view().catalogue["songs"].items())
+            if (song["id"].string() == id)
+                return song["title"].string(id);
+        return msg("tv.quick.off", "Off");
+    }
+    void stepMusic(ScreenHost &host, int direction) {
+        std::vector<std::string> values = {""};
+        for (const Json &song : host.view().catalogue["songs"].items())
+            values.push_back(song["id"].string());
+        const std::string current = musicValue(host);
+        size_t at = 0;
+        for (size_t i = 0; i < values.size(); ++i)
+            if (values[i] == current)
+                at = i;
+        const size_t count = values.size();
+        const size_t next = direction > 0 ? (at + 1) % count : (at + count - 1) % count;
+        host.optimistic().set("layout.liveMusic", Json::text(values[next]),
+                              Json::text(host.view().catalogue["layout"]["liveMusic"].string()),
+                              layoutWrite("liveMusic"));
+        host.invalidate();
+    }
     void stepLive(ScreenHost &host, int direction) {
         std::vector<std::string> values = {""};
         for (const Json &video : host.view().catalogue["videos"].items())
@@ -610,6 +650,8 @@ class QuickScreen final : public ScreenView {
             return row.trail;
         if (level_ == Level::Layout && row.id == "liveWallpaper")
             return liveTitle(host, liveValue(host));
+        if (level_ == Level::Layout && row.id == "liveMusic")
+            return musicTitle(host, musicValue(host));
         if (level_ == Level::Layout)
             if (const LayoutChoice *choice = layoutChoice(row.id))
                 return choiceLabel(row.id, layoutText(host, *choice));
@@ -717,6 +759,16 @@ class QuickScreen final : public ScreenView {
                 add(Row::Kind::Plain, "liveWallpaper", "play", msg("tv.quick.liveWallpaper", "Live wallpaper"));
                 // Off (muted) unless switched on: a wallpaper's own sound is rarely wanted.
                 add(Row::Kind::Switch, "liveSound", "speaker", msg("tv.quick.liveSound", "Live wallpaper sound"));
+                // Off (the default) the chosen video loops; on, the videos of its folder play in turn.
+                add(Row::Kind::Switch, "liveFolder", "timer",
+                    msg("tv.quick.liveFolder", "Play the folder's videos in turn"));
+                add(Row::Kind::Plain, "liveSpeed", "speed", msg("tv.quick.liveSpeed", "Live wallpaper speed"));
+                // A song of the owner's over the wallpaper, once there is one (home-music, or a USB
+                // drive's NativeTV folder).
+                if (host.view().catalogue["songs"].size() > 0)
+                    add(Row::Kind::Plain, "liveMusic", "speaker", msg("tv.quick.liveMusic", "Wallpaper music"));
+                if (host.view().catalogue["songs"].size() > 0)
+                    add(Row::Kind::Plain, "liveMusicVolume", "speaker", msg("tv.quick.liveMusicVolume", "Music volume"));
             }
             add(Row::Kind::Plain, "motion", "speed", msg("tv.quick.motion", "Animations"));
             if (hasGallery(host)) {
@@ -846,7 +898,7 @@ class QuickScreen final : public ScreenView {
             // The rows Left and Right step through the values of show a chevron on each side.
             item.stepper = (level_ == Level::Main && steps(row.id) && loaded_ && !dim) ||
                            (level_ == Level::Layout &&
-                            (layoutChoice(row.id) != nullptr || row.id == "liveWallpaper"));
+                            (layoutChoice(row.id) != nullptr || row.id == "liveWallpaper" || row.id == "liveMusic"));
         }
         kit::settingsRow(paint, item);
         float right = rest.x + rest.w - layout::srowPadRight;
@@ -963,6 +1015,10 @@ class QuickScreen final : public ScreenView {
         if (level_ != Level::Main) {
             if (level_ == Level::Layout && row.id == "liveWallpaper") {
                 stepLive(host, direction);
+                return;
+            }
+            if (level_ == Level::Layout && row.id == "liveMusic") {
+                stepMusic(host, direction);
                 return;
             }
             if (level_ == Level::Layout)
@@ -1106,6 +1162,10 @@ class QuickScreen final : public ScreenView {
         }
         if (level_ == Level::Layout && row.id == "liveWallpaper") {
             stepLive(host, 1);
+            return;
+        }
+        if (level_ == Level::Layout && row.id == "liveMusic") {
+            stepMusic(host, 1);
             return;
         }
         if (level_ == Level::Layout && row.id == "youtubeAccount") {

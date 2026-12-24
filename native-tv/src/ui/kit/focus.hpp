@@ -49,8 +49,8 @@ struct Look {
     float ringWidth, ringAlpha;
     float shadowDy, shadowBlur, shadowAlpha;
 };
-constexpr Look lookAt(Rect rest, float target, float focus, Pivot pivot = centre,
-                      ShadowRecipe shadow = elevation::focusShadow) {
+inline Look lookAt(Rect rest, float target, float focus, Pivot pivot = centre,
+                   ShadowRecipe shadow = {look::shadowDy, look::shadowBlur, look::shadowAlpha}) {
     float amount = clamp01(focus), size = scaleAt(target, amount);
     return {scaledAbout(rest, size, pivot),
             size,
@@ -59,6 +59,16 @@ constexpr Look lookAt(Rect rest, float target, float focus, Pivot pivot = centre
             shadow.dy,
             shadow.blur,
             shadow.alpha * amount};
+}
+
+// A theme with look::ringFocus marks focus with a ring over the fill, so a dark fill cannot be
+// missed. `amount` is the focus 0..1; a theme without it draws nothing here.
+inline void ringOnFocus(Scene &scene, Rect area, float rounding, float amount) {
+    amount = clamp01(amount);
+    if (!look::ringFocus || amount <= .004f)
+        return;
+    Node &overlay = scene.shape(area, {0, 0, 0, 0}, rounding);
+    overlay.ring = {0, elevation::focusRingWidth, withAlpha(elevation::focusRingColor, amount)};
 }
 
 // Rest and focused inks cross-fade: tab labels, round-button glyphs, keys.

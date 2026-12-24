@@ -270,6 +270,7 @@ std::string contentType(const std::string &path) {
         extension == ".woff2") return "application/javascript";
     if (extension == ".css" || extension == ".js") return "application/javascript";
     if (extension == ".json") return "application/json; charset=utf-8";
+    if (extension == ".webmanifest") return "application/manifest+json; charset=utf-8";
     if (extension == ".png") return "image/png";
     if (extension == ".svg") return "image/svg+xml";
     return "application/octet-stream";
@@ -289,7 +290,7 @@ std::string etag(const std::string &body) {
 std::string cacheControl(const std::string &path, const std::string &query) {
     const size_t dot = path.find_last_of('.');
     std::string extension = dot == std::string::npos ? "" : path.substr(dot);
-    if (extension == ".html" || extension == ".json")
+    if (extension == ".html" || extension == ".json" || extension == ".webmanifest")
         return "no-cache";
     size_t start = 0;
     while (start <= query.size()) {
@@ -447,11 +448,10 @@ bool HttpStaticAssets::handle(HttpExchange &exchange) const {
                                       "Bad Request\n")
                    : false;
 
-    // The dashboard and Home apps installed on a TV open the pages by their flat
-    // names (pages/dashboard.html); each page now lives in a folder of its own.
+    // Older launchers can still name the setup pages by their flat paths.
     {
         const std::string pages = "/assets/google-tv/pages/";
-        for (const char *name : {"dashboard", "home", "setup", "setup-phone"}) {
+        for (const char *name : {"setup", "setup-phone"}) {
             if (path == pages + name + ".html") {
                 path = pages + name + "/index.html";
                 break;
@@ -490,15 +490,10 @@ bool HttpStaticAssets::handle(HttpExchange &exchange) const {
                                  {"Referrer-Policy", "no-referrer"}}, *page);
     }
 
-    if (path == "/assets/dashboard.html" || path == "/assets/setup.html" ||
-        path == "/assets/home.html") {
+    if (path == "/assets/setup.html") {
         if (!supportedMethod(request))
             return false;
-        std::string destination = path == "/assets/dashboard.html"
-                                      ? "/assets/google-tv/pages/dashboard/index.html"
-                                      : path == "/assets/setup.html"
-                                            ? "/assets/google-tv/pages/setup/index.html"
-                                            : "/assets/google-tv/pages/home/index.html";
+        std::string destination = "/assets/google-tv/pages/setup/index.html";
         if (!request.query.empty())
             destination += "?" + request.query;
         return exchange.respond(302, {{"Location", destination}, {"Cache-Control", "no-store"}}, "");
@@ -529,10 +524,13 @@ bool HttpStaticAssets::handle(HttpExchange &exchange) const {
     const std::string cache = cacheControl(relative, request.query);
     if (request.header("if-none-match") == tag)
         return exchange.respond(304, {{"ETag", tag}, {"Cache-Control", cache}}, "");
-    return exchange.respond(200,
-                            {{"Content-Type", contentType(relative)},
-                             {"Cache-Control", cache},
-                             {"ETag", tag}}, body);
+    std::vector<HttpHeader> headers = {{"Content-Type", contentType(relative)},
+                                       {"Cache-Control", cache},
+                                       {"ETag", tag}};
+    // The service worker lives under /assets/pwa/ but has to control the dashboard at /.
+    if (relative == "pwa/sw.js")
+        headers.push_back({"Service-Worker-Allowed", "/"});
+    return exchange.respond(200, headers, body);
 }
 
 } // namespace daemon

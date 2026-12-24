@@ -73,7 +73,7 @@ bool AppInstallExecutor::run(const std::string &packageId,
                              const std::string &expectedSha256,
                              std::chrono::milliseconds timeout,
                              AppInstallResult &result,
-                             std::string *error) const {
+                             std::string *error, bool allowNativeTv) const {
     result = AppInstallResult();
     if (!validName(packageId)) {
         if (error) *error = "app package id is invalid";
@@ -99,7 +99,7 @@ bool AppInstallExecutor::run(const std::string &packageId,
     service::AppPackagePolicyFailure policyFailure;
     if (!service::AppPackagePolicy::validate(
             packageInfo, service::AppPackagePolicy::systemAppDirectories(),
-            policyFailure)) {
+            policyFailure, allowNativeTv)) {
         if (error) *error = "the ipk is not allowed: " + policyFailure.code;
         return false;
     }
@@ -133,7 +133,7 @@ bool AppInstallExecutor::run(const std::string &packageId,
 
     bool terminal = false;
     size_t streamBytes = 0;
-    std::shared_ptr<std::atomic<bool>> cancellation(new std::atomic<bool>(false));
+    std::shared_ptr<ChildCancellation> cancellation = std::make_shared<ChildCancellation>();
     std::string frameBuffer;
     const auto readFrame = [&result, &terminal, &cancellation](const std::string &frame) {
         Json response = Json::parse(frame);
@@ -168,7 +168,7 @@ bool AppInstallExecutor::run(const std::string &packageId,
                 terminal = true;
             }
         }
-        if (terminal) cancellation->store(true, std::memory_order_relaxed);
+        if (terminal) cancellation->cancel();
     };
 
     ChildOptions options;
@@ -186,7 +186,7 @@ bool AppInstallExecutor::run(const std::string &packageId,
             result.outcome = AppInstallOutcome::Failed;
             result.error = "the install service stream exceeded its limit";
             terminal = true;
-            cancellation->store(true, std::memory_order_relaxed);
+            cancellation->cancel();
             frameBuffer.clear();
             return;
         }
@@ -196,7 +196,7 @@ bool AppInstallExecutor::run(const std::string &packageId,
             result.outcome = AppInstallOutcome::Failed;
             result.error = "the install service response exceeded its limit";
             terminal = true;
-            cancellation->store(true, std::memory_order_relaxed);
+            cancellation->cancel();
             frameBuffer.clear();
             return;
         }
