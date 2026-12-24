@@ -130,6 +130,8 @@
     "ooo.lew.lifesgoodwithoutspying": {"art": "private"},
     "com.ubisoft.lg.justdancenow": {"glyph": "music", "bg": ["#FF3CA6", "#B0189C"]},
     "com.webos.app.notificationcenter": {"art": "bell"},
-    "com.tvweb.dashboard": {"art": "nativetv"}
+    "com.tvweb.dashboard": {"art": "nativetv"},
+    "com.lumen.browser": {"art": "lumen", "quietOnly": true},
+    "org.aabytt.webos.custom-screensaver-aerial": {"art": "aerial", "quietOnly": true}
   }
 }

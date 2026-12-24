@@ -315,11 +315,12 @@ its brand to `brands`, if new) or `glyphs`, run
 store apps whose ids differ between regions; an id key is exact. The pack is
 about 890 KB and installs with the other assets (`deploy.sh` lists it).
 
-The script writes two more packs with the same keys. `app-icons-white.pack` has each logo in
+The script writes two more packs. `app-icons-white.pack` has each logo in
 white on a dark grey tile, and `app-icons-tinted.pack` each logo in its brand's own colour on
 the same tile. In `app-icons.json`, `styles` holds the two tiles, a brand's `ownColours` keeps its
 logo as it is in the tinted pack, and an entry's `quiet` is the drawing for both packs where the
-colourful one does not reduce to one tone. The Home layout's `iconStyle` (`colour`, `white` or
+colourful one does not reduce to one tone. A `glyphs` entry with `quietOnly` (Lumen, the Aerial
+screen saver) is in these two packs alone; the first leaves the app its own icon. The Home layout's `iconStyle` (`colour`, `white` or
 `tinted`) chooses the pack: Home asks for `/api/home/icon?id=...&style=white`, and `readAppIcon`
 takes an icon that pack lacks from the first.
 

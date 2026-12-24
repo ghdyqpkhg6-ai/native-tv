@@ -19,7 +19,9 @@ Two quiet styles go with the Calm theme ("styles"), each a pack of its own
 beside the colourful one: on one dark grey tile, "white" draws every logo and
 glyph in white, "tinted" in its brand's colour, lightened until it reads on the
 grey. "ownColours" keeps a logo that is drawn in several colours as it is
-(in light greys for "white"), and "quiet" holds what else a brand needs.
+(in light greys for "white"), and "quiet" holds what else a brand needs. A "glyphs"
+entry with "quietOnly" is in these two packs alone: beside colourful tiles the app's
+own icon does.
 
 Pack format: "NTVICONS 1\\n", one "key offset length\\n" line per icon with the
 offset counted from the first data byte, an empty line, then the PNGs.
@@ -199,6 +201,8 @@ def write_pack(config, style, output):
                                      brand.get("mask"), brand.get("bg"))
     glyphs = {}
     for key, entry in config["glyphs"].items():
+        if not style and isinstance(entry, dict) and entry.get("quietOnly"):
+            continue
         name = json.dumps(entry, sort_keys=True)
         glyphs[key] = name
         if ("glyph", name) in blobs:
