@@ -16,7 +16,10 @@ const char *const kLiveTv = "com.webos.app.livetv";
 const long long kWakeSettleMs = 1500;
 // The power-on reasons bootd opens Home for while auto launch is on: LG's
 // com.webos.service.tvpower.fullHomeBootingPowerOnReasons on a G5 (webOS 10.3.1).
-const char *const kFullHomeReasons[] = {"aiKey", "lastPowerOn", "localKey", "remoteKey", "seniorHelp"};
+// Fork: and "wakeOnWiFi", LG's ThinQ app switching the TV on from a phone, which is a remote here. An
+// app a phone casts is in front instead of an input by then, or comes over Home.
+const char *const kFullHomeReasons[] = {"aiKey",     "lastPowerOn", "localKey",
+                                        "remoteKey", "seniorHelp",  "wakeOnWiFi"};
 // The settings earlier builds changed, as their snapshot kept them.
 const char *const kLegacyInputKeys[] = {"lastInputApp", "physicalLastInputApp"};
 

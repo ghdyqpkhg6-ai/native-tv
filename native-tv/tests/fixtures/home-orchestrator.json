@@ -777,6 +777,52 @@
    }
   },
   {
+   "name": "switched on from a phone, Home opens over the input",
+   "config": {
+    "enabled": true,
+    "openOnPowerOn": true
+   },
+   "tv": {
+    "powerOnReason": "wakeOnWiFi"
+   },
+   "steps": [
+    {
+     "start": true
+    },
+    {
+     "foreground": "com.webos.app.livetv"
+    },
+    {
+     "power": "Active"
+    },
+    {
+     "power": "Active Standby"
+    },
+    {
+     "power": "Active"
+    },
+    {
+     "wait": 1700
+    }
+   ],
+   "expect": {
+    "events": [
+     "read:defaultApps,lastInputApp,physicalLastInputApp",
+     "legacy:installed?",
+     "notice:on",
+     "take",
+     "notice:on",
+     "sync:false",
+     "reason",
+     "launch:com.webos.app.home"
+    ],
+    "config": {
+     "hideLgHomeAtStart": null,
+     "snapshot": false
+    }
+   }
+  },
+  {
    "name": "a wake LG does not open Home for stays on the input",
    "config": {
     "enabled": true,
