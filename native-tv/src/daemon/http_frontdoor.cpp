@@ -15768,7 +15768,7 @@ void HttpFrontDoor::sendAppIcon(HttpExchange &exchange) const {
     // (the Apps tab); without it the themed icon from the pack, where the pack has one.
     std::string own;
     const bool ownArt = uniqueQueryParameter(request.query, "own", own) && own == "1";
-    // Fork: style=white or style=tinted is the same icon from a quiet set ("iconStyle" in the Home
+    // Fork: style=white, style=tinted or style=ios is the same icon from another set ("iconStyle" in the Home
     // layout); it is part of the address, so a cached icon of another style is never shown for it.
     std::string style;
     (void)uniqueQueryParameter(request.query, "style", style);

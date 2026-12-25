@@ -184,7 +184,7 @@ Earlier builds installed a separate Native Tv Home app and changed the TV's Home
 
 ## App icons
 
-The TV app's Home settings, **App icons**, choose how Home's app icons look: **Colourful** (the default), each logo on a tile in its brand's colour; **White**, white logos on dark grey tiles; and **Own colour on grey**, logos in their own colours on the same tiles. An app the icon set does not cover keeps its own icon in all three. The choice belongs to the profile, as `iconStyle` in the Home layout.
+The TV app's Home settings, **App icons**, choose how Home's app icons look: **Colourful** (the default), each logo on a tile in its brand's colour; **iOS look**, bright glossy tiles drawn for this TV's own apps; **White**, white logos on dark grey tiles; and **Own colour on grey**, logos in their own colours on the same tiles. An app the icon set does not cover keeps its own icon in all four. The choice belongs to the profile, as `iconStyle` in the Home layout.
 
 ## Arranging
 

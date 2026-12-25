@@ -72,7 +72,7 @@ int main() {
         check(rows.size() == 1 && rows[0].cards.size() == 1 && rows[0].cards[0].id == "a",
               "Hidden apps and LG Home remain hidden");
         // The LG Home tile has a picture in the quiet icon styles alone, and there the other tiles' grey.
-        for (const char *style : {"colour", "white", "tinted"}) {
+        for (const char *style : {"colour", "white", "tinted", "ios"}) {
             Json styled = Json::parse(catalogue.dump()), layout = styled["layout"];
             layout.set("showLgHome", Json::flag(true));
             layout.set("iconStyle", Json::text(style));

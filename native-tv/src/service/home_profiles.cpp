@@ -36,7 +36,7 @@ const char *const kLiveSpeeds[] = {"normal", "slow", "slower"};
 const char *const kMusicVolumes[] = {"quiet", "low", "medium", "high"};
 // Fork: the set the app icons come from (app_icons.hpp): each on its brand's colour, or on one dark
 // grey tile in white or in the brand's colour.
-const char *const kIconStyles[] = {"colour", "white", "tinted"};
+const char *const kIconStyles[] = {"colour", "white", "tinted", "ios"};
 const char *const kWallpaperModes[] = {"auto", "fit", "fill", "blur"};
 // "daylight": the gallery's bright pictures by day, warm or dim ones in the evening, dark ones at night.
 const char *const kRotateMinutes[] = {"off", "5", "15", "30", "60", "daylight"};

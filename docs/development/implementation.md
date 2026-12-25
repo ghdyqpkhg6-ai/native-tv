@@ -321,8 +321,10 @@ the same tile. In `app-icons.json`, `styles` holds the two tiles, a brand's `own
 logo as it is in the tinted pack, and an entry's `quiet` is the drawing for both packs where the
 colourful one does not reduce to one tone. A `glyphs` entry with `quietOnly` (Lumen, the Aerial
 screen saver and the LG Home tile, `lg-home`) is in these two packs alone; the first leaves an app
-its own icon. The Home layout's `iconStyle` (`colour`, `white` or
-`tinted`) chooses the pack: Home asks for `/api/home/icon?id=...&style=white`, and `readAppIcon`
+its own icon. A fourth pack, `app-icons-ios.pack`, holds finished tiles: each
+PNG in `design/app-icons-ios` is one, 512 pixels square and named after its key
+(`gen_app_icons.py --ready` packs these alone). The Home layout's `iconStyle` (`colour`, `ios`,
+`white` or `tinted`) chooses the pack: Home asks for `/api/home/icon?id=...&style=white`, and `readAppIcon`
 takes an icon that pack lacks from the first.
 
 The themed icons are for the dashboard, Home Assistant and Home's round row. The

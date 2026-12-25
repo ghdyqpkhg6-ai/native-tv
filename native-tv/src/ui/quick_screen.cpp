@@ -90,7 +90,7 @@ struct LayoutChoice {
 const LayoutChoice kChoices[] = {
     {"motion", "speed", "subtle", {"off", "subtle", "full"}},
     // Fork: which set of app icons Home shows (service/app_icons.hpp).
-    {"iconStyle", "apps", "colour", {"colour", "white", "tinted"}},
+    {"iconStyle", "apps", "colour", {"colour", "ios", "white", "tinted"}},
     {"wallpaperMode", "display", "auto", {"auto", "fit", "fill", "blur"}},
     {"wallpaperRotate", "timer", "off", {"off", "5", "15", "30", "60", "daylight"}},
     // Fork: the live wallpaper's playing speed.
@@ -140,6 +140,7 @@ std::string choiceLabel(const std::string &key, const std::string &value) {
     if (key == "iconStyle")
         return value == "white"    ? msg("tv.quick.iconsWhite", "White")
                : value == "tinted" ? msg("tv.quick.iconsTinted", "Own colour on grey")
+               : value == "ios"    ? msg("tv.quick.iconsIos", "iOS look")
                                    : msg("tv.quick.iconsColour", "Colourful");
     if (key == "wallpaperMode")
         return value == "fit"    ? msg("tv.quick.wallFit", "Fit")

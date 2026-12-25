@@ -210,7 +210,7 @@ AppIconFile readAppIcon(const std::string &appId, const std::string &systemRoot,
     const std::string packs = assetsRoot.empty() ? std::string() : assetsRoot + "/app-icons/app-icons";
     const std::string packPath = packs.empty() ? std::string() : packs + ".pack";
     const std::string stylePath =
-        !packs.empty() && (style == "white" || style == "tinted") ? packs + "-" + style + ".pack" : std::string();
+        !packs.empty() && (style == "white" || style == "tinted" || style == "ios") ? packs + "-" + style + ".pack" : std::string();
     if (packedIcon(stylePath, appId, result) || packedIcon(packPath, appId, result))
         return result;
 

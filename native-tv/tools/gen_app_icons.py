@@ -23,6 +23,10 @@ grey. "ownColours" keeps a logo that is drawn in several colours as it is
 entry with "quietOnly" is in these two packs alone: beside colourful tiles the app's
 own icon does.
 
+A fourth pack, "ios", is made of finished tiles: every PNG in design/app-icons-ios is one, named
+after its key (tools/gen_app_icons.py --ready packs these alone and downloads nothing). What it
+lacks the first pack gives.
+
 Pack format: "NTVICONS 1\\n", one "key offset length\\n" line per icon with the
 offset counted from the first data byte, an empty line, then the PNGs.
 """
@@ -36,7 +40,6 @@ import urllib.request
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
-import resvg_py
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "design" / "app-icons.json"
@@ -46,6 +49,8 @@ GLYPHS = ROOT / "assets" / "icons" / "material"
 ART = ROOT / "design" / "app-icon-art"
 OUTPUT = ROOT / "assets" / "app-icons" / "app-icons.pack"
 STYLE_OUTPUT = "app-icons-{style}.pack"
+# Fork: finished tiles, one PNG for each key, packed as they are.
+READY = ROOT / "design" / "app-icons-ios"
 SOURCE_URL = "https://raw.githubusercontent.com/{repo}/{commit}/{path}"
 # Rendered large and shrunk, so edges stay clean at the tile's size.
 RENDER_PX = 512
@@ -61,6 +66,8 @@ def fetch_logo(source, name, cache):
 
 
 def render(svg):
+    import resvg_py  # here, so that --ready does without it
+
     return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=RENDER_PX)))).convert("RGBA")
 
 
@@ -173,7 +180,24 @@ def quiet_art(svg, style):
     return head + "<g filter" + glyph
 
 
+def pack_ready(folder, output):
+    """The pack of a folder of finished tiles (<key>.png)."""
+    data, lines = bytearray(), []
+    for path in sorted(folder.glob("*.png")):
+        blob = path.read_bytes()
+        with Image.open(io.BytesIO(blob)) as picture:
+            if picture.size != (RENDER_PX, RENDER_PX) or picture.mode != "RGB":
+                sys.exit("%s: not a square of %d without see-through parts" % (path.name, RENDER_PX))
+        lines.append("%s %d %d\n" % (path.stem, len(data), len(blob)))
+        data += blob
+    output.write_bytes(b"NTVICONS 1\n" + "".join(lines).encode() + b"\n" + bytes(data))
+    print("%s: %d icons, %d bytes" % (output.name, len(lines), output.stat().st_size))
+
+
 def main():
+    pack_ready(READY, OUTPUT.with_name(STYLE_OUTPUT.format(style="ios")))
+    if "--ready" in sys.argv[1:]:
+        return
     config = json.loads(CONFIG.read_text(encoding="utf-8"))
     write_pack(config, None, OUTPUT)
     for name, style in config["styles"].items():

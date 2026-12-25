@@ -18,7 +18,7 @@ std::string titleKey(const std::string &title);
 // when it has the app's id or title (tools/gen_app_icons.py builds the pack),
 // otherwise the app's own declared icon, read without allowing paths or
 // symlinks to escape that app's installed directory. `style` names another set of
-// themed icons, app-icons-<style>.pack ("white", "tinted"); an app that set does
+// themed icons, app-icons-<style>.pack ("white", "tinted", "ios"); an app that set does
 // not have, or a style that does not exist, gets the default pack's.
 AppIconFile readAppIcon(const std::string &appId, const std::string &systemRoot,
                         const std::string &assetsRoot, const std::string &style = "");
