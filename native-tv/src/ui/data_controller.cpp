@@ -4,6 +4,13 @@
 #include <algorithm>
 
 namespace nativetv {
+namespace {
+// Fork: how soon Home asks again for a first catalogue nobody answered, and how long it does so
+// before it says that Native Tv is not answering.
+constexpr uint32_t kAskAgainMs = 500;
+constexpr int32_t kSilentAfterMs = 6000;
+} // namespace
+
 void Application::rebuildHome() {
     // The cards being moved are the person's own order until it is saved.
     if (state_.home.editing)
@@ -191,10 +198,19 @@ void Application::response(const Response &response) {
     if (!response.ok() || !data.valid() || (data.has("ok") && !data["ok"].boolean())) {
         if (response.channel == "catalogue") {
             clearPicture();
-            // Nothing to show yet and nobody answering: say so rather than a blank page.
-            if (!state_.catalogue.valid() && !state_.serverSilent) {
-                state_.serverSilent = true;
-                motion_.tween("fault", 1, kit::motion::ms::fast, Easing::out());
+            // Nothing to show yet and nobody answering: say so rather than a blank page. Fork: only
+            // after a while, asking again quickly meanwhile. When the TV starts from cold, Home is up
+            // a second or two before the server, and the message then stood for the ten seconds to the
+            // next refresh.
+            if (!state_.catalogue.valid()) {
+                if (!flow_.unansweredAt)
+                    flow_.unansweredAt = std::max<uint32_t>(now_, 1);
+                refreshAt_ = now_ + kAskAgainMs;
+                if (!state_.serverSilent &&
+                    static_cast<int32_t>(now_ - flow_.unansweredAt) >= kSilentAfterMs) {
+                    state_.serverSilent = true;
+                    motion_.tween("fault", 1, kit::motion::ms::fast, Easing::out());
+                }
             }
         }
         else if (response.channel == "recents" && state_.screen == Screen::Quick &&
@@ -233,6 +249,7 @@ void Application::response(const Response &response) {
             route("setup:welcome");
     } else if (response.channel == "catalogue") {
         state_.catalogue = data;
+        flow_.unansweredAt = 0;
         followTheme(data);
         if (state_.serverSilent) {
             state_.serverSilent = false;

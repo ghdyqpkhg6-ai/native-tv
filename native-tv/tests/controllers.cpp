@@ -1066,6 +1066,29 @@ int main() {
         reply(beating, "beat", R"({"ok":true,"build":"two","layoutVersion":"2"})");
         check(!beating.snapshot()["silent"].boolean(), "An answer takes the banner away");
 
+        // The TV's start from cold: Home is up before the server. It asks again quickly and says
+        // nothing at first; the banner is for a server that stays silent.
+        FakeTransport coldTransport;
+        Application cold(coldTransport);
+        cold.update(0);
+        size_t coldReads = coldTransport.count("catalogue");
+        reply(cold, "catalogue", "", 0);
+        check(!cold.snapshot()["silent"].boolean(), "One read without an answer raises no banner");
+        uint32_t coldClock = run(cold, 16, 700);
+        check(coldTransport.count("catalogue") > coldReads,
+              "A first catalogue without an answer is asked for again within a second");
+        for (int i = 0; i < 12; ++i) {
+            reply(cold, "catalogue", "", 0);
+            coldClock = run(cold, coldClock, 600);
+        }
+        check(cold.snapshot()["silent"].boolean(), "A server that stays silent raises the banner");
+        reply(cold, "catalogue", fullCatalogue);
+        check(!cold.snapshot()["silent"].boolean(), "The first answer takes it away");
+        coldReads = coldTransport.count("catalogue");
+        run(cold, coldClock, 2000);
+        check(coldTransport.count("catalogue") <= coldReads + 1,
+              "Once answered, the catalogue is read at its usual pace");
+
         // Screens registered in their own files are hosted without Home changing.
         FakeTransport hostTransport;
         Application host(hostTransport);

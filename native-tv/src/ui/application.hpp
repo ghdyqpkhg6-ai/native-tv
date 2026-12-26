@@ -199,6 +199,8 @@ class Application : private ScreenHost {
         Card want;
         std::vector<std::string> tabTitles;
         unsigned beatFails = 0;
+        // Fork: when the first read of the catalogue was left without an answer (0: it was not).
+        uint32_t unansweredAt = 0;
         std::string build, layoutVersion;
     } flow_;
     // ScreenHost
