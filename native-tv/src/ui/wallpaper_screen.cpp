@@ -10,6 +10,7 @@
 #include "domain/say.hpp"
 #include "ui/application.hpp"
 #include "ui/kit/ambience.hpp"
+#include "ui/kit/entry.hpp"
 #include "ui/kit/tuning.hpp"
 #include "ui/optimistic.hpp"
 #include "ui/overlay_routes.hpp"
@@ -21,11 +22,21 @@ namespace {
 using kit::easing;
 using say::msg;
 
-constexpr int kColumns = 4;
-constexpr float kTileW = 352, kTileH = 198, kGapX = 64, kGapY = 76;
-constexpr float kPitch = kTileH + kGapY;
-constexpr float kLeft = (kit::canvas::width - (kColumns * kTileW + (kColumns - 1) * kGapX)) / 2;
-constexpr float kTop = 336, kViewTop = 300, kViewBottom = kit::canvas::height - 24;
+// Where the tiles stand. In a floating theme they are Home's wide cards, five across from margin to margin.
+struct Grid {
+    size_t columns;
+    float left, top, width, height, gapX, pitch, viewTop, viewBottom;
+};
+Grid grid() {
+    if (kit::look::floating) {
+        const float top = kit::layout::headTop + kit::type::headline.line + kit::type::body.line + kit::space::x48;
+        return {5, kit::canvas::safeX, top, kit::layout::wideCardW, kit::layout::wideCardH, kit::layout::wideCardGap,
+                kit::layout::wideCardH + kit::space::x48, 0, kit::canvas::height};
+    }
+    constexpr float width = 352, height = 198, gap = 64;
+    return {4, (kit::canvas::width - (4 * width + 3 * gap)) / 2, 336, width, height, gap, height + 76, 300,
+            kit::canvas::height - 24};
+}
 constexpr const char *kTimeOfDay = "slots";
 
 Write wallpaperWrite() {
@@ -41,12 +52,14 @@ Write wallpaperWrite() {
     return write;
 }
 
-// "pexels-adnantemurbarcha-17913609" -> "pexels adnantemurbarcha 17913609"; NASA's "~orig" goes.
+// "pexels-adnantemurbarcha-17913609" -> "pexels adnantemurbarcha 17913609"; NASA's "~orig" goes. A name
+// with a space was written by somebody, and keeps its hyphens ("Band-e Amir, Blue Lake").
 std::string tidyName(std::string name) {
     const size_t tilde = name.find('~');
     if (tilde != std::string::npos)
         name.erase(tilde);
-    std::replace(name.begin(), name.end(), '-', ' ');
+    if (name.find(' ') == std::string::npos)
+        std::replace(name.begin(), name.end(), '-', ' ');
     std::replace(name.begin(), name.end(), '_', ' ');
     return name.empty() ? "Wallpaper" : name;
 }
@@ -64,6 +77,11 @@ class WallpaperScreen final : public ScreenView {
         rebuild(host);
         focus_ = indexOf(current(host));
         focusMoved(host, true);
+        if (kit::look::glide) { // the page comes in as one piece
+            host.motion().set("wp:in", 1);
+            host.motion().tween("wp:in", 0, kit::motion::ms::base, easing(kit::motion::ease::out));
+            return;
+        }
         Timeline timeline;
         Tween rise(1, 0, kit::motion::ms::base, easing(kit::motion::ease::out));
         for (size_t i = 0; i < tiles_.size() && i < 16; ++i) {
@@ -89,32 +107,33 @@ class WallpaperScreen final : public ScreenView {
         const size_t count = tiles_.size();
         if (count == 0)
             return false;
-        const size_t column = focus_ % kColumns, row = focus_ / kColumns;
+        const size_t columns = grid().columns;
+        const size_t column = focus_ % columns, row = focus_ / columns;
         switch (key) {
         case Key::Left:
             if (column > 0)
                 move(host, focus_ - 1);
             return true;
         case Key::Right:
-            if (column + 1 < static_cast<size_t>(kColumns) && focus_ + 1 < count)
+            if (column + 1 < columns && focus_ + 1 < count)
                 move(host, focus_ + 1);
             return true;
         case Key::Up:
             if (row == 0)
                 return false; // the bar takes the focus
-            move(host, focus_ - kColumns);
+            move(host, focus_ - columns);
             return true;
         case Key::Down:
-            if (focus_ + kColumns < count)
-                move(host, focus_ + kColumns);
-            else if (row < (count - 1) / kColumns)
+            if (focus_ + columns < count)
+                move(host, focus_ + columns);
+            else if (row < (count - 1) / columns)
                 move(host, count - 1);
             return true;
         case Key::PageUp:
-            move(host, focus_ >= 2 * static_cast<size_t>(kColumns) ? focus_ - 2 * kColumns : column);
+            move(host, focus_ >= 2 * columns ? focus_ - 2 * columns : column);
             return true;
         case Key::PageDown:
-            move(host, std::min(count - 1, focus_ + 2 * kColumns));
+            move(host, std::min(count - 1, focus_ + 2 * columns));
             return true;
         case Key::Ok:
             choose(host, focus_);
@@ -139,19 +158,25 @@ class WallpaperScreen final : public ScreenView {
     void build(ScreenHost &host, kit::Paint paint) override {
         const Motion &motion = host.motion();
         Scene &scene = paint.scene;
-        paint.glyphs.text(scene, {kit::canvas::safeX, 160, 1200, kit::type::headline.line},
+        const Grid at = grid();
+        const float titleTop = kit::look::floating ? kit::layout::headTop : 160;
+        const double hiddenPage = motion.value("wp:in");
+        scene.pushOpacity(static_cast<float>(1 - hiddenPage));
+        scene.pushTransform(Transform::translate(0, static_cast<float>(kit::layout::rise * hiddenPage)));
+        paint.glyphs.text(scene, {kit::canvas::safeX, titleTop, 1200, kit::type::headline.line},
                           msg("tv.wall.title", "Wallpapers"), kit::type::headline, kit::color::onSurface);
-        paint.glyphs.text(scene, {kit::canvas::safeX, 232, 1600, kit::type::body.line}, summary(host),
-                          kit::type::body, kit::color::onSurface2);
+        paint.glyphs.text(scene, {kit::canvas::safeX, titleTop + kit::type::headline.line, 1600, kit::type::body.line},
+                          summary(host), kit::type::body, kit::color::onSurface2);
         const std::string chosen = current(host);
         const float scroll = static_cast<float>(motion.value("wp:sy"));
         const bool barFocused = host.barFocused();
-        scene.pushClip({0, kViewTop, kit::canvas::width, kViewBottom - kViewTop});
+        scene.pushClip({0, at.viewTop, kit::canvas::width, at.viewBottom - at.viewTop});
         for (size_t i = 0; i < tiles_.size(); ++i) {
             const Tile &tile = tiles_[i];
-            const Rect rest = {kLeft + (i % kColumns) * (kTileW + kGapX),
-                               kTop + (i / kColumns) * kPitch + scroll, kTileW, kTileH};
-            if (rest.y + rest.h < kViewTop - 60 || rest.y > kViewBottom + 60)
+            Rect rest = place(i);
+            rest.y += scroll;
+            const float shown = rowFade(rest.y);
+            if (rest.y + rest.h < at.viewTop - 60 || rest.y > at.viewBottom + 60 || shown <= .002f)
                 continue;
             const std::string number = std::to_string(i);
             const double hidden = i < 16 ? motion.value("wp:e:" + number) : 0;
@@ -162,7 +187,9 @@ class WallpaperScreen final : public ScreenView {
             card.title = tile.name;
             card.subtitle = tile.note;
             card.focus = barFocused ? 0 : static_cast<float>(motion.value("wp:f:" + number));
-            card.enter = {static_cast<float>(1 - hidden), static_cast<float>(24 * hidden)};
+            card.framed = !kit::look::glide;
+            card.small = kit::look::floating;
+            card.enter = {static_cast<float>(1 - hidden) * shown, static_cast<float>(24 * hidden)};
             if (tile.image.empty()) {
                 // The time-of-day tile has no picture: a clock on the card's own fill.
                 kit::card(paint, card);
@@ -192,6 +219,18 @@ class WallpaperScreen final : public ScreenView {
             }
         }
         scene.popClip();
+        if (kit::look::glide && !barFocused && !tiles_.empty()) {
+            const Rect rest = place(focus_);
+            const float scale = kit::zoomTarget(kit::motion::scale::card), w = rest.w * scale, h = rest.h * scale;
+            kit::focusFrame(paint, {static_cast<float>(motion.value("wp:gx")) - w / 2,
+                                    static_cast<float>(motion.value("wp:gy")) - h / 2 + scroll, w, h},
+                            kit::radius::md * scale, 1);
+        }
+        scene.popTransform();
+        scene.popOpacity();
+        if (kit::look::floating)
+            kit::hintCapsule(paint, {{"OK", msg("tv.wall.use", "Use it")}, {"Back", msg("tv.wall.return", "Return")}},
+                             static_cast<float>(1 - hiddenPage));
     }
     Json snapshot() const override {
         Json value = Json::object();
@@ -201,6 +240,19 @@ class WallpaperScreen final : public ScreenView {
     }
 
   private:
+    // A tile's place before the page's scroll.
+    static Rect place(size_t index) {
+        const Grid at = grid();
+        return {at.left + static_cast<float>(index % at.columns) * (at.width + at.gapX),
+                at.top + static_cast<float>(index / at.columns) * at.pitch, at.width, at.height};
+    }
+    // A floating theme's rows fade before they reach the page's name or the hints.
+    static float rowFade(float top) {
+        if (!kit::look::floating)
+            return 1;
+        return kit::focus::clamp01(std::min((top - (grid().top - kit::space::x64)) / kit::space::x48,
+                                            (kit::layout::capsuleTop + kit::space::x24 - top) / 120));
+    }
     static std::string revision(const ScreenHost &host) {
         return host.view().catalogue["wallpapers"]["revision"].string();
     }
@@ -286,14 +338,21 @@ class WallpaperScreen final : public ScreenView {
                 motion.tween(id, to, kit::motion::ms::focus, easing(kit::motion::ease::out));
         }
         // The focused row is kept second from the top once there is a row above it.
-        const size_t rows = (tiles_.size() + kColumns - 1) / kColumns;
-        const size_t row = focus_ / kColumns;
-        const size_t first = row == 0 ? 0 : std::min(row - 1, rows > 2 ? rows - 2 : 0);
-        const double target = -static_cast<double>(first) * kPitch;
-        if (jump)
-            motion.set("wp:sy", target);
-        else
-            motion.spring("wp:sy", target, kit::springParams(kit::motion::spring::list));
+        const Grid at = grid();
+        const size_t rows = (tiles_.size() + at.columns - 1) / at.columns, whole = kit::look::floating ? 3 : 2;
+        const size_t row = focus_ / at.columns;
+        const size_t first = row == 0 ? 0 : std::min(row - 1, rows > whole ? rows - whole : 0);
+        const Rect tile = place(focus_);
+        // The frame runs on the spring that scrolls the page, so tile and frame arrive together.
+        const kit::SpringTuning spring = kit::look::glide ? kit::motion::spring::glide : kit::motion::spring::list;
+        const std::pair<const char *, double> targets[] = {{"wp:sy", -static_cast<double>(first) * at.pitch},
+                                                           {"wp:gx", tile.x + tile.w / 2},
+                                                           {"wp:gy", tile.y + tile.h / 2}};
+        for (const auto &target : targets)
+            if (jump)
+                motion.set(target.first, target.second);
+            else
+                motion.spring(target.first, target.second, kit::springParams(spring));
         host.invalidate();
     }
     void choose(ScreenHost &host, size_t index) {

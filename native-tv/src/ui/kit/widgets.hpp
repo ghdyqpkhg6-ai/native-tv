@@ -184,6 +184,7 @@ struct PosterCard {
     float focus = 0;
     bool framed = true; // as AppCircle::framed
     Enter enter;
+    bool small = false; // the title a size smaller, for a page of short cards with long names
     std::string initial = ""; // a card about a person: this letter on an avatar, where there is no picture
 };
 void card(Paint paint, const PosterCard &card);

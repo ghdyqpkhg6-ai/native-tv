@@ -846,7 +846,7 @@ class QuickScreen final : public ScreenView {
         if (level_ == Level::Layout && (row.id == "feedRows" || row.id == "youtubeAccount"))
             return msg("tv.quick.openHint", "OK opens it. Back returns.");
         if (level_ == Level::Rows)
-            return msg("tv.quick.rowsHint", "OK shows or hides it. Left and Right move it. Back returns.");
+            return msg("tv.quick.rowsHint", "OK shows or hides it. Left and Right move it.");
         if (level_ == Level::Layout)
             return msg("tv.quick.switchHint", "OK switches. Left or Back returns.");
         if (level_ != Level::Main)

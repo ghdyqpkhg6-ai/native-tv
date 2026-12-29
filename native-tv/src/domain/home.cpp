@@ -14,6 +14,7 @@ std::string latinWords(const std::string &text) {
     std::istringstream words(text);
     std::string word, result;
     bool anyLetter = false;
+    size_t end = 0; // of the last word that is more than a sign
     while (words >> word) {
         bool written = true, letter = false;
         for (size_t i = 0; i < word.size(); ++i) {
@@ -26,10 +27,15 @@ std::string latinWords(const std::string &text) {
         }
         if (!written)
             continue;
+        const bool sign = word.find_first_not_of("-|:,;/+&~*_.") == std::string::npos;
+        if (sign && result.empty())
+            continue; // a sign between two parts of a title, of which only one is left
         anyLetter = anyLetter || letter;
         result += (result.empty() ? "" : " ") + word;
+        if (!sign)
+            end = result.size();
     }
-    return anyLetter ? result : "";
+    return anyLetter ? result.substr(0, end) : "";
 }
 } // namespace
 Json fields(std::initializer_list<std::pair<std::string, Json>> values) {

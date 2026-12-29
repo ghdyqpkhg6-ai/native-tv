@@ -39,6 +39,7 @@ Black, grey and white. The wallpaper and the app icons bring the colour, so the 
 | `look.ringGap` | 5 | 0 | The ring stands off the edge as a frame: a white ring on a white icon would not show. |
 | `look.appW`, `look.appH`, `look.appRadius` | 144, 144, 33 | 112, 112, a circle | Rounded squares, the shape of the icon pack's tiles; nine of them fill the row between the margins. |
 | `look.rowPitch`, `look.homeTop`, `look.labelGap`, `look.appGapNamed` | 264, 660, 20, 58 | 252, 556, 12, 60 | Room for the larger icons and the frame, and Home's row low on the page, so the wallpaper's middle stays free. |
+| Wallpaper gallery | 5 across, 320×180 px | 4 across, 352×198 px | Home's wide cards from margin to margin, under the page's name at the top left and a line on the gallery. Rows fade before the name and the hint capsule. |
 | App names | whole in focus | cut | A name may run into its place's sides, but stays 24 px from the next name, so two names never read as one. One that is still too long is cut at rest; in focus it shows whole and its neighbours' names fade out, as "Homebrew Channel" and "Homebrew Channel Safe Update" are the same when cut. |
 | `radius` | 10, 18, 22, 30 | 8, 12, 20, 28 | |
 

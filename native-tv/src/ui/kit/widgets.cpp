@@ -711,8 +711,10 @@ void card(Paint paint, const PosterCard &poster) {
         float bottom = poster.rest.y + poster.rest.h - 10, left = poster.rest.x + 16,
               width = poster.rest.w - 32;
         float factsHeight = poster.subtitle.empty() ? 0 : type::labelM.line * amount;
-        text(paint, {left, bottom - factsHeight - type::cardTitle.line, width, type::cardTitle.line},
-             poster.title, type::cardTitle,
+        const TypeStyle &style = !poster.small ? type::cardTitle
+                                 : paint.glyphs.measure(poster.title, type::labelM) <= width ? type::labelM
+                                                                                                  : type::labelS;
+        text(paint, {left, bottom - factsHeight - style.line, width, style.line}, poster.title, style,
              art ? white : focus::inkAt(color::onSurface2, color::onSurface, amount));
         if (factsHeight > 0)
             factsText(paint, {left, bottom - type::labelM.line, width, type::labelM.line},
