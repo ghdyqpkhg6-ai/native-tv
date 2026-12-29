@@ -184,6 +184,7 @@ struct PosterCard {
     float focus = 0;
     bool framed = true; // as AppCircle::framed
     Enter enter;
+    std::string initial = ""; // a card about a person: this letter on an avatar, where there is no picture
 };
 void card(Paint paint, const PosterCard &card);
 
@@ -195,6 +196,7 @@ struct AppCircle {
     Color color = color::surface3;
     bool named = false; // the name stays under the circle (the Apps page); else it shows on focus
     float nameWidth = 0; // the name's box; 0 is a box a little wider than the circle
+    float nameYield = 0; // 1: hidden for a neighbour in focus whose whole name needs the room
     float focus = 0;
     bool framed = true; // draws its own focus ring; false where one frame glides between the items
     Enter enter;

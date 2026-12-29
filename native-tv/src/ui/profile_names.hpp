@@ -31,6 +31,18 @@ inline std::string profileName(const Json &person, const std::string &model) {
         return tvShortName(model);
     return name;
 }
+// The letter that stands for a name on an avatar.
+inline std::string initialOf(const std::string &name) {
+    if (name.empty())
+        return "?";
+    size_t end = 1;
+    while (end < name.size() && (static_cast<unsigned char>(name[end]) & 0xc0) == 0x80)
+        ++end;
+    std::string letter = name.substr(0, end);
+    if (letter.size() == 1)
+        letter[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(letter[0])));
+    return letter;
+}
 // The name on screen: a rename that is still on its way shows at once.
 inline std::string shownProfileName(Optimistic &layer, const Json &person, const std::string &model) {
     return layer.text("profile.name." + person["id"].string(), profileName(person, model));

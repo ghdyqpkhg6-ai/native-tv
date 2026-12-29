@@ -299,6 +299,12 @@ double Json::number(double fallback) const {
 }
 std::string Json::string(const std::string &fallback) const {
     std::lock_guard<std::recursive_mutex> lock(objectLock());
+    if (json_object_is_type(value_, json_type_double)) {
+        // A whole number reads as one: json-c writes numeric(1) as "1.0".
+        const double number = json_object_get_double(value_);
+        if (std::fabs(number) < 1e15 && number == std::floor(number))
+            return compactNumber(number);
+    }
     return value_ ? json_object_get_string(value_) : fallback;
 }
 std::string Json::dump(bool escapeSlashes) const {

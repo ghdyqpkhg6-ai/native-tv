@@ -39,17 +39,6 @@ Color profileColor(const Json &person, const std::string &shown = "") {
         return kit::rgb(static_cast<unsigned>(std::strtoul(value.c_str() + 1, nullptr, 16)));
     return home::hsl(static_cast<float>(home::hashOf(person["id"].string()) % 360), .5f, .40f);
 }
-std::string initialOf(const std::string &name) {
-    if (name.empty())
-        return "?";
-    size_t end = 1;
-    while (end < name.size() && (static_cast<unsigned char>(name[end]) & 0xc0) == 0x80)
-        ++end;
-    std::string letter = name.substr(0, end);
-    if (letter.size() == 1)
-        letter[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(letter[0])));
-    return letter;
-}
 
 class ProfilesScreen final : public ScreenView {
   public:

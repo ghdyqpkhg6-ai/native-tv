@@ -690,6 +690,13 @@ void card(Paint paint, const PosterCard &poster) {
     if (art && !poster.image.empty())
         scene.picture(poster.rest, 0, radius::md).value = poster.image;
     sheen(scene, poster.rest, radius::md, poster.focus);
+    if (poster.image.empty() && !poster.initial.empty()) {
+        const Rect avatar = {poster.rest.x + (poster.rest.w - layout::cardAvatar) / 2,
+                             poster.rest.y + space::x24, layout::cardAvatar, layout::cardAvatar};
+        scene.shape(avatar, color::surface3, avatar.h / 2);
+        text(paint, {avatar.x, avatar.y + (avatar.h - type::title.line) / 2, avatar.w, type::title.line},
+             poster.initial, type::title, color::onSurface, Node::Align::Center);
+    }
     if (!poster.title.empty()) {
         // The title sits on a veil over the lower part of the art; on focus it rises to make
         // room for the facts line under it.
@@ -764,14 +771,24 @@ void appCircle(Paint paint, const AppCircle &circle) {
                                  : faded(color::onSurface, amount);
         // The gap under the circle is the same at every size.
         float nameTop = circle.rest.h + layout::appNameGap;
+        // In focus a name cut short is told in full: its neighbours' names give way (nameYield).
+        const float whole = paint.glyphs.measure(circle.name, type::labelM);
+        const bool told = look::floating && circle.named && whole > width && amount > .5f;
+        if (told) {
+            width = whole + 2;
+            cx = std::max(cx, space::x24 + width / 2);
+        }
         const Rect line = {cx - width / 2, circle.rest.y + nameTop + rise, width, type::labelM.line};
         if (look::undimmed && circle.named)
             ink = color::onSurface;
         if (look::floating) // edgeShades() lies under every name
             ink = faded(color::onSurface, circle.named ? focus::mix(.86f, 1, amount) : amount);
+        if (look::floating && circle.named && whole > width - 2) // the short name fades into the whole one
+            ink = faded(ink, std::fabs(2 * amount - 1));
+        ink = faded(ink, 1 - focus::clamp01(2 * circle.nameYield));
         textShade(paint, line, circle.name, type::labelM, circle.named ? 1 : amount, Node::Align::Center);
         // A name a little too long for its place is set a size smaller before it is cut.
-        const bool tight = look::floating && paint.glyphs.measure(circle.name, type::labelM) > width;
+        const bool tight = look::floating && whole > width;
         text(paint, line, circle.name, tight ? type::labelS : type::labelM, ink, Node::Align::Center);
     }
     hit(scene, look.rect, circle.id);

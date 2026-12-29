@@ -4,6 +4,7 @@
 #include "ui/kit/ambience.hpp"
 #include "ui/kit/entry.hpp"
 #include "ui/kit/overlay.hpp"
+#include "ui/profile_names.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -45,17 +46,12 @@ std::string clockText(const ViewState &state) {
         std::snprintf(text, sizeof(text), "%02d:%02d", state.hour, state.minute);
     return text;
 }
-std::string initialOf(const ViewState &state) {
+std::string activeInitial(const ViewState &state) {
     std::string name;
     for (const auto &person : state.catalogue["profiles"].items())
         if (person["active"].boolean())
             name = person["name"].string();
-    if (name.empty())
-        return "M";
-    size_t end = 1;
-    while (end < name.size() && (static_cast<unsigned char>(name[end]) & 0xc0) == 0x80)
-        ++end;
-    return name.substr(0, end);
+    return name.empty() ? "M" : initialOf(name);
 }
 
 // Fork: one wallpaper layer as its look says. A centred picture keeps its own aspect ratio and is
@@ -200,7 +196,7 @@ void drawFloatingBar(kit::Paint paint, const Frame &frame, int pageTab) {
     bar.tabFocus = static_cast<float>(motion.value("barf"));
     bar.capsule = pageTab < 0 ? 0 : onHome ? static_cast<float>(1 - motion.value("hints")) : 1;
     if (state.catalogue["profiles"].size())
-        bar.avatarInitial = initialOf(state);
+        bar.avatarInitial = activeInitial(state);
     bar.avatarFocus = static_cast<float>(motion.value("f:av"));
     bar.settingsFocus = static_cast<float>(motion.value("f:gr"));
     bar.searchFocus = static_cast<float>(motion.value("f:sr"));
@@ -217,7 +213,7 @@ void drawTopBar(kit::Paint paint, const Frame &frame, int pageTab) {
     const HomeState &home = state.home;
     const Motion &motion = frame.motion;
     kit::TopBar bar;
-    bar.avatarInitial = initialOf(state);
+    bar.avatarInitial = activeInitial(state);
     for (const auto &tab : home.tabs)
         bar.tabs.push_back(tab.title);
     bar.selected = home.navigation && home.nav < home.tabs.size() ? static_cast<int>(home.nav)
@@ -262,15 +258,24 @@ float leftBehind(const Motion &motion) {
     return 1 - kit::focus::clamp01(30 * static_cast<float>(motion.value("open")));
 }
 // How wide an app's name may run in a floating theme: up to its neighbours' names, which rarely need all of
-// their own place.
+// their own place. The gap left is more than a space between words, so two names never read as one.
 float nameRoom(kit::Paint paint, const CardRow &row, size_t at) {
-    const float pitch = kit::look::appW + kit::look::appGapNamed, own = pitch - kit::space::x8;
-    float half = pitch - kit::space::x12;
+    const float pitch = kit::look::appW + kit::look::appGapNamed, own = pitch - kit::space::x16;
+    float half = pitch - kit::space::x24;
     for (const size_t other : {at - 1, at + 1})
         if (other < row.cards.size())
-            half = std::min(half, pitch - kit::space::x12 -
+            half = std::min(half, pitch - kit::space::x24 -
                                       std::min(own, paint.glyphs.measure(row.cards[other].title, kit::type::labelM)) / 2);
     return std::max(own, 2 * half);
+}
+// How far an app's name gives way to a neighbour in focus whose whole name needs the room (0..1).
+float nameYield(kit::Paint paint, const Motion &motion, const CardRow &row, size_t ri, size_t at) {
+    float yield = 0;
+    for (const size_t other : {at - 1, at + 1})
+        if (other < row.cards.size() &&
+            paint.glyphs.measure(row.cards[other].title, kit::type::labelM) > nameRoom(paint, row, other))
+            yield = std::max(yield, static_cast<float>(motion.value(home::id("f", ri, other))));
+    return kit::focus::clamp01(yield);
 }
 // The rows of cards; `top` moves them all, so the Apps page can start its rows under its head.
 void rows(kit::Paint paint, const Frame &frame, float top) {
@@ -409,6 +414,8 @@ void rows(kit::Paint paint, const Frame &frame, float top) {
                 if (namedApps && !dock)
                     circle.nameWidth = kit::look::floating ? nameRoom(paint, row, ci)
                                                            : kit::look::appW + kit::look::appGapNamed - 8;
+                if (namedApps && !dock && kit::look::floating)
+                    circle.nameYield = nameYield(paint, motion, row, ri, ci);
                 circle.framed = framed;
                 circle.focus = focus;
                 circle.enter = enter;
@@ -453,6 +460,8 @@ void rows(kit::Paint paint, const Frame &frame, float top) {
                 poster.rest = rest;
                 poster.id = id;
                 poster.image = card.image;
+                if (card.kind == "ytaccount")
+                    poster.initial = initialOf(card.title);
                 poster.title = card.title;
                 poster.subtitle = card.subtitle;
                 poster.focus = focus;

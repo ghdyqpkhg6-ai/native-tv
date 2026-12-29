@@ -1,10 +1,37 @@
 #include "domain/models.hpp"
 #include "domain/say.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <map>
+#include <sstream>
 
 namespace nativetv {
+namespace {
+// The words of a video's title that the TV client's Latin fonts can write; empty when none of them
+// is a word, so that a title in another script leaves the picture alone instead of stray signs.
+std::string latinWords(const std::string &text) {
+    std::istringstream words(text);
+    std::string word, result;
+    bool anyLetter = false;
+    while (words >> word) {
+        bool written = true, letter = false;
+        for (size_t i = 0; i < word.size(); ++i) {
+            const unsigned char lead = static_cast<unsigned char>(word[i]);
+            letter = letter || (lead < 0x80 ? std::isalpha(lead) != 0 : lead >= 0xc3 && lead < 0xca);
+            // U+0370 to U+1FFF and from U+2600 on: other scripts, and emoji.
+            const unsigned char next = i + 1 < word.size() ? static_cast<unsigned char>(word[i + 1]) : 0;
+            written = written && !(lead == 0xcd && next >= 0xb0) && !(lead >= 0xce && lead < 0xe2) &&
+                      !(lead == 0xe2 && next >= 0x98) && lead < 0xe3;
+        }
+        if (!written)
+            continue;
+        anyLetter = anyLetter || letter;
+        result += (result.empty() ? "" : " ") + word;
+    }
+    return anyLetter ? result : "";
+}
+} // namespace
 Json fields(std::initializer_list<std::pair<std::string, Json>> values) {
     Json result = Json::object();
     for (const auto &pair : values)
@@ -364,7 +391,11 @@ std::vector<CardRow> homeRows(const std::string &tab, const Json &catalogue, con
             card.subtitle = titleFacts(item);
             if (videos) {
                 // "Channel  ·  12:34": the channel always, the length where YouTube gave one.
-                card.subtitle = item["channel"].string(item["overview"].string());
+                // A title the TV cannot write gives its place to the channel.
+                card.title = latinWords(card.title);
+                card.subtitle = latinWords(item["channel"].string(item["overview"].string()));
+                if (card.title.empty())
+                    card.title.swap(card.subtitle);
                 if (!item["duration"].string().empty())
                     card.subtitle += (card.subtitle.empty() ? "" : "  ·  ") + item["duration"].string();
             }

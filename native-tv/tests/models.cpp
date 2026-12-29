@@ -31,6 +31,26 @@ int main() {
               "Strict mode still refuses a trailing comma and a comment beside non-ASCII text");
         check(parsed["items"].size() == 3, "JSON arrays remain bounded and indexable");
         check(!Json::parse("{broken").valid(), "Malformed JSON is rejected");
+        auto videoTitle = [](const std::string &title) {
+            Json item = Json::object(), row = Json::object(), items = Json::array(), rows = Json::array(),
+                 discover = Json::object();
+            item.set("id", Json::text("v1"));
+            item.set("title", Json::text(title));
+            items.add(item);
+            row.set("key", Json::text("subs"));
+            row.set("items", items);
+            rows.add(row);
+            discover.set("rows", rows);
+            return homeRows("home", Json::object(), discover, Json::object()).at(0).cards.at(0).title;
+        };
+        check(videoTitle("Caf\xc3\xa9 \xe2\x80\x93 it\xe2\x80\x99s open 24/7") ==
+                      "Caf\xc3\xa9 \xe2\x80\x93 it\xe2\x80\x99s open 24/7" &&
+                  videoTitle("\xd8\xaf\xd8\xb1\xd8\xb3 | 34").empty() &&
+                  videoTitle("\xd8\xaf\xd8\xb1\xd8\xb3 Street food \xf0\x9f\x8e\xb5") == "Street food",
+              "A video's title keeps the words the TV can write, and is left out without any");
+        check(Json::numeric(1).string() == "1" && Json::parse("{\"port\":3.0}")["port"].string() == "3" &&
+                  Json::numeric(-2.5).string() == "-2.5",
+              "A whole number reads without a decimal point");
         check(Json::parse("[\"a\\nb\",\"\\u00e9\",\"\\ud83c\\udf3f\"]")[0].string() == "a\nb" &&
                   Json::parse("[\"\\u00e9\"]")[0].string() == "\xc3\xa9",
               "Escapes parse, \\n and \\u00e9 included");

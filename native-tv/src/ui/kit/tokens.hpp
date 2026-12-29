@@ -626,6 +626,7 @@ constexpr float keyWide = 120;
 constexpr float keySpace = 450;
 constexpr float keyDone = 260;
 constexpr float appNameGap = 12;
+constexpr float cardAvatar = 68;
 constexpr float headTop = 56;
 constexpr float headGap = 16;
 constexpr float clockLargeTop = 40;
