@@ -256,6 +256,11 @@ void drawTopBar(kit::Paint paint, const Frame &frame, int pageTab) {
 }
 
 namespace {
+// How much of the item being opened is still in its place: its own picture leaves with the card that grows
+// from it (openingCard), so it never shows twice.
+float leftBehind(const Motion &motion) {
+    return 1 - kit::focus::clamp01(30 * static_cast<float>(motion.value("open")));
+}
 // How wide an app's name may run in a floating theme: up to its neighbours' names, which rarely need all of
 // their own place.
 float nameRoom(kit::Paint paint, const CardRow &row, size_t at) {
@@ -386,6 +391,8 @@ void rows(kit::Paint paint, const Frame &frame, float top) {
             float focus = static_cast<float>(motion.value(home::id("f", ri, ci)));
             kit::Enter enter = enterOf(motion, home::id("EC", ri, ci));
             enter.alpha *= fade * home::edgeFade(rest);
+            if (ri == home.row && ci == home.column)
+                enter.alpha *= leftBehind(motion);
             const bool framed = !kit::look::glide;
             if (row.key == "app") {
                 kit::AppCircle circle;
@@ -461,7 +468,7 @@ void rows(kit::Paint paint, const Frame &frame, float top) {
 void glidingFrame(kit::Paint paint, const Frame &frame) {
     const Motion &motion = frame.motion;
     const float amount = static_cast<float>(motion.value("rg:a") * (1 - motion.value("pgx")) *
-                                            (1 - motion.value("ER:0")));
+                                            (1 - motion.value("ER:0"))) * leftBehind(motion);
     if (!kit::look::glide || amount <= .002f)
         return;
     kit::focusFrame(paint,
@@ -590,7 +597,7 @@ void openingCard(kit::Paint paint, const Frame &frame) {
     const Rect from = opening.from;
     const Rect box = {mix(from.x, 0, grown), mix(from.y, 0, grown), mix(from.w, kit::canvas::width, grown),
                       mix(from.h, kit::canvas::height, grown)};
-    Node &card = scene.shape(box, mix(kit::color::surface1, kit::color::ink, grown), 
+    Node &card = scene.shape(box, mix(kit::color::surface1, kit::color::ink, grown),
                               mix(opening.radius, kit::radius::xl, grown) * (1 - kit::focus::clamp01((grown - .8f) / .2f)));
     // Dark within a few frames, so the tile's own colour never fills the screen.
     card.color.a = kit::focus::clamp01(grown * 6);

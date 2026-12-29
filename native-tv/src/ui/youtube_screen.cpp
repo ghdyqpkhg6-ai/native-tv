@@ -118,9 +118,9 @@ class YouTubeScreen final : public ScreenView {
         const float hidden = static_cast<float>(host.motion().value("yt:e"));
         scene.pushOpacity(1 - hidden);
         scene.pushTransform(Transform::translate(0, 24 * hidden));
-        paint.glyphs.text(scene, {kLeft, 160, kTextW, kit::type::headline.line},
+        paint.glyphs.text(scene, {kLeft, kit::look::floating ? kit::layout::headTop : 160, kTextW, kit::type::headline.line},
                           msg("tv.yt.title", "YouTube account"), kit::type::headline, kit::color::onSurface);
-        float y = 250;
+        float y = kit::look::floating ? kit::layout::groupTop + kit::space::x24 : 250;
         auto line = [&](const std::string &text, const kit::TypeStyle &style, Color ink, int lines = 1) {
             paint.glyphs.text(scene, {kLeft, y, kTextW, style.line * lines}, text, style, ink,
                               Node::Align::Left, lines);
@@ -182,6 +182,8 @@ class YouTubeScreen final : public ScreenView {
         }
         if (!error_.empty())
             line(error_, kit::type::body, kit::color::warn, 2);
+        if (kit::look::floating)
+            kit::hintCapsule(paint, {{"Back", msg("tv.yt.return", "Return")}}, 1);
         const std::vector<std::string> shown = buttons();
         if (!shown.empty())
             selected_ = std::min(selected_, shown.size() - 1);

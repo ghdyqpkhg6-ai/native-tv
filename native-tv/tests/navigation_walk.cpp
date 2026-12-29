@@ -637,7 +637,7 @@ struct Walk {
                                        : nav == tabCount + 1   ? "nav:settings"
                                                                : "tool:2";
                 expect(hasHit(id), "home.navhit", "the focus is on the bar at " + id + " which has no hit");
-            } else if (rows > 0 && !snap["focusCard"].string().empty())
+            } else if (rows > 0 && !snap["focusCard"].string().empty() && !snap["opening"].boolean())
             {
                 shown("card:" + row + ":" + column, "home.cardhit",
                       "the focused card " + row + ":" + column + " (" + snap["focusCard"].string() + ")");

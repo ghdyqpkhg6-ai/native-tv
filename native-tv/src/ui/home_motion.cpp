@@ -21,6 +21,7 @@ constexpr uint32_t kBeatMs = 5000;
 constexpr uint32_t kHeroSettleMs = 400; // a held key moves on without changing the hero each step
 constexpr uint32_t kTabSettleMs = 190;  // the focus stays on a tab this long before its page opens
 constexpr uint32_t kPageSwapMs = 110;   // the old page has all but left
+constexpr uint32_t kGlideSwapMs = 80;   // sooner where the new one comes in as one piece: no moment is empty
 constexpr uint32_t kHeroWaitMs = 1200;  // longest wait for the incoming art
 constexpr uint32_t kIconWaitMs = 300;   // longest wait for the apps' icons before their row enters
 constexpr int kHeroWidth = 1600, kHeroHeight = 900;
@@ -635,7 +636,7 @@ void Application::homeSelectTab(size_t tab) {
     if (tab >= home.tabs.size() || (tab == flow_.shown && flow_.pendingTab < 0))
         return;
     flow_.pendingTab = static_cast<int>(tab);
-    flow_.swapAt = now_ + kPageSwapMs;
+    flow_.swapAt = now_ + (kit::look::glide ? kGlideSwapMs : kPageSwapMs);
     // The Apps page's icons are asked for while the old page leaves, so its entrance does not wait
     // for them.
     if (home.tabs[tab].key == "apps") {

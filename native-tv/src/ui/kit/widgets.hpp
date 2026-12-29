@@ -228,8 +228,8 @@ void infoCard(Paint paint, const InfoCard &card);
 
 struct PageHead {
     std::string title, subtitle;
-    std::string clock; // at the top right, in a floating theme
     Enter enter;
+    std::string clock = ""; // at the top right, in a floating theme
 };
 void pageHead(Paint paint, const PageHead &head);
 
