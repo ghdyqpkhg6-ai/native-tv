@@ -147,13 +147,14 @@ class LiveScreen final : public ScreenView {
         kit::PageHead page;
         page.title = view_.cards.empty() ? say::msg("tv.live.title", "Live") : view_.title;
         page.subtitle = subtitle(host);
+        page.clock = barTab() < 0 ? homeClockText(host.view()) : ""; // the bar brings its own
         page.enter = {static_cast<float>(1 - head), static_cast<float>(28 * head)};
         kit::pageHead(paint, page);
         if (view_.cards.empty()) {
             if (!failed_) {
                 // The first reading is on its way.
                 kit::Loading spinner;
-                spinner.area = {kit::canvas::safeX, kit::layout::gridTop,
+                spinner.area = {kit::canvas::safeX, kit::geometry::gridTop(),
                                 kit::canvas::width - 2 * kit::canvas::safeX, 560};
                 spinner.label = say::msg("tv.live.reading", "Reading the TV…");
                 spinner.phase = kit::spinnerPhase(motion, "live:spin");
@@ -161,7 +162,7 @@ class LiveScreen final : public ScreenView {
             } else
                 paint.glyphs.text(
                     paint.scene,
-                    {kit::canvas::safeX, kit::layout::gridTop + 8, 1200, kit::type::body.line},
+                    {kit::canvas::safeX, kit::geometry::gridTop() + 8, 1200, kit::type::body.line},
                     say::msg("tv.live.unreachable",
                              "The TV's server did not answer. Trying again."),
                     kit::type::body, kit::color::onSurface2);

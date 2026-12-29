@@ -28,9 +28,41 @@ inline Drift driftAt(int minuteOfDay, float radiusX, float radiusY) {
             static_cast<float>(std::round(radiusY * std::sin(turn * minuteOfDay / 13.0)))};
 }
 
+// A floating theme (look::floating) has no bar across the top: the clock or the page's name stands at the top
+// left, the round buttons end at the top right, level with the name, and the tabs sit in a capsule at the
+// foot of the screen.
+inline Rect headTitle() {
+    return {canvas::safeX, layout::headTop, 1200, type::headline.line};
+}
+// The place of a round button at the top right, counted from the edge.
+inline Rect headButton(int fromRight) {
+    return {canvas::width - canvas::safeX - look::barButton * static_cast<float>(fromRight + 1) -
+                layout::headGap * static_cast<float>(fromRight),
+            layout::headTop + (type::headline.line - look::barButton) / 2, look::barButton, look::barButton};
+}
+inline Rect clockLarge() {
+    return {canvas::safeX, layout::clockLargeTop, 900, type::clockLarge.line};
+}
+inline Rect date() {
+    return {canvas::safeX + 4, layout::clockLargeTop + type::clockLarge.line, 900, type::bodyL.line};
+}
+// The clock beside the buttons, on the pages whose name stands at the top left.
+inline Rect headClock(int buttons) {
+    const Rect last = headButton(buttons - 1);
+    return {last.x - layout::clockGap - 200, layout::headTop + (type::headline.line - type::clock.line) / 2, 200,
+            type::clock.line};
+}
+// The capsule around the tabs' boxes.
+inline Rect capsule(const std::vector<Rect> &tabs) {
+    return {tabs.front().x - layout::capsulePad, layout::capsuleTop,
+            tabs.back().x + tabs.back().w - tabs.front().x + 2 * layout::capsulePad, layout::capsuleH};
+}
+
 // Top bar. A theme sets its height, top and the size of its round buttons; with look::barCentred
 // the tabs sit in a capsule at the middle of the bar instead of after the avatar.
 inline Rect avatar() {
+    if (look::floating)
+        return headButton(1);
     return {canvas::safeX, look::barTop + (look::barH - look::barButton) / 2, look::barButton,
             look::barButton};
 }
@@ -44,6 +76,18 @@ constexpr float tabWidth(float textWidth) {
 inline std::vector<Rect> tabRects(const std::vector<float> &textWidths) {
     std::vector<Rect> rects;
     float x = tabsLeft();
+    if (look::floating) {
+        float total = 0;
+        for (float width : textWidths)
+            total += width + 2 * layout::capsuleTabPad;
+        x = std::round((canvas::width - total) / 2);
+        for (float width : textWidths) {
+            rects.push_back({x, layout::capsuleTop + layout::capsulePad, width + 2 * layout::capsuleTabPad,
+                             layout::capsuleH - 2 * layout::capsulePad});
+            x += width + 2 * layout::capsuleTabPad;
+        }
+        return rects;
+    }
     if (look::barCentred) {
         float total = 0;
         for (float width : textWidths)
@@ -58,6 +102,9 @@ inline std::vector<Rect> tabRects(const std::vector<float> &textWidths) {
 }
 // The pill spans two independently animated edges.
 inline Rect pill(float left, float right) {
+    if (look::floating)
+        return {left, layout::capsuleTop + layout::capsulePad, right - left,
+                layout::capsuleH - 2 * layout::capsulePad};
     return {left, look::barTop, right - left, look::barH};
 }
 inline Rect brand() {
@@ -70,6 +117,8 @@ inline Rect clock() {
             look::barTop + (look::barH - type::clock.line) / 2, layout::clockW, type::clock.line};
 }
 inline Rect settingsButton() {
+    if (look::floating)
+        return headButton(0);
     return {clock().x - layout::clockGap - look::barButton,
             look::barTop + (look::barH - look::barButton) / 2, look::barButton, look::barButton};
 }
@@ -179,14 +228,20 @@ constexpr Rect appTile(int index) {
             layout::tileH};
 }
 // The Homebrew catalogue's banners: 16:9 tiles, six to a row, three rows above its strip.
-constexpr Rect banner(int index) {
+inline float bannerTop() {
+    return look::floating ? layout::groupTop + space::x24 : layout::bannerTop;
+}
+inline float gridTop() {
+    return look::floating ? layout::groupTop + space::x24 : layout::gridTop;
+}
+inline Rect banner(int index) {
     return {canvas::safeX + (index % layout::tileCols) * (layout::bannerW + layout::bannerGapX),
-            layout::bannerTop + (index / layout::tileCols) * (layout::bannerH + layout::bannerGapY),
+            bannerTop() + (index / layout::tileCols) * (layout::bannerH + layout::bannerGapY),
             layout::bannerW, layout::bannerH};
 }
-constexpr Rect statCard(int index) {
+inline Rect statCard(int index) {
     return {canvas::safeX + (index % layout::statCols) * (layout::statW + layout::statGapX),
-            layout::gridTop + (index / layout::statCols) * (layout::statH + layout::statGapY),
+            gridTop() + (index / layout::statCols) * (layout::statH + layout::statGapY),
             layout::statW, layout::statH};
 }
 
@@ -208,7 +263,9 @@ inline float settingsScrollTarget(int focus, int count) {
     float room = std::max(0.0f, content - (layout::listH + 2 * layout::srowGap));
     return -clamp((focus - 3) * settingsRowPitch(), 0, room);
 }
-constexpr Rect detailPanel() {
+inline Rect detailPanel() {
+    if (look::floating)
+        return {layout::panelX, layout::groupTop, layout::panelW, layout::panelH};
     return {layout::panelX, layout::panelY, layout::panelW, layout::panelH};
 }
 

@@ -65,9 +65,26 @@ struct WallpaperLook {
     }
 };
 std::string wallpaperBackdrop(const std::string &asset);
+// The softened copy of any gallery picture ("wallpaper:g07@r" and "wallpaper:g07-fit@r" ->
+// "wallpaper:g07-blur@r"); "" for the time-of-day washes, which have none.
+std::string wallpaperSoft(const std::string &asset);
 Rect wallpaperFitRect(const WallpaperLook &look);
 bool wallpaperFitCovers(const WallpaperLook &look);
+// An app or input on its way to the front (OK on it, in a theme with look::glide): a dark card grows out of its
+// tile, takes the picture to the middle of the screen and stays until the TV shows the app. It goes back
+// into the tile when the client comes to the front again, when Back is pressed and when nothing opened.
+struct HomeOpening {
+    bool on = false;       // the card that grows from the tile shows (look::glide)
+    bool asked = false;    // the server has not answered yet: another OK waits
+    bool answered = false; // the server has asked the TV to open it
+    uint32_t at = 0;       // when OK was pressed, then when the answer came
+    Rect from;             // the item at its focused size
+    float radius = 0;
+    std::string image, icon, title;
+};
 struct HomeState {
+    HomeOpening opening;
+    bool softReady = false; // the shown wallpaper's softened copy has arrived (look::soft)
     size_t tab = 0, row = 0, column = 0, nav = 0;
     bool navigation = false;
     bool arranging = false; // a kind's row is lifted as a card: its apps are edited, the card moved
@@ -138,6 +155,12 @@ struct Frame {
     double nowMs;
 };
 void drawHome(kit::Paint paint, const Frame &frame);
+// The wallpaper: on Home as it is, on every other page softened and veiled in a theme with look::soft.
+void drawBackdrop(kit::Paint paint, const Frame &frame);
+// Home without its wallpaper, so a page can fade in over it.
+void drawHomeContent(kit::Paint paint, const Frame &frame);
+// The focused item's rect at its focused size, where its row and page come to rest.
+Rect homeFocusedRect(const ViewState &state);
 kit::Hero homeHeroOf(const Frame &frame);
 Color homeAppColor(const Card &card);
 std::string homeClockText(const ViewState &state);
@@ -145,6 +168,8 @@ std::string homeDateText(const ViewState &state); // "Sunday 30 November"
 void drawTopBar(kit::Paint paint, const Frame &frame, int pageTab);
 void drawRecents(kit::Paint paint, const Frame &frame);
 void drawMenu(Scene &scene, const ViewState &state);
+// The dashboard's address as a code for a phone, in a floating theme.
+void drawPhoneCode(kit::Paint paint, const Frame &frame);
 class Application : private ScreenHost {
     Services &services_;
     ViewState state_;
@@ -241,6 +266,19 @@ class Application : private ScreenHost {
     void homeUpdate();
     void homePlayEntrance(size_t firstRow = 0, size_t endRow = static_cast<size_t>(-1));
     void homeRetargetPill(bool jump);
+    void homeRetargetFrame(bool jump);
+    double homeRowTarget(size_t row) const;   // where the row's own scroll comes to rest
+    double homeStackTarget() const;           // where the page's scroll comes to rest
+    bool homeHasHero() const;
+    void homeBarKey(Key key);
+    void homeOpen(const Card &card);
+    void homeOpened(const Response &response);
+    void homeOpenEnd();
+    void homeOpenTick();
+    // 1 while the page on show sits on the softened wallpaper, 0 on Home itself.
+    void retargetSoft(bool jump = false);
+    // Whether the page on show reaches the bar with Up (and, in a floating theme, Down).
+    bool pageBar() const;
     void homeRetargetHero(const Card &card, bool instant);
     void homeSwapText();
     // Idle dimming, for every screen but the splash (application.cpp).

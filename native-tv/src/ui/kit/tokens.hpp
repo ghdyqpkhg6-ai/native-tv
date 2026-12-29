@@ -94,6 +94,13 @@ struct Palette {
     float dockEditLift;
     float heroTop;
     float dotsTop;
+    bool floating;
+    float columns;
+    float kindsTop;
+    bool soft;
+    float softVeil;
+    bool glide;
+    bool grouped;
     float sm;
     float md;
     float lg;
@@ -161,6 +168,13 @@ constexpr Palette nGoogleTv = {
     240,
     226,
     488,
+    false,
+    0,
+    180,
+    false,
+    0,
+    false,
+    false,
     8,
     12,
     20,
@@ -182,7 +196,7 @@ constexpr Palette nCalm = {
     rgb(0x000000),
     rgb(0xFF7A70),
     rgb(0xFF7A70),
-    rgb(0x2C2C2E),
+    rgb(0x48484B),
     rgb(0x262629),
     {0, 0, 0, 1},
     rgb(0xFFFFFF, 0),
@@ -195,30 +209,30 @@ constexpr Palette nCalm = {
     0,
     true,
     true,
-    516,
+    660,
     false,
     true,
     true,
     false,
     5,
-    24,
+    20,
     1,
     1,
     0,
     0,
     60,
     72,
-    80,
-    286,
-    132,
-    132,
+    72,
+    264,
+    144,
+    144,
     false,
-    30,
+    33,
     0,
     18,
     48,
     0.5f,
-    44,
+    58,
     false,
     false,
     790,
@@ -228,6 +242,13 @@ constexpr Palette nCalm = {
     240,
     226,
     488,
+    true,
+    9,
+    146,
+    true,
+    0.36f,
+    true,
+    true,
     10,
     18,
     22,
@@ -295,6 +316,13 @@ constexpr Palette nOledCare = {
     240,
     226,
     488,
+    false,
+    0,
+    180,
+    false,
+    0,
+    false,
+    false,
     8,
     12,
     20,
@@ -362,6 +390,13 @@ constexpr Palette nAppleTv = {
     240,
     150,
     686,
+    false,
+    0,
+    180,
+    false,
+    0,
+    false,
+    false,
     10,
     18,
     26,
@@ -448,6 +483,13 @@ extern const float &dockRise;
 extern const float &dockEditLift;
 extern const float &heroTop;
 extern const float &dotsTop;
+extern const bool &floating;
+extern const float &columns;
+extern const float &kindsTop;
+extern const bool &soft;
+extern const float &softVeil;
+extern const bool &glide;
+extern const bool &grouped;
 } // namespace look
 namespace type {
 constexpr const char *family = "Google Sans Flex";
@@ -458,6 +500,7 @@ constexpr TypeStyle body = {28, 40, 400, 0};
 constexpr TypeStyle bodyL = {32, 48, 400, 0};
 constexpr TypeStyle nav = {32, 48, 500, 0};
 constexpr TypeStyle clock = {32, 48, 500, 0};
+constexpr TypeStyle clockLarge = {112, 120, 400, -0.02f};
 constexpr TypeStyle labelL = {28, 40, 500, 0};
 constexpr TypeStyle labelM = {24, 32, 500, 0.01f};
 constexpr TypeStyle labelS = {22, 32, 500, 0.01f};
@@ -583,6 +626,24 @@ constexpr float keyWide = 120;
 constexpr float keySpace = 450;
 constexpr float keyDone = 260;
 constexpr float appNameGap = 12;
+constexpr float headTop = 56;
+constexpr float headGap = 16;
+constexpr float clockLargeTop = 40;
+constexpr float capsuleTop = 952;
+constexpr float capsuleH = 68;
+constexpr float capsulePad = 6;
+constexpr float groupRowH = 72;
+constexpr float groupPad = 8;
+constexpr float groupPadX = 28;
+constexpr float groupGap = 24;
+constexpr float groupLabelH = 44;
+constexpr float groupTop = 148;
+constexpr float groupBottom = 1036;
+constexpr float capsuleTabPad = 36;
+constexpr float wideCardW = 320;
+constexpr float wideCardH = 180;
+constexpr float wideCardGap = 40;
+constexpr float rise = 14;
 constexpr int dotSlots = 6;
 constexpr int tileCols = 6;
 constexpr int statCols = 4;
@@ -619,6 +680,7 @@ constexpr SpringTuning page = {170, 1};
 constexpr SpringTuning list = {210, 1};
 constexpr SpringTuning pillLead = {460, 0.9f};
 constexpr SpringTuning pillTrail = {250, 0.9f};
+constexpr SpringTuning glide = {420, 1};
 } // namespace spring
 namespace scale {
 constexpr float card = 1.1f;

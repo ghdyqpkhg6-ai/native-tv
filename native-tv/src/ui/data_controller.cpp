@@ -32,9 +32,10 @@ void Application::rebuildHome() {
             if (cards[i].id == oldId)
                 home.column = i;
     }
-    // A dock's apps run six to a row, so an edit or a feed that adds Search can move the focused app to
-    // another of its rows: the focus follows it.
-    if (!oldId.empty() && home::onDock(home.tabs[home.tab].key)) {
+    // A dock's apps run six to a row, and a kind's look::columns, so an edit or a feed that adds Search can
+    // move the focused app to another of its rows: the focus follows it.
+    if (!oldId.empty() && (home::onDock(home.tabs[home.tab].key) ||
+                           (kit::look::columns > 0 && home.tabs[home.tab].key == "apps"))) {
         bool held = false;
         if (home.row < home.rows.size())
             for (const Card &card : home.rows[home.row].cards)
@@ -60,6 +61,8 @@ std::vector<CardRow> Application::homeRowsFor(const std::string &tab) const {
     std::vector<CardRow> rows = homeRows(tab, state_.catalogue, state_.discover, state_.guide);
     if (tab == "home" && kit::look::dock)
         rows = dockRows(std::move(rows), state_.titleSearch());
+    if (tab == "apps" && kit::look::columns > 0)
+        rows = wrapKindRows(rows, static_cast<size_t>(kit::look::columns));
     return rows;
 }
 void Application::themeChanged() {
@@ -147,6 +150,10 @@ void Application::response(const Response &response) {
         return;
     if (response.channel == "home-now" || response.channel == "home-picture") {
         pictureResponse(response);
+        return;
+    }
+    if (response.channel == "open") {
+        homeOpened(response);
         return;
     }
     Json data = response.json();

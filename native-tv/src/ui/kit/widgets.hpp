@@ -71,6 +71,30 @@ struct TopBar {
     float reveal = 1;
     Enter enter;
 };
+// The bar of a floating theme (look::floating), in three parts: the clock or the page's name at the top left,
+// the round buttons at the top right and the tabs in a capsule at the foot of the screen.
+struct FloatingBar {
+    std::string clock, date, title;
+    float large = 1; // 1: the large clock and the date (Home); 0: the page's name, with a small clock
+    float head = 1;  // the head's own fade, while pages change
+    std::vector<std::string> tabs;
+    float pillLeft = 0, pillRight = 0;
+    float tabFocus = 0; // 0..1: focus is in the capsule, so its pill is the light one
+    float capsule = 1;  // fades while hints stand in its place, and on a page that belongs to no tab
+    std::string avatarInitial; // empty: no profiles
+    float avatarFocus = 0, settingsFocus = 0, searchFocus = 0;
+    bool search = false;
+};
+// The same hits as topBar, and "tool:2" for the search.
+void floatingBar(Paint paint, const FloatingBar &bar);
+// The shades that keep the clock, the names and the capsule readable over a bright wallpaper: one falls from
+// the top, one rises from the foot. `top` and `foot` are 0..1 of their strength.
+void edgeShades(Paint paint, float top, float foot);
+// The one focus frame of a theme that glides it (look::glide), around `item` at its focused size.
+// A small arrow in the side margin, level with a row that goes on past the screen's edge there.
+void moreMark(Paint paint, bool left, float centreY, float amount);
+void focusFrame(Paint paint, Rect item, float rounding, float amount);
+
 // Tab boxes for the bar's tabs, so the view can aim the pill's springs at them.
 std::vector<Rect> tabRects(const Glyphs &glyphs, const std::vector<std::string> &tabs);
 // Hits are "nav:avatar", "nav:tab:<i>" and "nav:settings".
@@ -158,6 +182,7 @@ struct PosterCard {
     std::string id, image, title;
     std::string subtitle; // the facts line that appears under the title on focus
     float focus = 0;
+    bool framed = true; // as AppCircle::framed
     Enter enter;
 };
 void card(Paint paint, const PosterCard &card);
@@ -171,6 +196,7 @@ struct AppCircle {
     bool named = false; // the name stays under the circle (the Apps page); else it shows on focus
     float nameWidth = 0; // the name's box; 0 is a box a little wider than the circle
     float focus = 0;
+    bool framed = true; // draws its own focus ring; false where one frame glides between the items
     Enter enter;
 };
 void appCircle(Paint paint, const AppCircle &circle);
@@ -181,6 +207,7 @@ struct InputTile {
     std::string icon = "hdmi";
     bool live = false, unused = false;
     float focus = 0;
+    bool framed = true; // as AppCircle::framed
     Enter enter;
 };
 void inputTile(Paint paint, const InputTile &tile);
@@ -192,6 +219,7 @@ struct InfoCard {
     std::string id, title, value, unit, caption;
     float bar = -1; // 0..1, or -1 for no bar
     float focus = 0;
+    bool framed = true; // as AppCircle::framed
     Enter enter;
 };
 void infoCard(Paint paint, const InfoCard &card);
@@ -200,6 +228,7 @@ void infoCard(Paint paint, const InfoCard &card);
 
 struct PageHead {
     std::string title, subtitle;
+    std::string clock; // at the top right, in a floating theme
     Enter enter;
 };
 void pageHead(Paint paint, const PageHead &head);
@@ -243,7 +272,37 @@ struct SettingsRow {
     float on = 0; // toggle position 0..1
     float focus = 0;
     Enter enter;
+    // Only in a grouped list:
+    bool heading = false; // a group's name over the rows it heads
+    bool go = false;      // OK opens something: an arrow at the end
+    bool waiting = false; // the value is still being read
+    float level = -1;     // 0..1: the whole row is a bar filled this far
+    float mark = -1;      // 0..1: a tick on the chosen one of several
 };
+// A list in a theme with look::grouped: runs of rows on rounded cards with hairlines between them, and one
+// light pill that glides to the focused row. Words take the pill's ink exactly where it lies under them.
+struct GroupedList {
+    Rect viewport;                 // rows show inside it and fade as they leave
+    std::vector<SettingsRow> rows; // at their places of this frame
+    Rect pill;                     // no width: none
+    float focus = 1;               // 0 while the focus is elsewhere
+    bool keepsPill = false;        // it then stays, grey, on the row the rest of the page belongs to
+    bool cards = true;             // false on a surface that is a card already
+    double nowMs = 0;
+    Enter enter;
+};
+void groupedList(Paint paint, const GroupedList &list);
+// Pages to choose between, as words in a small capsule with the same gliding pill.
+struct Segments {
+    std::vector<std::string> labels;
+    std::vector<Rect> boxes; // segmentBoxes()
+    std::string hitPrefix;
+    float pillLeft = 0, pillRight = 0, focus = 0;
+    Enter enter;
+};
+std::vector<Rect> segmentBoxes(const Glyphs &glyphs, const std::vector<std::string> &labels, float x, float y,
+                               float width);
+void segments(Paint paint, const Segments &item);
 void settingsRow(Paint paint, const SettingsRow &row);
 // 68x38 in `rect`. `rowFocus` darkens the ring and knob once the row's fill turns light.
 void toggle(Paint paint, Rect rect, float on, float rowFocus = 0);

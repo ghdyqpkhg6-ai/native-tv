@@ -3,7 +3,8 @@
 // Application as a remote and a pointer would: every key, OK held, Back held, clicks on the hits
 // the scene exposes, catalogue changes under the page, replies that come late, out of order, fail
 // or never come. After every step the invariants below hold; a failure prints the seed, the step
-// and the trail of actions, and NAVWALK_SEED=<n> replays that one seed with the whole trail.
+// and the trail of actions, and NAVWALK_SEED=<n> replays that one seed with the whole trail. The walks
+// are made in the default theme and in n-calm, whose tabs are at the foot; NAVWALK_THEME=<id> picks one.
 //
 // Invariants: the screen is a known one; every focus index is inside what exists; the focused
 // thing has a hit; from any state a few taps of Back reach the first Home tab, never through the
@@ -311,7 +312,7 @@ struct Walk {
         if (fail) {
             status = 503;
             body = R"({"ok":false,"error":"Down"})";
-        } else if (request.channel == "action" && pick(60) == 0) {
+        } else if ((request.channel == "action" || request.channel == "open") && pick(60) == 0) {
             status = 403; // the admin PIN is wanted
             body = R"({"ok":false,"pin":true,"error":"PIN required"})";
         }
@@ -323,7 +324,7 @@ struct Walk {
         for (int guard = 0; served < world->transport.requests.size(); ++guard) {
             expect(guard < 400, "storm", "the application keeps asking: a request storm");
             FakeTransport::Request request = world->transport.requests[served++];
-            const bool must = request.channel == "action" || request.channel.compare(0, 2, "w:") == 0 ||
+            const bool must = request.channel == "action" || request.channel == "open" || request.channel.compare(0, 2, "w:") == 0 ||
                               request.channel == "beat";
             const bool home = request.channel == "catalogue" || request.channel == "discover" ||
                               request.channel == "caps";
@@ -507,7 +508,7 @@ struct Walk {
     static bool known(const std::string &name) {
         static const std::set<std::string> exact = {
             "home", "quick", "quick:recents", "profiles", "details", "rename", "search", "pin",
-            "live", "catalog", "qr", "dashboard"};
+            "live", "catalog", "qr", "dashboard", "tvtheme", "youtube-account"};
         if (exact.count(name))
             return true;
         for (const char *prefix : {"dashboard:", "quick:", "setup:"})
@@ -637,12 +638,20 @@ struct Walk {
                                                                : "tool:2";
                 expect(hasHit(id), "home.navhit", "the focus is on the bar at " + id + " which has no hit");
             } else if (rows > 0 && !snap["focusCard"].string().empty())
+            {
                 shown("card:" + row + ":" + column, "home.cardhit",
                       "the focused card " + row + ":" + column + " (" + snap["focusCard"].string() + ")");
+                Rect card;
+                if (kit::look::floating && hitRect("card:" + row + ":" + column, card))
+                    expect(card.y >= kit::layout::headTop + kit::type::headline.line &&
+                               card.y + card.h <= kit::layout::capsuleTop,
+                           "home.cardclear", "the focused card " + row + ":" + column + " is under the page's title or the tabs (" +
+                               number(card.y) + " to " + number(card.y + card.h) + ")");
+            }
         }
         // Nothing asked of the server is left half done: no write waits for a reply that was given.
         if (finished && name == "home")
-            expect(!snap["busy"].boolean(), "busy", "Home is busy with nothing outstanding");
+            expect(!snap["busy"].boolean() && !snap["opening"].boolean(), "busy", "Home is busy with nothing outstanding");
     }
 
     // From wherever the walk is, Back leads to the first Home tab: a few taps, never through the
@@ -694,7 +703,7 @@ struct Walk {
         expect(signature() == before, "back.bar", "Back on the top bar changed " + before + " into " + signature());
         for (size_t i = requests; i < world->transport.requests.size(); ++i)
             expect(world->transport.requests[i].channel != "recents" &&
-                       world->transport.requests[i].channel != "action",
+                       world->transport.requests[i].channel != "action" && world->transport.requests[i].channel != "open",
                    "back.bar", "Back on the top bar asked for " + world->transport.requests[i].channel);
     }
 
@@ -854,11 +863,11 @@ struct Walk {
             press(Key::Ok);
         }
         {
-            // The drawer's own "Recent apps" row (OK or a click on it) is the other way in.
+            // The drawer's own "Recent apps" row (OK, Right or a click on it) is the other way in.
             const std::string &action = trail.back();
             Json drawer = app().snapshot();
             if (before == "quick" && drawer["closing"].boolean() && drawer["focus"].string() == "Recent apps" &&
-                (action == "OK" || action.compare(0, 5, "click") == 0))
+                (action == "OK" || action == "Right" || action.compare(0, 5, "click") == 0))
                 sawRecentsRow = true;
             else if (before != "quick")
                 sawRecentsRow = false;
@@ -934,15 +943,20 @@ int main() {
     std::map<std::string, unsigned> failures;
     std::map<std::string, std::string> firstFailure;
     unsigned failedSeeds = 0;
+    const char *onlyTheme = std::getenv("NAVWALK_THEME");
+    const std::vector<std::string> themes =
+        onlyTheme ? std::vector<std::string>{onlyTheme} : std::vector<std::string>{"n-google-tv", "n-calm"};
+    for (const std::string &theme : themes)
     for (unsigned seed = only ? static_cast<unsigned>(std::atoi(only)) : 0;
          seed < (only ? static_cast<unsigned>(std::atoi(only)) + 1 : seeds); ++seed) {
+        kit::useTheme(theme);
         Walk walk(seed);
         walk.verbose = only != nullptr;
         try {
             walk.run(steps);
         } catch (const Failure &failure) {
             std::ostringstream text;
-            text << "seed " << seed << " step " << walk.trail.size() << " [" << failure.tag << "] "
+            text << theme << " seed " << seed << " step " << walk.trail.size() << " [" << failure.tag << "] "
                  << failure.what() << "\n    on " << walk.app().screenName() << ": trail "
                  << walk.trailText(only ? walk.trail.size() : 24);
             ++failedSeeds;
@@ -953,7 +967,7 @@ int main() {
         } catch (const std::exception &error) {
             ++failedSeeds;
             std::ostringstream text;
-            text << "seed " << seed << " [exception] " << error.what() << "\n    on "
+            text << theme << " seed " << seed << " [exception] " << error.what() << "\n    on "
                  << walk.app().screenName() << ": trail " << walk.trailText(only ? walk.trail.size() : 24);
             if (!failures["exception"]++)
                 firstFailure["exception"] = text.str();

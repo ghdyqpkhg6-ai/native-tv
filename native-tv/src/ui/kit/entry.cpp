@@ -119,6 +119,15 @@ bool qrTile(Paint paint, const QrTile &tile) {
 }
 
 void hintBar(Paint paint, Rect origin, const std::vector<Hint> &hints, Enter enter) {
+    if (look::floating) {
+        // The keys that do something of the page's own; that the arrows move goes without saying.
+        std::vector<Hint> named;
+        for (const Hint &hint : hints)
+            if (!hint.cap.empty())
+                named.push_back(hint);
+        hintCapsule(paint, named, enter.alpha);
+        return;
+    }
     if (enter.alpha <= .002f)
         return;
     Scene &scene = paint.scene;
@@ -141,6 +150,60 @@ void hintBar(Paint paint, Rect origin, const std::vector<Hint> &hints, Enter ent
                           type::labelM, color::onSurface3);
         x += labelWidth + 28;
     }
+}
+
+namespace {
+// The dark glass of the capsules over a page.
+void capsuleGlass(Scene &scene, Rect box) {
+    Node &glass = scene.shape(box, focus::withAlpha(color::surface1, .92f), std::min(box.h, layout::capsuleH) / 2);
+    glass.ring = {1, 0, alpha::glass};
+    glass.shadow = {0, elevation::raised.dy, elevation::raised.blur, 0, {0, 0, 0, .34f}};
+}
+} // namespace
+void hintCapsule(Paint paint, const std::vector<Hint> &hints, float alpha, const std::string &id) {
+    if (alpha <= .002f || hints.empty())
+        return;
+    constexpr float inset = space::x32, between = space::x32, gap = space::x12;
+    float width = 2 * inset - between;
+    for (const Hint &hint : hints)
+        width += paint.glyphs.measure(hint.cap, type::labelM) + gap +
+                 paint.glyphs.measure(hint.label, type::labelM) + between;
+    Scene &scene = paint.scene;
+    Layer layer(scene, {alpha, 0});
+    const Rect box = {std::round((canvas::width - width) / 2), layout::capsuleTop, width, layout::capsuleH};
+    capsuleGlass(scene, box);
+    if (!id.empty())
+        scene.hits.push_back({box, id});
+    const float y = box.y + (box.h - type::labelM.line) / 2;
+    float x = box.x + inset;
+    for (const Hint &hint : hints) {
+        const float cap = paint.glyphs.measure(hint.cap, type::labelM), label = paint.glyphs.measure(hint.label, type::labelM);
+        paint.glyphs.text(scene, {x, y, cap + 8, type::labelM.line}, hint.cap, type::labelM, color::onSurface);
+        paint.glyphs.text(scene, {x + cap + gap, y, label + 8, type::labelM.line}, hint.label, type::labelM,
+                          color::onSurface3);
+        if (id.empty() && (hint.cap == "Back" || hint.cap == "OK"))
+            scene.hits.push_back({{x - between / 2, box.y, cap + gap + label + between, box.h}, hint.cap == "OK" ? "ok" : "back"});
+        x += cap + gap + label + between;
+    }
+}
+void noticeCapsule(Paint paint, const std::string &line, float amount, double spinnerMs) {
+    if (amount <= .002f || line.empty())
+        return;
+    constexpr float widest = 1100, inset = space::x32, turning = 32;
+    const float lead = spinnerMs >= 0 ? turning + space::x16 : 0;
+    const float text = paint.glyphs.measure(line, type::body);
+    const int lines = text > widest ? 2 : 1;
+    const float width = std::min(text + 2, widest) + lead + 2 * inset;
+    const float height = lines == 1 ? layout::capsuleH : 2 * type::body.line + space::x32;
+    Scene &scene = paint.scene;
+    Layer layer(scene, {amount, -space::x24 * (1 - amount)});
+    const Rect box = {std::round((canvas::width - width) / 2), layout::headTop, width, height};
+    capsuleGlass(scene, box);
+    if (lead > 0)
+        spinner(paint, {box.x + inset, box.y + (box.h - turning) / 2, turning, turning}, spinnerMs, color::onSurface2);
+    paint.glyphs.text(scene, {box.x + inset + lead, box.y + (box.h - type::body.line * static_cast<float>(lines)) / 2,
+                              width - 2 * inset - lead + 2, type::body.line * static_cast<float>(lines)},
+                      line, type::body, color::onSurface, Node::Align::Center, lines);
 }
 } // namespace kit
 } // namespace nativetv

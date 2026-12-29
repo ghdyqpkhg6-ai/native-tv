@@ -139,6 +139,26 @@ int main() {
         auto homeApps = homeRows("home", hiddenByKind, Json(), Json());
         check(homeApps.size() == 1 && homeApps[0].cards.size() == 3,
               "An app hidden on the Apps page is still on Home's row");
+        // Kinds longer than a row go on in rows without a name, and are put together again to be moved.
+        {
+            std::vector<CardRow> kinds(2);
+            for (int i = 0; i < 11; ++i) {
+                Card card;
+                card.id = std::to_string(i);
+                kinds[i < 8 ? 0 : 1].cards.push_back(card);
+            }
+            kinds[0].key = kinds[1].key = "app";
+            kinds[0].group = "tools", kinds[0].title = "Tools";
+            kinds[1].group = "video", kinds[1].title = "Movies & TV";
+            auto wrapped = wrapKindRows(kinds, 3);
+            check(wrapped.size() == 4 && wrapped[0].title == "Tools" && wrapped[1].title.empty() &&
+                      wrapped[2].cards.size() == 2 && wrapped[2].group == "tools" && wrapped[3].title == "Movies & TV",
+                  "A kind of eight wraps into rows of three, the first with its name");
+            size_t focused = 3;
+            joinKindRows(wrapped, focused);
+            check(wrapped.size() == 2 && focused == 1 && wrapped[0].cards.size() == 8 && wrapped[0].cards[7].id == "7",
+                  "Joined again, the rows are the kinds and the focus is on its own");
+        }
         Json hiddenGrid = hiddenByKind;
         hiddenGrid.set("layout", Json::parse(
             R"({"rows":["app"],"hidden":{"app":["c"],"appsTab":["a"]},"showLgHome":false})"));

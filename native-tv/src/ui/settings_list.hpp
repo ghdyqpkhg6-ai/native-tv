@@ -54,6 +54,10 @@ class SettingsList {
     std::string focusId() const {
         return focus_ < items_.size() ? items_[focus_].id : std::string();
     }
+    // The foot of the rows, or of the view where they go on past it.
+    float foot() const {
+        return style_.viewport.y + (total_ < style_.viewport.h ? total_ : style_.viewport.h);
+    }
     float scroll(ScreenHost &host) const {
         return static_cast<float>(host.motion().value(prefix_ + ":sy"));
     }
@@ -92,6 +96,7 @@ class SettingsList {
         return prefix_ + ":" + name + ":" + key;
     }
     void retarget(ScreenHost &host, bool jump);
+    void buildGrouped(ScreenHost &host, kit::Paint paint);
     void startSwap(ScreenHost &host);
 
     std::string prefix_;

@@ -36,14 +36,29 @@ constexpr float kPillH = 52, kPillGap = 12, kPillPad = 22;
 constexpr float kStripH = 168, kStripGap = 12;
 constexpr float kRowReach = 24; // what a focused row grows by on its right, and its ring
 
+// In a theme with look::grouped the two lists are cards that start level, under the page's name, and the
+// words about the focused row stand under the page's.
+constexpr float kGroupListW = 500, kGroupPaneX = 620, kGroupPaneW = 1220, kGroupStripH = 104;
+
+float paneTop() {
+    return kit::look::grouped ? kit::layout::groupTop : kTop;
+}
 Rect listViewport() {
+    if (kit::look::grouped)
+        return {kListX, paneTop(), kGroupListW, kit::layout::groupBottom - paneTop()};
     return {kListX - 16, kTop, kListW + 16 + 20, kBottom - kTop};
 }
 Rect rowsViewport(bool tabs) {
+    if (kit::look::grouped) {
+        const float first = paneTop() + (tabs ? kit::layout::capsuleH + kit::space::x16 : 0);
+        return {kGroupPaneX, first, kGroupPaneW, kit::layout::groupBottom - kGroupStripH - kit::space::x16 - first};
+    }
     float top = tabs ? kTop + kPillH + 16 : kTop;
     return {kPaneX - 16, top, kPaneW + 16 + 40, kBottom - kStripH - kStripGap - top};
 }
 Rect stripBox() {
+    if (kit::look::grouped)
+        return {kGroupPaneX, kit::layout::groupBottom - kGroupStripH, kGroupPaneW, kGroupStripH};
     return {kPaneX, kBottom - kStripH, kPaneW, kStripH};
 }
 
@@ -57,8 +72,9 @@ class SettingsScreen final : public ScreenView {
     // `group` is the section the route names, or empty for the first one; `page` the title of the
     // section's page to open on, or empty for the first one.
     SettingsScreen(const std::string &group, const std::string &page)
-        : groups_(settingGroups()), sections_("sec", {listViewport(), kListX, kListW - 16, true}),
-          rows_("set", {rowsViewport(false), kPaneX, kPaneW - kRowReach, false}) {
+        : groups_(settingGroups()), sections_("sec", {listViewport(), kListX, kit::look::grouped ? kGroupListW : kListW - 16, true}),
+          rows_("set", {rowsViewport(false), kit::look::grouped ? kGroupPaneX : kPaneX,
+                        kit::look::grouped ? kGroupPaneW : kPaneW - kRowReach, false}) {
         for (size_t i = 0; i < groups_.size(); ++i)
             if (groups_[i].key == group) {
                 section_ = i;
@@ -124,10 +140,12 @@ class SettingsScreen final : public ScreenView {
             return true;
         }
         if (zone_ == Zone::Sections) {
-            // Where Settings was opened from; Home as it was when that was Home.
+            // Where Settings was opened from; Home as it was when that was Home, or when it was a page
+            // Settings itself opened: going back to that one would lead here again.
             std::string from = host.cameFrom();
             bool sibling = from.empty() || from.compare(0, 9, "dashboard") == 0 ||
                            from == "settings" || from == "catalog" || from == "live" ||
+                           from.compare(0, 7, "tvtheme") == 0 || from.compare(0, 5, "setup") == 0 ||
                            from.compare(0, 4, "tab:") == 0;
             host.open(sibling ? "home" : returnRoute(from));
             return true;
@@ -238,12 +256,14 @@ class SettingsScreen final : public ScreenView {
         kit::PageHead page;
         page.title = say::msg("tv.settings.title", "Settings");
         page.subtitle = say::msg("tv.settings.subtitle", "Changes apply as soon as they are made.");
-        page.enter = {static_cast<float>(1 - head), static_cast<float>(28 * head)};
+        page.clock = homeClockText(host.view());
+        page.enter = {static_cast<float>(1 - head), static_cast<float>((kit::look::glide ? 0 : 28) * head)};
         kit::pageHead(paint, page);
         sections_.build(host, paint);
         if (loading()) {
             kit::Loading spinner;
-            spinner.area = {kPaneX, kTop, kPaneW, kBottom - kStripH - kStripGap - kTop};
+            const Rect rows = rowsViewport(false);
+            spinner.area = kit::look::grouped ? rows : Rect{kPaneX, kTop, kPaneW, kBottom - kStripH - kStripGap - kTop};
             spinner.label = say::msg("tv.loading", "Loading…");
             spinner.phase = kit::spinnerPhase(motion, "ss:spin");
             kit::loadingIndicator(paint, spinner);
@@ -254,7 +274,12 @@ class SettingsScreen final : public ScreenView {
         }
         // The strip names the focused section while the focus is in the list, else the focused row.
         if (zone_ == Zone::Sections || !loading())
-            (zone_ == Zone::Sections ? sections_ : rows_).buildStrip(host, paint, stripBox());
+        {
+            Rect strip = stripBox();
+            if (kit::look::grouped && !loading()) // close under the page's last card
+                strip.y = std::min(strip.y, rows_.foot() + kit::space::x24);
+            (zone_ == Zone::Sections ? sections_ : rows_).buildStrip(host, paint, strip);
+        }
     }
 
     Json snapshot() const override {
@@ -850,6 +875,30 @@ class SettingsScreen final : public ScreenView {
     // focus is lit like the focused row.
     void buildTabs(ScreenHost &host, kit::Paint paint) {
         Motion &motion = host.motion();
+        if (kit::look::grouped) {
+            kit::Segments tabs;
+            for (const SettingPage &page : pages_)
+                tabs.labels.push_back(page.title);
+            tabs.boxes = kit::segmentBoxes(paint.glyphs, tabs.labels, kGroupPaneX, paneTop(), kGroupPaneW);
+            tabs.hitPrefix = "set:pill:";
+            // The pill glides between the pages of a section, and starts on its page in another one.
+            const Rect &at = tabs.boxes[page_];
+            const bool jump = tabsOf_ != section_ + 1;
+            tabsOf_ = section_ + 1;
+            const std::pair<const char *, double> edges[] = {{"ss:pl", at.x}, {"ss:pr", at.x + at.w}};
+            for (const auto &edge : edges)
+                if (jump)
+                    motion.set(edge.first, edge.second);
+                else
+                    motion.spring(edge.first, edge.second, kit::springParams(kit::motion::spring::glide));
+            tabs.pillLeft = static_cast<float>(motion.value("ss:pl"));
+            tabs.pillRight = static_cast<float>(motion.value("ss:pr"));
+            motion.tween("ss:pt", !barWas_ && zone_ == Zone::Tabs ? 1 : 0, ms::focus,
+                         kit::easing(kit::motion::ease::out));
+            tabs.focus = static_cast<float>(motion.value("ss:pt"));
+            kit::segments(paint, tabs);
+            return;
+        }
         Scene &scene = paint.scene;
         // The pills' padding gives way where their titles would not fit the page.
         std::vector<float> text;
@@ -886,6 +935,7 @@ class SettingsScreen final : public ScreenView {
     SettingsList sections_, rows_;
     Zone zone_ = Zone::Sections;
     size_t section_ = 0, page_ = 0;
+    size_t tabsOf_ = 0; // the section (and one) whose tabs were last drawn
     std::string forced_; // the section the route named: listed even where the TV lacks it
     std::vector<SettingPage> pages_;
     std::map<std::string, std::string> lastPage_; // the page each section was left on

@@ -1566,6 +1566,112 @@
       ]
     },
     {
+      "name": "calm-home-tabs",
+      "time": 2600,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-calm"
+      ],
+      "script": [
+        {
+          "at": 1400,
+          "key": "down"
+        }
+      ]
+    },
+    {
+      "name": "calm-home-opening",
+      "time": 3000,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-calm"
+      ],
+      "script": [
+        {
+          "at": 1500,
+          "key": "ok"
+        }
+      ]
+    },
+    {
+      "name": "calm-home-move",
+      "time": 3400,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-calm"
+      ],
+      "script": [
+        {
+          "at": 1500,
+          "longPress": true
+        },
+        {
+          "at": 2200,
+          "key": "ok"
+        }
+      ]
+    },
+    {
+      "name": "calm-inputs",
+      "time": 3200,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-calm"
+      ],
+      "script": [
+        {
+          "at": 1400,
+          "key": "down"
+        },
+        {
+          "at": 1500,
+          "key": "right"
+        },
+        {
+          "at": 1560,
+          "key": "right"
+        },
+        {
+          "at": 1700,
+          "key": "ok"
+        }
+      ]
+    },
+    {
+      "name": "calm-recents",
+      "time": 3000,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "recents",
+        "--theme",
+        "n-calm"
+      ]
+    },
+    {
+      "name": "calm-phone",
+      "time": 3000,
+      "fixture": "dashboard",
+      "args": [
+        "--screen",
+        "qr:address",
+        "--theme",
+        "n-calm"
+      ]
+    },
+    {
       "name": "calm-apps-kinds",
       "time": 3200,
       "fixture": "home",
@@ -1577,15 +1683,11 @@
       ],
       "script": [
         {
-          "at": 1450,
-          "key": "up"
+          "at": 1400,
+          "key": "down"
         },
         {
           "at": 1500,
-          "key": "up"
-        },
-        {
-          "at": 1510,
           "key": "right"
         },
         {
@@ -1625,31 +1727,7 @@
           "key": "up"
         },
         {
-          "at": 1500,
-          "key": "up"
-        },
-        {
           "at": 1560,
-          "key": "right"
-        },
-        {
-          "at": 1620,
-          "key": "right"
-        },
-        {
-          "at": 1680,
-          "key": "right"
-        },
-        {
-          "at": 1710,
-          "key": "right"
-        },
-        {
-          "at": 1740,
-          "key": "right"
-        },
-        {
-          "at": 1800,
           "key": "ok"
         }
       ]
@@ -1667,10 +1745,6 @@
       "script": [
         {
           "at": 1450,
-          "key": "up"
-        },
-        {
-          "at": 1500,
           "key": "up"
         },
         {

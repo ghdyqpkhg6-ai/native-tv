@@ -125,6 +125,9 @@ void Scene::pushClip(Rect area) {
     }
     clips_.push_back(area);
 }
+void Scene::pushLocalClip(Rect area) {
+    pushClip(transforms_.empty() ? area : transforms_.back().apply(area));
+}
 void Scene::popClip() {
     if (!clips_.empty())
         clips_.pop_back();

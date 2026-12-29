@@ -17,7 +17,7 @@
   "onFocus": "#000000",
   "warn": "#FF7A70",
   "bad": "#FF7A70",
-  "pillRest": "#2C2C2E",
+  "pillRest": "#48484B",
   "navButton": "#262629"
  },
  "colorFloat": {
@@ -67,15 +67,23 @@
   "undimmed": true,
   "brand": false,
   "ringGap": 5,
-  "labelGap": 24,
-  "homeTop": 516,
-  "rowPitch": 286,
-  "appW": 132,
-  "appH": 132,
-  "appRadius": 30,
-  "appGapNamed": 44,
+  "labelGap": 20,
+  "homeTop": 660,
+  "rowPitch": 264,
+  "barButton": 72,
+  "appW": 144,
+  "appH": 144,
+  "appRadius": 33,
+  "appGapNamed": 58,
   "shadowDy": 18,
   "shadowBlur": 48,
-  "shadowAlpha": 0.5
+  "shadowAlpha": 0.5,
+  "floating": true,
+  "columns": 9,
+  "kindsTop": 146,
+  "soft": true,
+  "softVeil": 0.36,
+  "glide": true,
+  "grouped": true
  }
 }

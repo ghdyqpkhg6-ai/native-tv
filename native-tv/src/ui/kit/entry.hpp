@@ -62,6 +62,12 @@ struct Hint {
 };
 // Key caps and labels in a row from `origin`.
 void hintBar(Paint paint, Rect origin, const std::vector<Hint> &hints, Enter enter = {});
+// The same keys in a capsule at the foot of a floating theme's page, where the tabs' own is otherwise.
+// A pointer can press its Back and OK there ("back" and "ok"), or with an `id` the whole of it.
+void hintCapsule(Paint paint, const std::vector<Hint> &hints, float alpha, const std::string &id = "");
+// A line of news in a capsule at the top of a floating theme's page: a toast, or, with `spinnerMs` (the
+// frame's clock), something that is on its way.
+void noticeCapsule(Paint paint, const std::string &line, float amount, double spinnerMs = -1);
 
 } // namespace kit
 } // namespace nativetv

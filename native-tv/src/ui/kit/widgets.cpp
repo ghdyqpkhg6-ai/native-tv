@@ -80,10 +80,13 @@ void focusRing(Scene &scene, Rect area, float rounding, float amount) {
     overlay.ring = {0, elevation::focusRingWidth, faded(elevation::focusRingColor, amount)};
 }
 // Focus ring and shadow of the shape added last; both fade with focus and vanish at 0.
-void applyFocus(Scene &scene, Node &node, Rect area, float rounding, const focus::Look &look) {
+void applyFocus(Scene &scene, Node &node, Rect area, float rounding, const focus::Look &look,
+                bool framed = true) {
     if (look.ringAlpha <= 0)
         return;
     node.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
+    if (!framed)
+        return;
     if (look::ringGap > 0)
         focusRing(scene, area, rounding, look.ringAlpha);
     else if (!look::liftFocus)
@@ -141,7 +144,7 @@ void text(Paint paint, Rect box, const std::string &value, const TypeStyle &styl
 // `soft` is for the bar, over open sky: wider and fainter, so it does not show as a smudge there.
 void textShade(Paint paint, Rect box, const std::string &value, const TypeStyle &style, float alpha,
                Node::Align align = Node::Align::Left, bool soft = false) {
-    if (!look::undimmed || value.empty() || alpha <= .002f)
+    if (!look::undimmed || look::floating || value.empty() || alpha <= .002f)
         return;
     const float width = std::min(box.w, paint.glyphs.measure(value, style));
     const float x = align == Node::Align::Center  ? box.x + (box.w - width) / 2
@@ -235,7 +238,7 @@ void LegacyGlyphs::icon(Scene &scene, Rect box, const std::string &name, Color t
 std::vector<Rect> tabRects(const Glyphs &glyphs, const std::vector<std::string> &tabs) {
     std::vector<float> widths;
     for (const auto &tab : tabs)
-        widths.push_back(glyphs.measure(tab, type::nav));
+        widths.push_back(glyphs.measure(tab, look::floating ? type::labelL : type::nav));
     return geometry::tabRects(widths);
 }
 void tabPill(Paint paint, float left, float right, float alphaFactor, bool barFocused) {
@@ -315,6 +318,96 @@ void compactBar(Paint paint, const TopBar &bar, float alpha) {
     avatar.avatar = true;
     avatar.focus = bar.avatarFocus;
     roundButton(paint, avatar);
+}
+void edgeShades(Paint paint, float top, float foot) {
+    const Rect screen = {0, 0, canvas::width, canvas::height};
+    if (top > .002f)
+        paint.scene.shape(screen, clear).gradient =
+            gradient(180, {{faded(color::ink, .46f * top), 0}, {faded(color::ink, .2f * top), .16f},
+                           {faded(color::ink, 0), .34f}});
+    if (foot > .002f)
+        paint.scene.shape(screen, clear).gradient =
+            gradient(0, {{faded(color::ink, .74f * foot), 0}, {faded(color::ink, .5f * foot), .2f},
+                         {faded(color::ink, .18f * foot), .36f}, {faded(color::ink, 0), .52f}});
+}
+void moreMark(Paint paint, bool left, float centreY, float amount) {
+    if (amount <= .002f)
+        return;
+    const float size = space::x48, margin = canvas::safeX / 2;
+    const float x = (left ? margin : canvas::width - margin) - size / 2;
+    paint.glyphs.icon(paint.scene, {x, centreY - size / 2, size, size}, left ? "chevronleft" : "chevron",
+                      faded(color::onSurface, .8f * focus::clamp01(amount)));
+}
+void focusFrame(Paint paint, Rect item, float rounding, float amount) {
+    if (amount > .002f)
+        focusRing(paint.scene, item, rounding, focus::clamp01(amount));
+}
+namespace {
+// The tabs in their capsule. The pill is quiet glass under the page on show and turns light while focus is in
+// the capsule; a letter takes the pill's ink exactly where the pill lies under it.
+void tabCapsule(Paint paint, const FloatingBar &bar) {
+    if (bar.tabs.size() < 2 || bar.capsule <= .002f)
+        return;
+    Scene &scene = paint.scene;
+    Group group(scene, {bar.capsule, 0});
+    const std::vector<Rect> tabs = tabRects(paint.glyphs, bar.tabs);
+    const Rect box = geometry::capsule(tabs);
+    Node &glass = scene.shape(box, faded(color::surface1, .86f), box.h / 2);
+    glass.ring = {1, 0, alpha::glass};
+    glass.shadow = {0, elevation::raised.dy, elevation::raised.blur, 0, {0, 0, 0, .34f}};
+    const float focused = focus::clamp01(bar.tabFocus);
+    const auto words = [&](const Color &ink) {
+        for (size_t i = 0; i < tabs.size(); ++i)
+            text(paint, {tabs[i].x, tabs[i].y + (tabs[i].h - type::labelL.line) / 2, tabs[i].w, type::labelL.line},
+                 bar.tabs[i], type::labelL, ink, Node::Align::Center);
+    };
+    words(color::onSurface2);
+    if (bar.pillRight - bar.pillLeft >= 1) {
+        // The pill covers the quiet words, and the same words in its own ink show inside it.
+        const Rect pill = geometry::pill(bar.pillLeft, bar.pillRight);
+        scene.shape(pill, focus::mix(color::pillRest, color::focusFill, focused), pill.h / 2);
+        scene.pushClip(pill);
+        words(focus::mix(color::onSurface, color::onFocus, focused));
+        scene.popClip();
+    }
+    for (size_t i = 0; i < tabs.size(); ++i)
+        hit(scene, tabs[i], "nav:tab:" + std::to_string(i));
+}
+} // namespace
+void floatingBar(Paint paint, const FloatingBar &bar) {
+    Scene &scene = paint.scene;
+    RoundButton button;
+    button.fill = faded(color::surface1, .74f);
+    int at = 0;
+    auto place = [&](const char *id, const char *icon, float amount) {
+        button.rest = geometry::headButton(at++);
+        button.id = id;
+        button.icon = icon;
+        button.focus = amount;
+        roundButton(paint, button);
+    };
+    place("nav:settings", "settings", bar.settingsFocus);
+    if (!bar.avatarInitial.empty()) {
+        button.text = bar.avatarInitial;
+        place("nav:avatar", "", bar.avatarFocus);
+        button.text.clear();
+    }
+    if (bar.search)
+        place("tool:2", "search", bar.searchFocus);
+    if (bar.head > .002f) {
+        Group group(scene, {bar.head, 0});
+        const float large = focus::clamp01(bar.large), small = 1 - large;
+        if (large > .002f) {
+            text(paint, geometry::clockLarge(), bar.clock, type::clockLarge, faded(color::onSurface, large));
+            text(paint, geometry::date(), bar.date, type::bodyL, faded(color::onSurface, .92f * large));
+        }
+        if (small > .002f) {
+            text(paint, geometry::headTitle(), bar.title, type::headline, faded(color::onSurface, small));
+            text(paint, geometry::headClock(at), bar.clock, type::clock, faded(color::onSurface, small),
+                 Node::Align::Right);
+        }
+    }
+    tabCapsule(paint, bar);
 }
 void dockCapsule(Paint paint, const Enter &enter) {
     if (invisible(enter))
@@ -452,8 +545,10 @@ void heroWall(Paint paint, const Hero &hero) {
         Node &left = scene.shape(screen, clear);
         left.gradient = gradient(90, {{faded(shade, .60f * full), 0}, {faded(shade, 0), .58f}});
         Node &top = scene.shape(screen, clear);
-        // Strong enough that the search and settings buttons keep 3:1 over bright art.
-        top.gradient = gradient(180, {{faded(shade, focus::mix(look::undimmed ? .26f : .56f, .72f, full)), 0}, {faded(shade, 0), .26f}});
+        // Strong enough that the search and settings buttons keep 3:1 over bright art. A floating theme has
+        // its own (edgeShades).
+        if (!look::floating)
+            top.gradient = gradient(180, {{faded(shade, focus::mix(look::undimmed ? .26f : .56f, .72f, full)), 0}, {faded(shade, 0), .26f}});
         scene.popOpacity();
     }
     // Rises with the rows so cards stay legible once the hero has scrolled away.
@@ -591,7 +686,7 @@ void card(Paint paint, const PosterCard &poster) {
                                : focus::mix(color::surface1, color::surface3,
                                             focus::clamp01(poster.focus)),
                            radius::md),
-               poster.rest, radius::md, look);
+               poster.rest, radius::md, look, poster.framed);
     if (art && !poster.image.empty())
         scene.picture(poster.rest, 0, radius::md).value = poster.image;
     sheen(scene, poster.rest, radius::md, poster.focus);
@@ -631,7 +726,7 @@ void appCircle(Paint paint, const AppCircle &circle) {
     // The ring and the shadow belong to the circle, not to its fill, which is hidden once an
     // opaque picture covers it (Node::backing).
     if (look.ringAlpha > 0)
-        applyFocus(scene, scene.shape(circle.rest, clear, rounding), circle.rest, rounding, look);
+        applyFocus(scene, scene.shape(circle.rest, clear, rounding), circle.rest, rounding, look, circle.framed);
     // The fill and the picture share one anti-aliased edge, so a fill in the app's colour shows
     // through the picture's rim as a light outline (LG gives Netflix, YouTube and Alexa white).
     // Under a picture the fill stops short of the edge, which then comes from the picture alone.
@@ -672,8 +767,12 @@ void appCircle(Paint paint, const AppCircle &circle) {
         const Rect line = {cx - width / 2, circle.rest.y + nameTop + rise, width, type::labelM.line};
         if (look::undimmed && circle.named)
             ink = color::onSurface;
+        if (look::floating) // edgeShades() lies under every name
+            ink = faded(color::onSurface, circle.named ? focus::mix(.86f, 1, amount) : amount);
         textShade(paint, line, circle.name, type::labelM, circle.named ? 1 : amount, Node::Align::Center);
-        text(paint, line, circle.name, type::labelM, ink, Node::Align::Center);
+        // A name a little too long for its place is set a size smaller before it is cut.
+        const bool tight = look::floating && paint.glyphs.measure(circle.name, type::labelM) > width;
+        text(paint, line, circle.name, tight ? type::labelS : type::labelM, ink, Node::Align::Center);
     }
     hit(scene, look.rect, circle.id);
 }
@@ -692,7 +791,8 @@ void inputTile(Paint paint, const InputTile &tile) {
     restOutline(base);
     if (look.ringAlpha > 0)
         base.shadow = {0, look.shadowDy, look.shadowBlur, 0, {0, 0, 0, look.shadowAlpha}};
-    focusRing(scene, tile.rest, radius::md, look.ringAlpha);
+    if (tile.framed)
+        focusRing(scene, tile.rest, radius::md, look.ringAlpha);
     Rect box = tile.rest;
     paint.glyphs.icon(scene, {box.x + 20, box.y + 18, 34, 34}, tile.icon, color::onSurface);
     float bottom = box.y + box.h - 18;
@@ -713,7 +813,8 @@ void infoCard(Paint paint, const InfoCard &card) {
     Group group(scene, card.enter, nullptr);
     const float amount = focus::clamp01(card.focus);
     scene.shape(card.rest, focus::mix(color::surface1, color::surface3, amount), radius::lg);
-    focusRing(scene, card.rest, radius::lg, amount);
+    if (card.framed)
+        focusRing(scene, card.rest, radius::lg, amount);
     const float left = card.rest.x + 28, inner = card.rest.w - 56;
     text(paint, {left, card.rest.y + 20, inner, type::labelM.line}, card.title, type::labelM,
          color::onSurface2);
@@ -744,6 +845,12 @@ void pageHead(Paint paint, const PageHead &head) {
     if (invisible(head.enter))
         return;
     Group group(paint.scene, head.enter);
+    if (look::floating) {
+        text(paint, geometry::headTitle(), head.title, type::headline, color::onSurface);
+        text(paint, {canvas::width - canvas::safeX - 200, geometry::headClock(1).y, 200, type::clock.line}, head.clock,
+             type::clock, color::onSurface, Node::Align::Right);
+        return;
+    }
     float width = canvas::width - 2 * canvas::safeX;
     text(paint, geometry::pageTitle(width), head.title, type::headline, color::onSurface);
     text(paint, geometry::pageSubtitle(width), head.subtitle, type::body, color::onSurface2);
@@ -937,6 +1044,217 @@ void settingsRow(Paint paint, const SettingsRow &item) {
     hit(scene, look.rect, item.id);
 }
 
+// ---- Grouped lists ----
+
+namespace {
+struct RowInk {
+    Color strong, quiet;
+    float inverted; // 1 on the light pill
+};
+// `chosen`: how much of the row the light pill covers while the list has the focus, 0..1.
+void groupedRow(Paint paint, const SettingsRow &row, const RowInk &ink, double nowMs, float chosen) {
+    Scene &scene = paint.scene;
+    const Rect &box = row.rest;
+    const float middle = box.y + box.h / 2, icon = 30, arrow = 28;
+    float left = box.x + layout::groupPadX, right = box.x + box.w - layout::groupPadX;
+    if (!row.icon.empty()) {
+        paint.glyphs.icon(scene, {left, middle - icon / 2, icon, icon}, row.icon, ink.strong);
+        left += icon + space::x24;
+    }
+    if (row.toggle) {
+        toggle(paint, {right - layout::toggleW, middle - layout::toggleH / 2, layout::toggleW, layout::toggleH}, row.on,
+               ink.inverted);
+        right -= layout::toggleW + space::x24;
+    }
+    if (row.waiting) {
+        spinner(paint, {right - arrow, middle - arrow / 2, arrow, arrow}, nowMs, ink.quiet);
+        right -= arrow + space::x24;
+    }
+    if (row.mark > .002f)
+        paint.glyphs.icon(scene, {right - icon, middle - icon / 2, icon, icon}, "check", faded(ink.strong, row.mark));
+    if (row.mark >= 0)
+        right -= icon + space::x16;
+    if (row.go) {
+        paint.glyphs.icon(scene, {right - arrow + 8, middle - arrow / 2, arrow, arrow}, "chevron", ink.quiet);
+        right -= arrow;
+    }
+    const float title = std::min(paint.glyphs.measure(row.title, type::settingRow) + 2, right - left);
+    text(paint, {left, middle - type::settingRow.line / 2, title, type::settingRow.line}, row.title, type::settingRow,
+         ink.strong);
+    if (row.value.empty() || row.waiting)
+        return;
+    // A row whose value steps shows the ways it can go as the pill comes to it; the value makes room for them.
+    const float steps = row.stepper ? focus::clamp01(2 * chosen - 1) : 0;
+    if (steps > .002f)
+        paint.glyphs.icon(scene, {right - arrow + 8, middle - arrow / 2, arrow, arrow}, "chevron",
+                          faded(ink.strong, steps));
+    right -= arrow * steps;
+    const float room = right - left - title - space::x32;
+    const float value = std::min(paint.glyphs.measure(row.value, type::labelL) + 2, room);
+    if (value <= 0)
+        return;
+    text(paint, {right - value, middle - type::labelL.line / 2, value, type::labelL.line}, row.value, type::labelL,
+         focus::mix(ink.quiet, ink.strong, steps), Node::Align::Right);
+    if (steps > .002f)
+        paint.glyphs.icon(scene, {right - value - arrow - 4, middle - arrow / 2, arrow, arrow}, "chevronleft",
+                          faded(ink.strong, steps));
+}
+} // namespace
+void groupedList(Paint paint, const GroupedList &list) {
+    if (invisible(list.enter) || list.rows.empty())
+        return;
+    Scene &scene = paint.scene;
+    Group group(scene, list.enter);
+    const Rect &view = list.viewport;
+    const float focused = focus::clamp01(list.focus);
+    const auto shown = [&](const SettingsRow &row) {
+        const float over = std::max(view.y - row.rest.y, row.rest.y + row.rest.h - view.y - view.h);
+        return row.enter.alpha * (1 - focus::clamp01(over / (row.rest.h * .7f)));
+    };
+    if (list.cards)
+        for (size_t i = 0; i < list.rows.size(); ++i) {
+            if (list.rows[i].heading)
+                continue;
+            size_t last = i;
+            while (last + 1 < list.rows.size() && !list.rows[last + 1].heading)
+                ++last;
+            // Cut short at the edge of the view, a card keeps its round corners.
+            const Rect &top = list.rows[i].rest, &foot = list.rows[last].rest;
+            const float y = std::max(top.y - layout::groupPad, view.y);
+            const float bottom = std::min(foot.y + foot.h + layout::groupPad, view.y + view.h);
+            if (bottom - y > 4)
+                scene.shape({top.x - layout::groupPad, y, top.w + 2 * layout::groupPad, bottom - y},
+                            faded(color::surface1, .82f), std::min(radius::xl, (bottom - y) / 2));
+            i = last;
+        }
+    scene.pushLocalClip(view);
+    const bool pill = list.pill.w > 0 && (focused > .002f || list.keepsPill);
+    const RowInk rest = {color::onSurface, color::onSurface2, 0};
+    const auto covered = [&](const SettingsRow &row) {
+        const float over = std::min(row.rest.y + row.rest.h, list.pill.y + list.pill.h) - std::max(row.rest.y, list.pill.y);
+        return pill ? focused * focus::clamp01(over / row.rest.h) : 0;
+    };
+    for (size_t i = 0; i < list.rows.size(); ++i) {
+        const SettingsRow &row = list.rows[i];
+        const float alphaNow = shown(row);
+        if (alphaNow <= .002f)
+            continue;
+        scene.pushOpacity(alphaNow);
+        if (row.heading) {
+            text(paint, {row.rest.x + layout::groupPadX, row.rest.y + row.rest.h - type::labelM.line - 6, row.rest.w,
+                         type::labelM.line},
+                 row.title, type::labelM, color::onSurface2);
+            scene.popOpacity();
+            continue;
+        }
+        if (row.level >= 0) {
+            scene.shape(row.rest, faded(white, .06f), radius::lg);
+            scene.pushLocalClip({row.rest.x, row.rest.y, row.rest.w * focus::clamp01(row.level), row.rest.h});
+            scene.shape(row.rest, faded(white, .16f), radius::lg);
+            scene.popClip();
+        } else if (i + 1 < list.rows.size() && !list.rows[i + 1].heading && list.rows[i + 1].level < 0) {
+            const float line = row.rest.y + row.rest.h;
+            const float away = std::max(list.pill.y - line, line - list.pill.y - list.pill.h);
+            const float clearOf = pill ? focus::clamp01(away / space::x12) : 1;
+            scene.shape({row.rest.x + layout::groupPadX, line - .5f, row.rest.w - 2 * layout::groupPadX, 1},
+                        faded(alpha::glass, clearOf));
+        }
+        groupedRow(paint, row, rest, list.nowMs, covered(row));
+        hit(scene, row.rest, row.id);
+        scene.popOpacity();
+    }
+    if (pill) {
+        const Color light = list.keepsPill ? focus::mix(color::pillRest, color::focusFill, focused) : color::focusFill;
+        const float turned = list.keepsPill ? focused : 1;
+        const RowInk ink = {focus::mix(color::onSurface, color::onFocus, turned),
+                            focus::mix(color::onSurface2, onFocusAt(.62f), turned), turned};
+        scene.pushOpacity(list.keepsPill ? 1 : focused);
+        const auto fill = [&](float from, float to, float width, const Color &colour) {
+            if (to - from < .5f)
+                return;
+            scene.pushLocalClip({list.pill.x, from, width, to - from});
+            scene.shape(list.pill, colour, radius::lg);
+            scene.popClip();
+        };
+        const float end = list.pill.y + list.pill.h;
+        float done = list.pill.y; // the pill is filled down to here
+        for (const SettingsRow &row : list.rows) {
+            const float from = std::max(row.rest.y, list.pill.y), to = std::min(row.rest.y + row.rest.h, end);
+            if (row.heading || to - from < .5f)
+                continue;
+            if (row.level < 0) {
+                fill(done, to, list.pill.w, light);
+                scene.pushLocalClip({list.pill.x, from, list.pill.w, to - from});
+                scene.pushOpacity(row.enter.alpha);
+                groupedRow(paint, row, ink, list.nowMs, covered(row));
+                scene.popOpacity();
+                scene.popClip();
+            } else {
+                // On a bar the pill is the bar: light up to its level, grey from there on.
+                const float width = list.pill.w * focus::clamp01(row.level);
+                fill(done, from, list.pill.w, light);
+                fill(from, to, list.pill.w, color::pillRest);
+                scene.pushLocalClip({list.pill.x + width, from, list.pill.w - width, to - from});
+                groupedRow(paint, row, rest, list.nowMs, 0);
+                scene.popClip();
+                fill(from, to, width, light);
+                scene.pushLocalClip({list.pill.x, from, width, to - from});
+                groupedRow(paint, row, ink, list.nowMs, 0);
+                scene.popClip();
+            }
+            done = to;
+        }
+        fill(done, end, list.pill.w, light);
+        scene.popOpacity();
+    }
+    scene.popClip();
+}
+std::vector<Rect> segmentBoxes(const Glyphs &glyphs, const std::vector<std::string> &labels, float x, float y,
+                               float width) {
+    // The words' padding gives way where they would not fit.
+    std::vector<float> words;
+    float total = 0;
+    for (const std::string &label : labels) {
+        words.push_back(glyphs.measure(label, type::labelL));
+        total += words.back();
+    }
+    const float room = (width - 2 * layout::capsulePad - total) / (2 * static_cast<float>(std::max<size_t>(1, labels.size())));
+    const float pad = std::max(space::x8, std::min(layout::groupPadX, room));
+    std::vector<Rect> boxes;
+    x += layout::capsulePad;
+    for (float word : words) {
+        boxes.push_back({x, y + layout::capsulePad, word + 2 * pad, layout::capsuleH - 2 * layout::capsulePad});
+        x += word + 2 * pad;
+    }
+    return boxes;
+}
+void segments(Paint paint, const Segments &item) {
+    if (item.boxes.empty() || invisible(item.enter))
+        return;
+    Scene &scene = paint.scene;
+    Group group(scene, item.enter);
+    const Rect &first = item.boxes.front(), &last = item.boxes.back();
+    scene.shape({first.x - layout::capsulePad, first.y - layout::capsulePad,
+                 last.x + last.w - first.x + 2 * layout::capsulePad, first.h + 2 * layout::capsulePad},
+                faded(color::surface1, .82f), first.h / 2 + layout::capsulePad);
+    const auto words = [&](const Color &ink) {
+        for (size_t i = 0; i < item.boxes.size(); ++i)
+            text(paint, {item.boxes[i].x, item.boxes[i].y + (first.h - type::labelL.line) / 2, item.boxes[i].w, type::labelL.line},
+                 item.labels[i], type::labelL, ink, Node::Align::Center);
+    };
+    words(color::onSurface2);
+    const Rect pill = {item.pillLeft, first.y, item.pillRight - item.pillLeft, first.h};
+    if (pill.w >= 1) {
+        const float focused = focus::clamp01(item.focus);
+        scene.shape(pill, focus::mix(color::pillRest, color::focusFill, focused), pill.h / 2);
+        scene.pushLocalClip(pill);
+        words(focus::mix(color::onSurface, color::onFocus, focused));
+        scene.popClip();
+    }
+    for (size_t i = 0; i < item.boxes.size(); ++i)
+        hit(scene, item.boxes[i], item.hitPrefix + std::to_string(i));
+}
+
 float pillChip(Paint paint, float x, float y, const std::string &label, bool dot,
                float alphaFactor) {
     float width = paint.glyphs.measure(label, type::labelM) + 36 + (dot ? 18 : 0);
@@ -958,13 +1276,17 @@ void detailPanel(Paint paint, const DetailPanel &panel) {
     Scene &scene = paint.scene;
     Group group(scene, panel.enter);
     Rect box = geometry::detailPanel();
-    restOutline(scene.shape(box, color::surface1, radius::xl));
+    restOutline(scene.shape(box, look::grouped ? faded(color::surface1, .82f) : color::surface1, radius::xl));
 
     float left = box.x + layout::panelPadX, inner = box.w - 2 * layout::panelPadX;
     Rect well = {left, box.y + layout::panelPadY, layout::panelWell, layout::panelWell};
-    scene.shape(well, alpha::accentDim, layout::panelWell / 2);
-    paint.glyphs.icon(scene, centreOf(well, 38), panel.icon, color::accent);
     float titleY = well.y + well.h + 24;
+    if (look::grouped)
+        titleY = well.y; // the row in focus says which it is, so the words go first
+    else {
+        scene.shape(well, alpha::accentDim, layout::panelWell / 2);
+        paint.glyphs.icon(scene, centreOf(well, 38), panel.icon, color::accent);
+    }
     text(paint, {left, titleY, inner, type::headline.line}, panel.title, type::headline,
          color::onSurface);
     int bodyLines = std::max(1, panel.bodyLines);

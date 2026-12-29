@@ -2,6 +2,7 @@
 #include "ui/controller_helpers.hpp"
 #include "ui/kit/ambience.hpp"
 #include "ui/kit/components.hpp"
+#include "ui/kit/entry.hpp"
 #include "ui/kit/tuning.hpp"
 #include "ui/home_layout.hpp"
 #include "ui/splash.hpp"
@@ -20,6 +21,14 @@ std::string wallpaperBackdrop(const std::string &asset) {
         backdrop.replace(at, 4, "-blur");
     return backdrop;
 }
+std::string wallpaperSoft(const std::string &asset) {
+    // Gallery ids are "g" and digits, with an optional "-fit", before "@<revision>".
+    if (asset.compare(0, 11, "wallpaper:g") != 0)
+        return "";
+    const size_t end = std::min(asset.size(), asset.find_first_of("-@", 11));
+    const size_t revision = asset.find('@');
+    return asset.substr(0, end) + "-blur" + (revision == std::string::npos ? "" : asset.substr(revision));
+}
 Rect wallpaperFitRect(const WallpaperLook &look) {
     const float w = look.fitW > 0 ? look.fitW : kit::canvas::width;
     const float h = look.fitH > 0 ? look.fitH : kit::canvas::height;
@@ -32,12 +41,15 @@ bool wallpaperFitCovers(const WallpaperLook &look) {
 }
 namespace {
 constexpr uint32_t kCapsCoverMs = 2500;
+// A full-screen wallpaper's texels: the canvas and the margin its drift moves in (kit::wallpaperDrift), so a
+// drifting picture stays as sharp as a still one.
+constexpr int kWallpaperWidth = 2016, kWallpaperHeight = 1134;
 // The size resolvePictures asks a wallpaper layer's picture at, so that waiting for it here and
-// drawing it there share one decode. Fork: a full-screen wallpaper at the canvas's own size; at
+// drawing it there share one decode. Fork: a full-screen wallpaper at the size it is drawn at; at
 // 1600x900, like other wide pictures, it was stretched by a fifth and lost its fine detail.
 bool wallpaperLoaded(Pictures &pictures, const std::string &asset, const WallpaperLook &look,
                      uint32_t now) {
-    int width = static_cast<int>(kit::canvas::width), height = static_cast<int>(kit::canvas::height);
+    int width = kWallpaperWidth, height = kWallpaperHeight;
     if (look.mode == "fit" || look.mode == "blur") {
         const Rect fit = wallpaperFitRect(look);
         if (fit.w < 1800) {
@@ -207,6 +219,7 @@ void Application::active(bool value) {
             syncWallpaper();
             refresh();
         }
+        homeOpenEnd(); // back from the app it opened
     } else {
         clearPicture();
         // Fork: the screen saver ends when the app leaves the front (Home or another app on the
@@ -247,6 +260,15 @@ bool Application::update(uint32_t now) {
     if (state_.screen != Screen::Setup)
         homeBeat(nullptr);
     homeVideoTick();
+    homeOpenTick();
+    if (kit::look::soft && pictures_) {
+        const std::string soft = wallpaperSoft(state_.home.wallpaperShown);
+        const bool ready = !soft.empty() && pictures_->view(soft, 480, 270, ImageFit::Cover, now_).texture != 0;
+        if (ready != state_.home.softReady) {
+            state_.home.softReady = ready;
+            dirty_ = true;
+        }
+    }
     if (screen_)
         screenBusy = screen_->update(*this);
     // The wallpaper is shown once its picture has arrived.
@@ -336,6 +358,8 @@ void Application::playPageEnter() {
     motion_.play("pagein", Tween(1, 0, full ? 340 : 240, kit::easing(kit::motion::ease::out)));
 }
 void Application::drawPageEnter(kit::Paint &paint) {
+    if (kit::look::soft)
+        return; // the page itself fades in over the softened wallpaper (buildFrame)
     float hidden = static_cast<float>(motion_.value("pagein"));
     if (hidden > .002f)
         paint.scene.shape({0, 0, kit::canvas::width, kit::canvas::height},
@@ -487,16 +511,16 @@ void Application::resolvePictures() {
         const bool wallpaper = node.value.compare(0, 10, "wallpaper:") == 0;
         // A wallpaper's blurred sides are small on purpose: the GPU stretches them for nothing.
         const bool backdrop = wallpaper && node.value.find("-blur") != std::string::npos;
-        // Fork: a full-screen wallpaper at the canvas's own size, as wallpaperLoaded asks for it.
+        // Fork: a full-screen wallpaper at the size wallpaperLoaded asks for it.
         const bool screenWallpaper = wallpaper && wide && !backdrop;
         // Fork: an app's icon at the largest focus scale of the layout on show (home_layout.hpp).
         const float headroom = appIcon(node.value) ? home::iconHeadroom() : 1.1f;
         int width = backdrop ? 480
-                    : screenWallpaper ? static_cast<int>(kit::canvas::width)
+                    : screenWallpaper ? kWallpaperWidth
                     : wide ? 1600
                            : pictureTexels(node.rect.w, headroom),
             height = backdrop ? 270
-                     : screenWallpaper ? static_cast<int>(kit::canvas::height)
+                     : screenWallpaper ? kWallpaperHeight
                      : wide ? 900
                             : pictureTexels(node.rect.h, headroom);
         ImageView view = pictures_->view(node.value, width, height,
@@ -620,33 +644,71 @@ void Application::buildFrame() {
     if (screen_) {
         scene.background = kit::color::ink;
         const bool ownWall = screen_->paintsWall();
-        if (!ownWall) {
+        const float hidden = static_cast<float>(motion_.value("pagein"));
+        if (!ownWall && kit::look::soft) {
+            drawBackdrop(paint, frame);
+            // Home's own items leave in the first half of the page's entrance.
+            if (cameFrom_ == "home" && hidden > .5f) {
+                scene.pushOpacity(2 * hidden - 1);
+                const size_t hits = scene.hits.size();
+                drawHomeContent(paint, frame);
+                scene.hits.resize(hits);
+                scene.popOpacity();
+            }
+            kit::edgeShades(paint, .5f, .5f);
+        } else if (!ownWall) {
             kit::ambientWall(paint, 1, state_.home.art.wallTint);
             kit::aurora(paint, now_ / 1000.0, .8f, state_.home.art.wallTint);
         }
         // The page rises the last few pixels as it comes in from the ink (playPageEnter).
-        const float rise = ownWall ? 0 : 22 * static_cast<float>(motion_.value("pagein"));
+        const float rise = ownWall ? 0 : (kit::look::soft ? kit::layout::rise : 22) * hidden;
+        const bool fades = !ownWall && kit::look::soft && hidden > .002f;
+        if (fades)
+            scene.pushOpacity(1 - hidden);
         if (rise > .05f)
             scene.pushTransform(Transform::translate(0, rise));
         screen_->build(*this, paint);
         if (rise > .05f)
             scene.popTransform();
-        if (screen_->hasBar())
+        if (fades)
+            scene.popOpacity();
+        if (pageBar())
             drawTopBar(paint, frame, screen_->barTab());
         if (!ownWall)
             drawPageEnter(paint);
-    } else if (state_.screen == Screen::Home) {
-        drawHome(paint, frame);
-        drawPageEnter(paint);
+    } else if (state_.screen == Screen::Home || (isRecents() && kit::look::soft)) {
+        // In a soft theme Home's items fade under the recent apps and as Home comes back from a page.
+        const float hidden = !kit::look::soft ? 0
+                             : isRecents()    ? static_cast<float>(motion_.value("rec"))
+                                              : static_cast<float>(motion_.value("pagein"));
+        if (hidden > .002f) {
+            scene.background = kit::color::ink;
+            drawBackdrop(paint, frame);
+            scene.pushOpacity(1 - hidden);
+            scene.pushTransform(Transform::translate(0, isRecents() ? 0 : kit::layout::rise * hidden));
+            drawHomeContent(paint, frame);
+            scene.popTransform();
+            scene.popOpacity();
+        } else
+            drawHome(paint, frame);
+        if (isRecents())
+            drawRecents(paint, frame);
+        else
+            drawPageEnter(paint);
     } else if (isRecents()) {
         drawHome(paint, frame);
         drawRecents(paint, frame);
     } else if (state_.screen == Screen::Kit)
         kit::gallery(scene, state_.kitComponent);
-    else
+    else if (state_.screen == Screen::Qr && kit::look::floating) {
+        drawBackdrop(paint, frame);
+        drawPhoneCode(paint, frame);
+    } else
         drawMenu(scene, state_);
     float toast = static_cast<float>(motion_.value("toast"));
-    if (!state_.toast.empty() && toast > .002f) {
+    if (kit::look::floating) {
+        kit::noticeCapsule(paint, state_.toast, toast);
+    } else if (!state_.toast.empty() && toast > .002f) {
         scene.pushOpacity(toast);
         scene.pushTransform(Transform::translate(0, 16 * (1 - toast)));
         scene.shape({350, 940, 1220, 100}, kit::color::surface3, 20);
@@ -736,6 +798,7 @@ Json Application::snapshot() const {
         value.set("arranging", Json::flag(home.arranging));
         value.set("editing", Json::flag(home.editing));
         value.set("appMenu", Json::flag(home.appMenu));
+        value.set("opening", Json::flag(home.opening.on));
         value.set("appMenuItem", Json::text(home.appMenu && home.appMenuItem < home.appMenuItems.size()
                                                 ? home.appMenuItems[home.appMenuItem]
                                                 : ""));

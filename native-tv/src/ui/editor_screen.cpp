@@ -294,8 +294,11 @@ class EditorScreen final : public ScreenView {
             drawResults(host, paint);
         scene.popTransform();
         scene.popOpacity();
-        kit::keyHint(paint, kit::canvas::safeX, 1002, "Back", msg("tv.editor.return", "Return"),
-                     "editor:back");
+        if (kit::look::floating)
+            kit::hintCapsule(paint, {{"Back", msg("tv.editor.return", "Return")}}, 1, "editor:back");
+        else
+            kit::keyHint(paint, kit::canvas::safeX, 1002, "Back", msg("tv.editor.return", "Return"),
+                         "editor:back");
     }
     Json snapshot() const override {
         if (details_) {

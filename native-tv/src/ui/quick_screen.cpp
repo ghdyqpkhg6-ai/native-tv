@@ -40,6 +40,14 @@ constexpr kit::SpringTuning kSlide = {420, 1};
 constexpr const char *kStats = "quick:stats", *kNow = "quick:now";
 constexpr const char *kStatsMemory = "quick.stats", *kNowMemory = "quick.now";
 
+// In a theme with look::grouped the panel is a card that floats clear of the screen's edges.
+constexpr float kCardW = 640, kCardMargin = 40, kCardTravel = 72;
+constexpr Rect kCard = {kit::canvas::width - kCardMargin - kCardW, kCardMargin, kCardW,
+                        kit::canvas::height - 2 * kCardMargin};
+constexpr float kCardViewTop = 150, kCardFoot = 68; // the first row's edge, and the room under the last for the hint
+// The most of the list the card shows.
+constexpr float kCardView = kCard.y + kCard.h - kCardFoot - kCardViewTop;
+
 enum class Level { Main, Picture, Sound, Input, Sleep, Layout, Rows };
 const char *levelName(Level level) {
     switch (level) {
@@ -376,6 +384,10 @@ class QuickScreen final : public ScreenView {
         float slide = static_cast<float>(motion.value("quick:x"));
         float open = kit::focus::clamp01(1 - slide / kPanelW);
         syncShown(host);
+        if (kit::look::grouped) {
+            buildCard(host, paint, open);
+            return;
+        }
         if (host.cameFrom() == "home" && !host.view().home.tabs.empty())
             drawHome(paint, Frame{host.view(), motion, host.nowMs()});
         else
@@ -842,6 +854,89 @@ class QuickScreen final : public ScreenView {
         return "";
     }
 
+    // The floating card of a grouped theme.
+    void buildCard(ScreenHost &host, kit::Paint paint, float open) {
+        const Motion &motion = host.motion();
+        Scene &scene = paint.scene;
+        const Frame frame = {host.view(), motion, host.nowMs()};
+        if (host.cameFrom() == "home")
+            drawHome(paint, frame);
+        else
+            drawBackdrop(paint, frame);
+        kit::veil(paint, .44f * open);
+        scene.hits.push_back({{0, 0, kCard.x, kit::canvas::height}, "quick:close"});
+        scene.pushOpacity(open);
+        scene.pushTransform(Transform::translate(kCardTravel * (1 - open), 0));
+        // The card is as tall as its rows, and grows or shrinks with them from one list to the next.
+        const float view = static_cast<float>(motion.value("quick:h"));
+        const Rect box = {kCard.x, kCard.y, kCard.w, kCardViewTop + view + kCardFoot - kCard.y};
+        Node &card = scene.shape(box, kit::focus::withAlpha(kit::color::surface1, .96f), kit::radius::xl + layout::groupPad);
+        card.ring = {1, 0, kit::alpha::glass};
+        card.shadow = {0, kit::elevation::raised.dy, kit::elevation::raised.blur, 0, {0, 0, 0, .4f}};
+        scene.hits.push_back({box, "quick:panel"});
+        const float words = kCard.x + 2 * layout::groupPad + layout::groupPadX;
+        const float room = kCard.x + kCard.w - words - 2 * layout::groupPad;
+        paint.glyphs.text(scene, {words, kCard.y + kit::space::x32, room, kit::type::headline.line}, title(),
+                          kit::type::headline, kit::color::onSurface);
+
+        kit::GroupedList list;
+        const float hidden = static_cast<float>(motion.value("quick:e:0"));
+        list.viewport = {kCard.x, kCardViewTop, kCard.w, view};
+        list.enter = {1 - hidden, layout::rise * hidden};
+        list.cards = false;
+        list.nowMs = host.nowMs();
+        const float x = kCard.x + 2 * layout::groupPad, width = kCard.w - 4 * layout::groupPad;
+        const float top = kCardViewTop + layout::groupPad + static_cast<float>(motion.value("quick:sy"));
+        for (size_t i = 0; i < rows_.size(); ++i)
+            list.rows.push_back(cardRow(host, rows_[i], i, {x, top + static_cast<float>(i) * layout::groupRowH, width,
+                                                            layout::groupRowH}));
+        list.pill = {x, top + static_cast<float>(motion.value("quick:fy")), width, layout::groupRowH};
+        kit::groupedList(paint, list);
+        paint.glyphs.text(scene, {words, kCardViewTop + view + kit::space::x12, room, kit::type::labelM.line}, hint(),
+                          kit::type::labelM, readFailed_ ? kit::color::warn : kit::color::onSurface3);
+        scene.popTransform();
+        scene.popOpacity();
+    }
+    kit::SettingsRow cardRow(ScreenHost &host, const Row &row, size_t index, Rect rest) {
+        Motion &motion = host.motion();
+        kit::SettingsRow item;
+        item.rest = rest;
+        item.title = row.title;
+        if (row.kind == Row::Kind::Heading) {
+            item.heading = true;
+            return item;
+        }
+        item.id = "quick:row:" + std::to_string(index);
+        if (level_ == Level::Main)
+            item.icon = row.icon; // the other lists are of one kind, told apart by their words
+        item.enter.alpha = rowDim(row) ? .5f : 1;
+        item.waiting = !loaded_ && readsStats(row.id) && level_ == Level::Main;
+        if (row.kind == Row::Kind::Switch) {
+            item.toggle = true;
+            item.on = static_cast<float>(motion.value("quick:t:" + std::to_string(index)));
+        } else if (row.kind == Row::Kind::Choice) {
+            item.value = trail(host, row);
+            item.mark = rowOn(host, row) ? 1 : 0;
+        } else if (row.kind == Row::Kind::Slider) {
+            const bool isVolume = row.id == "volume";
+            const bool known = isVolume ? volumeKnown() : lightKnown();
+            item.value = isVolume ? volumeText() : known ? std::to_string(static_cast<int>(shownLight_)) : "—";
+            // The bar follows the value with a short glide, so each key repeat moves it a little.
+            const std::string bar = "quick:bar:" + row.id;
+            const double level = !known || (isVolume && shownMuted_) ? 0 : isVolume ? shownVolume_ : shownLight_;
+            motion.tween(bar, clamp(level, 0, 100), 90, easing(kit::motion::ease::out));
+            item.level = item.waiting ? -1 : static_cast<float>(clamp(motion.value(bar), 0, 100) / 100);
+        } else {
+            item.value = trail(host, row);
+            const bool dim = rowDim(row);
+            item.stepper = (level_ == Level::Main && steps(row.id) && loaded_ && !dim) ||
+                           (level_ == Level::Layout &&
+                            (layoutChoice(row.id) != nullptr || row.id == "liveWallpaper" || row.id == "liveMusic"));
+            item.go = row.go && !item.stepper;
+        }
+        return item;
+    }
+
     // ---- Motion ------------------------------------------------------------------------------
 
     void focusMoved(ScreenHost &host, bool jump) {
@@ -853,6 +948,20 @@ class QuickScreen final : public ScreenView {
                 motion.set(id, to);
             else
                 motion.tween(id, to, kit::motion::ms::focus, easing(kit::motion::ease::out));
+        }
+        if (kit::look::grouped) {
+            const float pill = static_cast<float>(focus_) * layout::groupRowH;
+            const float total = static_cast<float>(rows_.size()) * layout::groupRowH + 2 * layout::groupPad;
+            const double view = std::min(total, kCardView);
+            const double scrolled = -clamp(pill + (layout::groupRowH - view) / 2, 0, total - view);
+            const std::pair<const char *, double> targets[] = {{"quick:fy", pill}, {"quick:sy", scrolled}, {"quick:h", view}};
+            for (const auto &target : targets)
+                if (jump && !(target.first == std::string("quick:h") && motion.value("quick:h") > 0))
+                    motion.set(target.first, target.second);
+                else
+                    motion.spring(target.first, target.second, kit::springParams(kit::motion::spring::glide));
+            host.invalidate();
+            return;
         }
         const float visible = std::floor((kViewBottom - kViewTop) / kRowPitch);
         float room = std::max(0.0f, static_cast<float>(rows_.size()) * kRowPitch + 2 * layout::srowGap -
@@ -867,7 +976,8 @@ class QuickScreen final : public ScreenView {
     void playEntrance(ScreenHost &host) {
         Timeline timeline;
         Tween rise(1, 0, kit::motion::ms::base, easing(kit::motion::ease::out));
-        for (size_t i = 0; i < rows_.size() && i < 14; ++i) {
+        const size_t entering = kit::look::grouped ? 1 : 14; // the whole list comes in as one piece
+        for (size_t i = 0; i < rows_.size() && i < entering; ++i) {
             std::string id = "quick:e:" + std::to_string(i);
             host.motion().set(id, 1);
             timeline.add(id, rise.delayedBy(kit::motion::stagger::pageItem * static_cast<double>(i) + 60));

@@ -1,5 +1,7 @@
 #include "ui/application.hpp"
 #include "ui/kit/components.hpp"
+#include "ui/kit/entry.hpp"
+#include "ui/kit/widgets.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -88,6 +90,34 @@ void dashboard(Scene &scene, const ViewState &state) {
     }
 }
 } // namespace
+void drawPhoneCode(kit::Paint paint, const Frame &frame) {
+    const ViewState &state = frame.state;
+    Scene &scene = paint.scene;
+    constexpr float code = 440, margin = 40, side = code + 2 * margin;
+    const float centre = kit::canvas::width / 2;
+    kit::PageHead head;
+    head.title = "Open on a phone";
+    head.clock = homeClockText(state);
+    kit::pageHead(paint, head);
+    const Rect card = {centre - side / 2, 200, side, side};
+    std::string line = "Scan it with the phone's camera", more;
+    if (!state.qr.empty()) {
+        scene.shape(card, {1, 1, 1, 1}, kit::radius::xl);
+        scene.image({card.x + margin, card.y + margin, code, code}, "qr:" + state.qr);
+        more = state.qr.substr(0, state.qr.find('?')); // never the key, which only the code carries
+    } else if (!state.menu.rows.empty()) {
+        const MenuRow &row = state.menu.rows.front();
+        line = row.label;
+        more = row.hint;
+        if (row.label.find("Reading") == 0)
+            kit::spinner(paint, {centre - 28, card.y + side / 2 - 28, 56, 56}, frame.nowMs, kit::color::onSurface2);
+    }
+    paint.glyphs.text(scene, {centre - 700, card.y + side + kit::space::x32, 1400, kit::type::title.line}, line,
+                      kit::type::title, kit::color::onSurface, Node::Align::Center);
+    paint.glyphs.text(scene, {centre - 600, card.y + side + kit::space::x32 + kit::type::title.line + kit::space::x8, 1200, kit::type::body.line * 2},
+                      more, kit::type::body, kit::color::onSurface2, Node::Align::Center, 2);
+    kit::hintCapsule(paint, {{"Back", "Return"}}, 1, "back");
+}
 void drawMenu(Scene &scene, const ViewState &state) {
     const MenuState &menu = state.menu;
     if (state.screen == Screen::Dashboard) {

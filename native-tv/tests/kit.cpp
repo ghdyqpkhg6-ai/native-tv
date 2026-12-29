@@ -122,8 +122,14 @@ void tokens() {
                   grey(kit::color::surface2) && grey(kit::color::surface3) && grey(kit::color::onSurface2) &&
                   grey(kit::color::onSurface3) && grey(kit::color::pillRest) && grey(kit::color::navButton),
               "n-calm is black, grey and white");
+        check(kit::look::floating && kit::look::soft && kit::look::grouped && kit::look::glide && kit::look::columns == 9 &&
+                  near(kit::look::homeTop + kit::look::appH + kit::layout::appNameGap + kit::type::labelM.line, 852, 16) &&
+                  kit::layout::capsuleTop + kit::layout::capsuleH <= kit::canvas::height - 48,
+              "n-calm floats its tabs, with Home's row and its names clear above them and the TV's edge below");
         check(kit::useTheme("n-google-tv") && !kit::look::neutral && !kit::look::undimmed && kit::look::brand,
               "Back on the default theme, the brand colours return");
+        check(!kit::look::floating && !kit::look::soft && !kit::look::grouped && !kit::look::glide && !kit::look::columns,
+              "... and so does the layout of the other themes");
     }
     // Apple TV: a centred glass bar, landscape app tiles and its own radii. What a theme sets does not
     // stick: back on the default, the left-aligned bar, the circles and the radii return.

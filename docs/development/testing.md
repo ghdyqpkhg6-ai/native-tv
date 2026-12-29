@@ -133,7 +133,7 @@ with `--time` and compares each with its PNG, per pixel with a tolerance,
 writing `<name>.actual.png` and `<name>.diff.png` when one fails;
 `golden.py update` rewrites the PNGs after an intended change. The `calm-*` cases
 repeat Home, Apps by kind, Settings, Quick settings, the profiles and the TV theme picker with
-`--theme n-calm`, the `oled-*` cases
+`--theme n-calm`, and draw its Inputs, its tabs in focus, an app opening, the recent apps and the phone code; the `oled-*` cases
 repeat Home, Apps by kind and Settings with `--theme n-oled-care`, and the `apple-*` cases
 repeat Home, the dock risen to the grid, the bar brought in over its pill, the top picks, Apps
 by kind, Settings, Live, Quick settings, Details, the profiles and the TV theme picker with

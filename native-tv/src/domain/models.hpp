@@ -54,6 +54,10 @@ struct Tab {
     std::string key, title;
     Operation operation = Operation::None;
 };
+// The rows of apps by kind cut into rows of `columns`: a kind's first row keeps its name, the ones it continues
+// on have none. joinKindRows puts them together again; `focused`, a row's index, follows its row.
+std::vector<CardRow> wrapKindRows(const std::vector<CardRow> &rows, size_t columns);
+void joinKindRows(std::vector<CardRow> &rows, size_t &focused);
 std::vector<Tab> homeTabs(const Json &catalogue);
 std::vector<CardRow> homeRows(const std::string &tab, const Json &catalogue, const Json &discover,
                               const Json &guide);

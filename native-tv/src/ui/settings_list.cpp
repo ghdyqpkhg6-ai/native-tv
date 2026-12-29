@@ -53,6 +53,18 @@ int wrappedLineCount(const kit::Glyphs &glyphs, const std::string &text,
 std::vector<float> SettingsList::layout(const std::vector<SettingItem> &items, float &total) {
     std::vector<float> tops;
     float y = 0;
+    if (kit::look::grouped) {
+        // Rows stand close on their card; a name and the card's own margins part one group from the next.
+        for (const SettingItem &item : items) {
+            const bool heading = item.kind == SettingItem::Kind::Heading;
+            if (heading && y > 0)
+                y += kit::layout::groupGap;
+            tops.push_back(y);
+            y += heading ? kit::layout::groupLabelH + kit::layout::groupPad : kit::layout::groupRowH;
+        }
+        total = y + 2 * kit::layout::groupPad;
+        return tops;
+    }
     for (const SettingItem &item : items) {
         if (item.kind == SettingItem::Kind::Heading) {
             if (y > 0)
@@ -75,6 +87,9 @@ float SettingsList::scrollTarget(const std::vector<float> &tops, size_t focus, f
     if (focus >= tops.size())
         return 0;
     float anchor = tops[focus];
+    if (kit::look::grouped) // the focused row in the middle, wherever there is enough above and below it
+        return -kit::geometry::clamp(anchor + (kit::layout::groupRowH - viewportHeight) / 2, 0,
+                                     std::max(0.0f, total - viewportHeight));
     if (focus && tops[focus - 1] < anchor && anchor - tops[focus - 1] <= kLabelHeight)
         anchor = tops[focus - 1];
     float pitch = kit::geometry::settingsRowPitch();
@@ -105,7 +120,9 @@ void SettingsList::set(ScreenHost &host, std::vector<SettingItem> items, Reset r
         while (focus_ < items_.size() && !items_[focus_].focusable())
             ++focus_;
         Timeline timeline;
-        for (size_t i = 0; i < items_.size() && i < kEntranceRows; ++i)
+        // A grouped list comes in as one piece, on its first row's entrance.
+        const size_t entering = kit::look::grouped ? 1 : kEntranceRows;
+        for (size_t i = 0; i < items_.size() && i < entering; ++i)
             timeline.add(id("E", std::to_string(i)),
                          reset == Reset::Fade
                              ? Tween(1, 0, kFadeMs, kit::easing(kit::motion::ease::out))
@@ -155,6 +172,8 @@ void SettingsList::set(ScreenHost &host, std::vector<SettingItem> items, Reset r
     shown_ = focus_;
     swapping_ = false;
     motion.set(prefix_ + ":pd", 0);
+    if (fresh)
+        motion.set(prefix_ + ":fa", onPage_ ? 1 : 0);
     for (size_t i = 0; i < items_.size(); ++i)
         motion.set(id("f", items_[i].id), !fresh && onPage_ && i == focus_ ? 1 : 0);
     if (fresh && onPage_ && focus_ < items_.size())
@@ -175,10 +194,15 @@ void SettingsList::moveViewport(ScreenHost &host, Rect viewport) {
 
 void SettingsList::retarget(ScreenHost &host, bool jump) {
     double target = scrollTarget(tops_, focus_, total_, style_.viewport.h);
-    if (jump)
+    const kit::SpringTuning tuning = kit::look::glide ? kit::motion::spring::glide : kit::motion::spring::list;
+    const double pill = focus_ < tops_.size() ? tops_[focus_] : 0;
+    if (jump) {
         host.motion().set(prefix_ + ":sy", target);
-    else
-        host.motion().spring(prefix_ + ":sy", target, kit::springParams(kit::motion::spring::list));
+        host.motion().set(prefix_ + ":fy", pill);
+    } else {
+        host.motion().spring(prefix_ + ":sy", target, kit::springParams(tuning));
+        host.motion().spring(prefix_ + ":fy", pill, kit::springParams(tuning));
+    }
 }
 
 void SettingsList::startSwap(ScreenHost &host) {
@@ -247,6 +271,7 @@ void SettingsList::show(ScreenHost &host, bool onPage) {
     if (onPage == onPage_)
         return;
     onPage_ = onPage;
+    host.motion().tween(prefix_ + ":fa", onPage ? 1 : 0, ms::focus, kit::easing(kit::motion::ease::out));
     if (focus_ < items_.size())
         host.motion().tween(id("f", items_[focus_].id), onPage ? 1 : 0, ms::focus,
                             kit::easing(kit::motion::ease::out));
@@ -289,7 +314,53 @@ void SettingsList::clear(ScreenHost &host) {
     swapping_ = false;
 }
 
+void SettingsList::buildGrouped(ScreenHost &host, kit::Paint paint) {
+    Motion &motion = host.motion();
+    const Rect &viewport = style_.viewport;
+    const float hidden = static_cast<float>(motion.value(id("E", "0")));
+    const float x = style_.rowX + layout::groupPad, width = style_.rowW - 2 * layout::groupPad;
+    const float top = viewport.y + layout::groupPad + static_cast<float>(motion.value(prefix_ + ":sy"));
+    kit::GroupedList list;
+    list.viewport = viewport;
+    list.enter = {1 - hidden, layout::rise * hidden};
+    list.focus = static_cast<float>(motion.value(prefix_ + ":fa"));
+    list.keepsPill = style_.marksSelected;
+    list.nowMs = host.nowMs();
+    for (size_t i = 0; i < items_.size(); ++i) {
+        const SettingItem &item = items_[i];
+        kit::SettingsRow row;
+        row.heading = item.kind == SettingItem::Kind::Heading;
+        row.rest = {x, top + tops_[i], width, row.heading ? layout::groupLabelH : layout::groupRowH};
+        if (row.rest.y + row.rest.h < viewport.y || row.rest.y > viewport.y + viewport.h) {
+            // Out of view, a row only gives its card its length.
+            row.enter.alpha = 0;
+            list.rows.push_back(row);
+            continue;
+        }
+        row.id = hitId(i);
+        row.title = item.title;
+        if (style_.marksSelected)
+            row.icon = item.icon; // the sections are told apart by it; their state is on their page
+        else {
+            row.toggle = item.kind == SettingItem::Kind::Toggle;
+            row.value = row.toggle ? "" : item.value; // the switch says it
+            row.stepper = item.kind == SettingItem::Kind::Choice && !item.choices.empty();
+            row.go = item.kind == SettingItem::Kind::Link;
+            row.on = static_cast<float>(motion.value(id("on", item.id)));
+        }
+        row.enter.alpha = 1 - kPendingFade * static_cast<float>(motion.value(id("pn", item.id)));
+        list.rows.push_back(row);
+    }
+    if (focus_ < items_.size() && items_[focus_].kind != SettingItem::Kind::Heading)
+        list.pill = {x, top + static_cast<float>(motion.value(prefix_ + ":fy")), width, layout::groupRowH};
+    kit::groupedList(paint, list);
+}
+
 void SettingsList::build(ScreenHost &host, kit::Paint paint) {
+    if (kit::look::grouped) {
+        buildGrouped(host, paint);
+        return;
+    }
     Motion &motion = host.motion();
     Scene &scene = paint.scene;
     if (items_.empty())
@@ -375,6 +446,24 @@ void SettingsList::buildStrip(ScreenHost &host, kit::Paint paint, Rect box) {
     const SettingItem &item = items_[shown_];
     Scene &scene = paint.scene;
     double dip = host.motion().value(prefix_ + ":pd");
+    if (kit::look::grouped) {
+        // Quiet words under the list: what the row is, and at the right what OK does to it.
+        const kit::TypeStyle &type = kit::type::labelM;
+        const float strength = static_cast<float>(1 - dip), x = box.x + layout::groupPad + layout::groupPadX;
+        const float room = box.w - 2 * (layout::groupPad + layout::groupPadX);
+        float action = 0;
+        if (!item.action.empty()) {
+            const float words = paint.glyphs.measure(item.action, type), ok = paint.glyphs.measure("OK", type);
+            action = ok + kit::space::x12 + words;
+            paint.glyphs.text(scene, {x + room - action, box.y, ok + 4, type.line}, "OK", type,
+                              kit::focus::withAlpha(kit::color::onSurface, strength));
+            paint.glyphs.text(scene, {x + room - words, box.y, words + 4, type.line}, item.action, type,
+                              kit::focus::withAlpha(kit::color::onSurface3, strength));
+        }
+        paint.glyphs.text(scene, {x, box.y, room - action - kit::space::x48, type.line * kStripBodyMax}, item.body, type,
+                          kit::focus::withAlpha(kit::color::onSurface2, strength), Node::Align::Left, kStripBodyMax);
+        return;
+    }
     const float left = box.x + 28, inner = box.w - 56;
     // The box has room for two lines of words; each more grows it upward, so its bottom edge and
     // the rows' room above stay where the owner put them.

@@ -1012,11 +1012,16 @@ int main() {
             run(own, ownMs, 600);
             own.key(layoutCase ? Key::Down : Key::Right); // by kind, Alpha has its own row
             own.key(Key::Ok);
-            check(ownTransport.count("action") == launches + 1 &&
+            check(ownTransport.count("open") == 1 && ownTransport.count("action") == launches &&
                       ownTransport.requests.back().operation == Operation::OpenHomeItem &&
                       ownTransport.requests.back().body["kind"].string() == "app" &&
                       ownTransport.requests.back().body["id"].string() == "a",
                   "OK on another app still launches it through the server");
+            own.key(Key::Ok);
+            check(ownTransport.count("open") == 1, "A second OK waits for the answer to the first");
+            reply(own, "open", R"({"ok":false,"error":"Not now"})");
+            own.key(Key::Ok);
+            check(ownTransport.count("open") == 2, "After a failed launch OK asks again");
         }
 
         // Idle: after thirty quiet seconds the screen dims, and the first key only wakes it.
@@ -1343,6 +1348,101 @@ int main() {
             check(!dock.snapshot()["editing"].boolean() && dock.snapshot()["row"].number() == 1 &&
                       dock.snapshot()["focusCard"].string() == "a8",
                   "After the edit the focus is on the same app, not on the dock");
+            kit::useTheme("n-google-tv");
+        }
+        // A page Settings opened hands Back to Settings, and Settings hands it to Home, not to that page.
+        for (const char *page : {"tvtheme", "setup:handoff"}) {
+            FakeTransport settingsTransport;
+            Application settings(settingsTransport);
+            settings.update(0);
+            reply(settings, "catalogue", catalogue);
+            uint32_t settingsMs = run(settings, 16, 1000);
+            settings.open("dashboard:settings");
+            settings.open(page);
+            settings.open("dashboard:settings"); // what Back does there
+            for (int i = 0; i < 3 && settings.screenName() != "home"; ++i) {
+                settings.key(Key::Back);
+                settingsMs = run(settings, settingsMs + 16, 400);
+            }
+            check(settings.screenName() == "home", "Back leaves Settings for Home after a page it opened");
+        }
+        // A feed that arrives again leaves the focus on its title, though the spotlight takes the first six
+        // out of the row each time.
+        {
+            std::string titles;
+            for (int i = 1; i <= 10; ++i)
+                titles += (i > 1 ? "," : "") + std::string(R"({"id":)") + std::to_string(i) + R"(,"type":"movie","title":"T)" +
+                          std::to_string(i) + R"("})";
+            const std::string longFeed =
+                R"({"ok":true,"enabled":true,"titlesEnabled":true,"rows":[{"key":"trending","items":[)" + titles + "]}]}";
+            FakeTransport feedTransport;
+            Application picks(feedTransport);
+            picks.update(0);
+            reply(picks, "catalogue", catalogue);
+            reply(picks, "discover", longFeed);
+            uint32_t picksMs = run(picks, 16, 1500);
+            for (int i = 0; i < 4 && picks.snapshot()["focusCard"].string() != "7"; ++i)
+                picks.key(Key::Down);
+            picks.key(Key::Right);
+            check(picks.snapshot()["focusCard"].string() == "8", "The row starts after the spotlight's six");
+            reply(picks, "discover", longFeed);
+            run(picks, picksMs + 16, 300);
+            check(picks.snapshot()["focusCard"].string() == "8", "The same feed again keeps the focused title");
+        }
+        // A floating theme: the tabs in a capsule at the foot, reached by Down from the last row, the round
+        // buttons at the top right, reached by Up from the first; and an app that grows from its tile.
+        {
+            kit::useTheme("n-calm");
+            const char *calmCatalogue =
+                R"({"ok":true,"apps":[{"id":"a1","title":"A1"},{"id":"a2","title":"A2"}],"devices":[{"id":"hdmi1","name":"Console","port":1}],"channels":[],"order":{"app":["a1","a2"],"dev":["hdmi1"]},"layout":{"rows":["app"],"hidden":{},"showInputs":true},"profiles":[{"id":"main","name":"Main","active":true}]})";
+            FakeTransport calmTransport;
+            Application calm(calmTransport);
+            calm.update(0);
+            calm.wallClock(17, 5, 0, 25, 9);
+            reply(calm, "catalogue", calmCatalogue);
+            uint32_t calmMs = run(calm, 16, 1500);
+            check(calm.snapshot()["focusCard"].string() == "a1", "Calm opens on the first app");
+            calm.key(Key::Down);
+            check(calm.snapshot()["navigation"].boolean() && calm.snapshot()["nav"].number() == 0,
+                  "Down from the last row reaches the tabs at the foot, on the page's own");
+            calmMs = run(calm, calmMs + 16, 600);
+            const Scene footScene = calm.scene();
+            bool foot = false;
+            for (const Hit &hit : footScene.hits)
+                foot = foot || (hit.id == "nav:tab:0" && hit.rect.y >= kit::layout::capsuleTop &&
+                                hit.rect.y + hit.rect.h <= kit::layout::capsuleTop + kit::layout::capsuleH);
+            check(foot, "The tabs stand in the capsule");
+            calm.key(Key::Up);
+            check(!calm.snapshot()["navigation"].boolean() && calm.snapshot()["focusCard"].string() == "a1",
+                  "Up from the tabs returns to the apps");
+            calm.key(Key::Up);
+            check(calm.snapshot()["navigation"].boolean() && calm.snapshot()["nav"].number() == 4,
+                  "Up from the first row reaches the gear");
+            calm.key(Key::Down);
+            check(!calm.snapshot()["navigation"].boolean() && calm.snapshot()["row"].number() == 0,
+                  "Down from the buttons returns to the apps");
+            calm.key(Key::Ok);
+            check(calm.snapshot()["opening"].boolean() && calmTransport.count("open") == 1,
+                  "OK on an app grows its card at once and asks for the launch");
+            calm.key(Key::Right);
+            calm.key(Key::Ok);
+            check(calm.snapshot()["focusCard"].string() == "a1" && calmTransport.count("open") == 1,
+                  "Keys wait while an app is on its way");
+            calmMs = run(calm, calmMs + 16, 600);
+            calm.key(Key::Back);
+            check(!calm.snapshot()["opening"].boolean() && calm.screenName() == "home",
+                  "Back puts the card back into its tile");
+            reply(calm, "open", R"({"ok":true})");
+            calmMs = run(calm, calmMs + 16, 3000);
+            calm.key(Key::Ok);
+            reply(calm, "open", R"({"ok":false,"error":"Not now"})");
+            check(!calm.snapshot()["opening"].boolean(), "A launch that failed gives Home back");
+            calm.key(Key::Ok);
+            reply(calm, "open", R"({"ok":true})");
+            calmMs = run(calm, calmMs + 16, 1000);
+            check(calm.snapshot()["opening"].boolean(), "The card stays until the app covers Home");
+            calmMs = run(calm, calmMs + 16, 3000);
+            check(!calm.snapshot()["opening"].boolean(), "An app that never came gives Home back");
             kit::useTheme("n-google-tv");
         }
         FakeTransport idleTransport;

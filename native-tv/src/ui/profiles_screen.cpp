@@ -6,6 +6,7 @@
 #include "domain/say.hpp"
 #include "ui/application.hpp"
 #include "ui/home_layout.hpp"
+#include "ui/kit/entry.hpp"
 #include "ui/kit/overlay.hpp"
 #include "ui/kit/tuning.hpp"
 #include "ui/optimistic.hpp"
@@ -281,8 +282,11 @@ class ProfilesScreen final : public ScreenView {
                             static_cast<float>(28 * motion.value(id("e", count + 1)))};
             kit::pillButton(paint, rename);
         }
-        kit::keyHint(paint, kit::canvas::safeX, 1002, "Back", msg("tv.profiles.return", "Return"),
-                     "profiles:back");
+        if (kit::look::floating)
+            kit::hintCapsule(paint, {{"Back", msg("tv.profiles.return", "Return")}}, 1, "profiles:back");
+        else
+            kit::keyHint(paint, kit::canvas::safeX, 1002, "Back", msg("tv.profiles.return", "Return"),
+                         "profiles:back");
     }
     Json snapshot() const override {
         Json value = Json::object();

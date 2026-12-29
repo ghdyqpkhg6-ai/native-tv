@@ -36,6 +36,7 @@ void Application::route(const std::string &path) {
             screen_->enter(*this);
             if (!screen_->paintsWall())
                 playPageEnter();
+            retargetSoft();
             homeFocus(true);
             refresh();
             dirty_ = true;
@@ -64,8 +65,9 @@ void Application::route(const std::string &path) {
         state_.kitComponent = path.substr(4);
     } else if (path == "home" || path == "home:resume") {
         state_.screen = Screen::Home;
-        if (fromPage)
+        if (fromPage || (fromRecents && kit::look::soft))
             playPageEnter();
+        retargetSoft();
         // Coming back from the recents or an overlay keeps the page as it was; any other screen
         // starts it again (so does a Home whose entrance never played).
         if (!fromRecents && (path == "home" || !flow_.entered))
@@ -106,6 +108,7 @@ void Application::route(const std::string &path) {
         motion_.erasePrefix("rf");
         motion_.set("rcx", 0);
         motion_.play("rec", Tween(0, 1, kit::motion::ms::fast, Easing::out()));
+        retargetSoft();
     } else if (path == "qr:address") {
         // The address is asked for again: the caps read when the client opened can predate the
         // dashboard being opened to the network (setup or Settings) or the TV's network address
@@ -114,6 +117,7 @@ void Application::route(const std::string &path) {
         state_.menu = MenuState();
         state_.menu.rows.push_back(option("Reading the address…", Command()));
         addressWaiting_ = true; // refresh() below sends the read
+        retargetSoft();
     }
     rebuildMenu();
     refresh();
@@ -230,6 +234,10 @@ void Application::back() {
         refresh();
     dirty_ = true;
 }
+// A floating theme gives a page the tabs only when it is one of them; any other has its name and Back.
+bool Application::pageBar() const {
+    return screen_ && screen_->hasBar() && (!kit::look::floating || screen_->barTab() >= 0);
+}
 // Keys for a registered screen: the page first, then the bar when the page lets Up go.
 void Application::screenKey(Key key) {
     auto &home = state_.home;
@@ -244,23 +252,19 @@ void Application::screenKey(Key key) {
         return;
     }
     if (!barFocus_) {
-        if (!screen_->key(*this, key) && key == Key::Up && screen_->hasBar()) {
+        const bool used = screen_->key(*this, key);
+        const bool down = key == Key::Down && kit::look::floating; // to the tabs at the foot
+        if (!used && (key == Key::Up || down) && screen_ && pageBar()) {
             barFocus_ = home.navigation = true;
             int tab = screen_->barTab();
-            home.nav = tab >= 0 ? static_cast<size_t>(tab) : home.tabs.size() + 1;
+            home.nav = tab >= 0 && (down || !kit::look::floating) ? static_cast<size_t>(tab) : home.tabs.size() + 1;
             homeFocus();
         }
         return;
     }
-    auto stops = navigationStops(state_);
-    auto current = std::find(stops.begin(), stops.end(), home.nav);
-    size_t position = current == stops.end() ? 0 : static_cast<size_t>(current - stops.begin());
-    if (key == Key::Left && position)
-        --position;
-    if (key == Key::Right && position + 1 < stops.size())
-        ++position;
-    home.nav = stops[position];
-    if (key == Key::Down) {
+    homeBarKey(key);
+    const bool onCapsule = kit::look::floating && home.nav < home.tabs.size();
+    if (key == (onCapsule ? Key::Up : Key::Down)) {
         barFocus_ = home.navigation = false;
         screen_->focus(*this);
     } else if (key == Key::Ok) {

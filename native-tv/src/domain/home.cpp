@@ -221,6 +221,41 @@ CardRow appsRow(const Json &catalogue, const Json &guide, bool withHidden, const
                 apps.cards.push_back(card);
     return apps;
 }
+std::vector<CardRow> wrapKindRows(const std::vector<CardRow> &rows, size_t columns) {
+    std::vector<CardRow> result;
+    for (const CardRow &row : rows) {
+        if (row.key != "app" || !columns || row.cards.size() <= columns) {
+            result.push_back(row);
+            continue;
+        }
+        for (size_t start = 0; start < row.cards.size(); start += columns) {
+            CardRow part;
+            part.key = row.key;
+            part.group = row.group;
+            part.title = start ? "" : row.title;
+            part.cards.assign(row.cards.begin() + static_cast<std::ptrdiff_t>(start),
+                              row.cards.begin() + static_cast<std::ptrdiff_t>(std::min(row.cards.size(), start + columns)));
+            result.push_back(part);
+        }
+    }
+    return result;
+}
+void joinKindRows(std::vector<CardRow> &rows, size_t &focused) {
+    std::vector<CardRow> whole;
+    size_t follows = focused;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const bool continues = !whole.empty() && rows[i].key == "app" && rows[i].title.empty() &&
+                               rows[i].group == whole.back().group;
+        if (continues)
+            whole.back().cards.insert(whole.back().cards.end(), rows[i].cards.begin(), rows[i].cards.end());
+        else
+            whole.push_back(rows[i]);
+        if (i == focused)
+            follows = whole.size() - 1;
+    }
+    rows = whole;
+    focused = follows;
+}
 std::vector<CardRow> dockRows(std::vector<CardRow> rows, bool search) {
     constexpr size_t columns = 6;
     size_t first = 0;

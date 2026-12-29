@@ -228,6 +228,8 @@ struct Scene {
     void pushOpacity(float opacity);
     void popOpacity();
     void pushClip(Rect area);
+    // The same for an area in the coordinates of the transforms pushed so far.
+    void pushLocalClip(Rect area);
     void popClip();
 
     // Start a frame: drops last frame's nodes and hits but keeps their storage. The string table

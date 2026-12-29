@@ -12,14 +12,20 @@ A TV screen takes its type, colour, shape, spacing and motion from the tokens, n
 
 ## Themes
 
-`tokens.json` is the theme `n-google-tv`. Each file in `native-tv/design/themes/` is another theme, and names only what differs from it: colours (`color`, `colorFloat`, `colorAlpha`, `focusRingColor`), `radius` (the corner radii) and `look`, the values that are not colours: where a theme draws the top bar, how big its app tiles are, how far apart its rows sit, how a focused item lifts, whether it lays Home out on a dock, and whether it is without a hue of its own (`neutral`). An optional `order` puts the theme in the picker (themes without one come last, by name). `gen_tokens.py` writes one `Palette` per theme into `tokens.hpp` and `palette.cpp`. `kit::useTheme(id)` switches the palette in use, and `color::name`, `alpha::name`, `radius::name` and `look::name` read it, so a screen's code does not change with the theme. `nativetv-tv --theme ID` starts the client in a theme; the `calm-*`, `oled-*` and `apple-*` golden cases use it. Type, spacing and motion are the same in every theme.
+`tokens.json` is the theme `n-google-tv`. Each file in `native-tv/design/themes/` is another theme, and names only what differs from it: colours (`color`, `colorFloat`, `colorAlpha`, `focusRingColor`), `radius` (the corner radii) and `look`, the values that are not colours: where a theme draws the top bar, how big its app tiles are, how far apart its rows sit, how a focused item lifts, whether it lays Home out on a dock, whether its tabs float at the foot of the page (`floating`), and whether it is without a hue of its own (`neutral`). An optional `order` puts the theme in the picker (themes without one come last, by name). `gen_tokens.py` writes one `Palette` per theme into `tokens.hpp` and `palette.cpp`. `kit::useTheme(id)` switches the palette in use, and `color::name`, `alpha::name`, `radius::name` and `look::name` read it, so a screen's code does not change with the theme. `nativetv-tv --theme ID` starts the client in a theme; the `calm-*`, `oled-*` and `apple-*` golden cases use it. Type, spacing and motion are the same in every theme, except where `look.floating`, `grouped` and `glide` pick another layout or movement.
 
 ### n-calm
 
-Black, grey and white. The wallpaper and the app icons bring the colour, so the theme adds none, and white is kept for what is focused, on or chosen. The phone's dashboard uses the same greys (`native-tv/web/ui/theme.css`). Its departures from `n-google-tv`:
+Black, grey and white. The wallpaper and the app icons bring the colour, so the theme adds none, and white is kept for what is focused, on or chosen. The phone's dashboard uses the same greys (`native-tv/web/ui/theme.css`). It also lays the screens out in its own way: the content sits over the wallpaper, the tabs float in a capsule at the foot, and lists are rounded cards that one white pill moves through. Its departures from `n-google-tv`:
 
 | Token | n-calm | n-google-tv | Reason |
 |---|---|---|---|
+| `look.floating` | true | false | No bar across the top. The page's title, or on Home a 112 px clock with the date, is at the top left; the clock, the profile and Settings are at the top right as 72 px round buttons; the tabs stand in a 68 px capsule centred at y 952. The wallpaper stays whole, and the tabs are one Down from the last row, near the focus. The key hints take the capsule's place on a page without tabs. |
+| `look.soft`, `look.softVeil` | true, 0.36 | false, 0 | Every page but Home stands on a blurred copy of the wallpaper under 36% black, so a page is a layer over Home and not another place. Home fades into it, and the wallpaper is sharp again on the way back. |
+| `look.grouped` | true | false | Settings, the catalogue's install page and Quick settings are cards of 72 px rows with a hairline between them. The focus is one white pill that slides from row to row; a letter turns black exactly where the pill covers it. Volume and light are rows that fill. |
+| `look.glide` | true | false | Focus and pages move on `spring::glide` (stiffness 420, damping ratio 1): fast at first, no overshoot, and a new key takes over its speed. Nothing is staggered; a new page rises 14 px (`layout::rise`) as it fades in. OK on an app grows a card from its tile until the app covers it. |
+| `look.columns`, `look.kindsTop` | 9, 146 | 0, 180 | The Apps page wraps a kind after nine apps, the width of Home's row, so the rows need no sideways scroll. |
+| `pillRest` | #48484B | #2E2C35 | The chosen tab while the focus is elsewhere: 1.9:1 on the capsule. |
 | `ink` | #000000 | #0C0B0E | The page is black, so a grey surface is the lightest thing at rest. |
 | `surface1` to `surface3` | #1C1C1E, #262629, #3A3A3D | #16151A, #201F26, #2C2B34 | Three greys without a hue, wide enough apart to read as a row, a card and a control. |
 | `onSurface` to `onSurface3` | #FFFFFF, #C9C9CE, #98989D | #F1EEF4, #B9B4C2, #8A8495 | #98989D is 6:1 on `surface1`. |
@@ -28,11 +34,11 @@ Black, grey and white. The wallpaper and the app icons bring the colour, so the 
 | `warn` and `bad` | #FF7A70 | #FFB784, #FF8A80 | The one hue, for what is wrong. |
 | `alpha::outline` | 0 | 0.12 | Surfaces are told apart by their grey, not by a hairline. |
 | `wash`, `look.wall` and `look.neutral` | black, 0, true | teal, 1, false | No aurora, motes, tint or focus glow. |
-| `look.undimmed` | true | false | Home shows the wallpaper as it is: a chosen picture at full strength instead of 82%, and while no title is up no shade at the bottom and 26% black at the very top. Each app name, row name, tab and the clock has a soft shade of its own instead, and rests in `onSurface`. The Apps and Inputs pages are 16% darker. |
+| `look.undimmed` | true | false | Home shows the wallpaper as it is: a chosen picture at full strength instead of 82%, and while no title is up no shade at the bottom and 26% black at the very top. Each app name, row name, tab and the clock has a soft shade of its own instead, and rests in `onSurface`. Other pages have the softened copy (`look.soft`). |
 | `look.brand` | false | true | No product name beside the clock. |
 | `look.ringGap` | 5 | 0 | The ring stands off the edge as a frame: a white ring on a white icon would not show. |
-| `look.appW`, `look.appH`, `look.appRadius` | 132, 132, 30 | 112, 112, a circle | Rounded squares, the shape of the icon pack's tiles. |
-| `look.rowPitch`, `look.homeTop`, `look.labelGap`, `look.appGapNamed` | 286, 516, 24, 44 | 252, 556, 12, 60 | Room for the larger icons and the frame. |
+| `look.appW`, `look.appH`, `look.appRadius` | 144, 144, 33 | 112, 112, a circle | Rounded squares, the shape of the icon pack's tiles; nine of them fill the row between the margins. |
+| `look.rowPitch`, `look.homeTop`, `look.labelGap`, `look.appGapNamed` | 264, 660, 20, 58 | 252, 556, 12, 60 | Room for the larger icons and the frame, and Home's row low on the page, so the wallpaper's middle stays free. |
 | `radius` | 10, 18, 22, 30 | 8, 12, 20, 28 | |
 
 ### n-oled-care
@@ -174,7 +180,7 @@ A row's items enter one after another, `stagger::homeCell` 26 ms apart (the tent
 
 | | Material 3 Expressive | Native Tv |
 |---|---|---|
-| Family | Material Symbols, a variable font: weight 100 to 700, fill 0 to 1, grade, optical size 20 to 48; Outlined, Rounded and Sharp. | 62 Material Design Icons from Pictogrammers (`@mdi/js`, Apache-2.0, paths unchanged) in `native-tv/assets/icons/material`. One weight, no fill axis. |
+| Family | Material Symbols, a variable font: weight 100 to 700, fill 0 to 1, grade, optical size 20 to 48; Outlined, Rounded and Sharp. | 63 Material Design Icons from Pictogrammers (`@mdi/js`, Apache-2.0, paths unchanged) in `native-tv/assets/icons/material`. One weight, no fill axis. |
 | Size | 24 dp with a 20 dp live area. Icon buttons from 32 dp (20 dp icon) to 136 dp (40 dp icon). | Rasterised from SVG into an alpha atlas at 18, 24, 26, 28, 34, 38, 40 and 52 px (30 and 56 px on demand) and tinted when drawn. The top bar's avatar, search and settings buttons are 80 px (40 dp, the standard icon button) with a 40 px icon; at 56 px they were small targets from the sofa. |
 | State | A toggle goes from outlined to filled when selected. | A selected item changes colour; the glyph stays. |
 

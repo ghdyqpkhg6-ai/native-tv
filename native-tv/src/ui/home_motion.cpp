@@ -36,8 +36,9 @@ std::string artOf(const Card &card) {
 }
 // The tabs whose page sits on the hero's picture: Home, and Live, whose channels have none of their own,
 // so the pick on show stays behind them dimmed (see homeRetargetHero).
+// A floating theme's other pages all sit on the softened wallpaper.
 bool showsHeroArt(const std::string &tabKey) {
-    return tabKey == "home" || tabKey == "live";
+    return tabKey == "home" || (tabKey == "live" && !kit::look::floating);
 }
 // A deep, quiet colour per card: the prototype tints the wall with the artwork's darkest tone,
 // and the server sends no palette, so the tone comes from the app's colour or the title. An app
@@ -180,8 +181,12 @@ void Application::homeStart() {
     if (!flow_.beatAt)
         flow_.beatAt = now_ + kBeatMs;
     for (const char *prefix :
-         {"f:", "rx", "rd", "E", "ha", "hx", "dot", "pgx", "dim", "gy", "sy", "appmenu"})
+         {"f:", "rx", "rd", "E", "ha", "hx", "dot", "pgx", "dim", "gy", "sy", "appmenu", "rg", "barf", "hints"})
         motion_.erasePrefix(prefix);
+    home.opening = HomeOpening();
+    for (const char *name : {"open", "openw"})
+        motion_.set(name, 0);
+    retargetSoft();
     home.art = HeroArt();
     home.hero = Card();
     home.spotlight.clear();
@@ -206,7 +211,7 @@ void Application::homeData() {
     // carries the rest, so the same titles are not shown twice, one above the other. The rows
     // come whole from rebuildHome, which clears `picksTaken`; the other callers find them split.
     size_t trending = rowIndex(home.rows, "trending");
-    if (home.tabs[home.tab].key == "live") {
+    if (home.tabs[home.tab].key == "live" && showsHeroArt("live")) {
         // Live has no top picks row: its channels sit in front of the same carousel as Home's, and
         // the picks stay in Home's row.
         if (!home.picksTaken) {
@@ -237,6 +242,8 @@ void Application::homeData() {
         // A feed of six or fewer stays whole: the carousel cannot be focused, so its titles are
         // only reachable as cards.
         if (cards.size() > home.spotlight.size()) {
+            const bool onPicks = home.row == trending && home.column < cards.size();
+            const std::string focused = onPicks ? cards[home.column].id : "";
             cards.erase(std::remove_if(cards.begin(), cards.end(),
                                        [&home](const Card &card) {
                                            for (const Card &shown : home.spotlight)
@@ -245,9 +252,11 @@ void Application::homeData() {
                                            return false;
                                        }),
                         cards.end());
-            // The focus was placed on the whole row; the shorter one may not reach it.
-            if (home.row == trending && home.column >= cards.size())
-                home.column = cards.empty() ? 0 : cards.size() - 1;
+            // The focus was placed on the whole row: it follows its card into the shorter one.
+            if (onPicks) {
+                const auto same = std::find_if(cards.begin(), cards.end(), [&](const Card &card) { return card.id == focused; });
+                home.column = same != cards.end() ? static_cast<size_t>(same - cards.begin()) : clampIndex(home.column, cards.size());
+            }
         }
     }
     home.picksTaken = true;
@@ -307,17 +316,19 @@ void Application::homePlayEntrance(size_t firstRow, size_t endRow) {
     auto &home = state_.home;
     Timeline timeline;
     Tween rise(1, 0, ms::base, easing(ease::out));
+    // A theme that glides brings a page in as one piece.
+    const bool together = kit::look::glide;
     motion_.set("pgx", 0); // the page was held hidden until now
     const bool named = home::namesShown(home.tabs[home.tab].key, state_.catalogue["layout"]) ||
                        home::onDock(home.tabs[home.tab].key);
     endRow = std::min(endRow, home.rows.size());
     for (size_t r = firstRow; r < endRow && r < 3; ++r) {
-        double rowDelay = stagger::homeBase + stagger::homeRow * static_cast<double>(r);
+        double rowDelay = together ? 0 : stagger::homeBase + stagger::homeRow * static_cast<double>(r);
         timeline.add(home::id("ER", r), rise.delayedBy(rowDelay));
         for (size_t c = 0; c < shownOf(home.rows[r], named); ++c)
             timeline.add(home::id("EC", r, c),
                          rise.delayedBy(rowDelay +
-                                        stagger::homeCell *
+                                        (together ? 0 : stagger::homeCell) *
                                             std::min(static_cast<int>(c), stagger::homeCellMax)));
     }
     flow_.rowsEntered = endRow;
@@ -353,10 +364,79 @@ void Application::homeRetargetPill(bool jump) {
 }
 // Retargets every value that follows the focus: ring and lift, row scroll, stack, dim, the pill
 // and the bar's buttons. A held key only moves targets, so each value glides on from where it is.
+double Application::homeRowTarget(size_t at) const {
+    const auto &home = state_.home;
+    const CardRow &row = home.rows[at];
+    const bool named = home::namesShown(home.tabs[home.tab].key, state_.catalogue["layout"]) ||
+                       home::onDock(home.tabs[home.tab].key);
+    return kit::geometry::rowScrollTarget(static_cast<int>(home.column), static_cast<int>(row.cards.size()),
+                                          home::itemWidth(row, named), home::itemGap(row, named));
+}
+bool Application::homeHasHero() const {
+    return !state_.home.spotlight.empty();
+}
+double Application::homeStackTarget() const {
+    const auto &home = state_.home;
+    const std::string &tab = home.tabs[home.tab].key;
+    if (kit::look::floating) // the page keeps its place while focus is on the buttons or the capsule
+        return home::floatingStackTarget(home.rows, home.row, home::pageTop(tab, home.rows.size(), homeHasHero()));
+    const bool dock = home::onDock(tab);
+    // The apps row and the top picks share the hero's screen; the stack rises from the picks on.
+    // A Home with no feed has three rows that all fit, so its stack stays put.
+    return home.navigation ? 0
+           : tab == "apps" ? home::kindStackTarget(home.row, home.rows.size())
+           // Editing the dock's apps lifts the row clear of the hint keys under it.
+           : dock && home.editing ? -kit::look::dockEditLift
+           : dock                 ? kit::geometry::dockStackTarget(static_cast<int>(home.row))
+           : !kit::look::discover ? 0
+                                  : kit::geometry::stackTarget(static_cast<int>(home.row) -
+                                                               static_cast<int>(anchorRow(home)));
+}
+// The one focus frame of a theme with look::glide: it runs to where the focused item comes to rest, on the
+// spring that scrolls the rows, so item and frame arrive together. Shown again after focus was elsewhere, it
+// starts on its item instead of crossing the screen.
+void Application::homeRetargetFrame(bool jump) {
+    if (!kit::look::glide)
+        return;
+    const auto &home = state_.home;
+    const bool shown = !home.navigation && flow_.pendingTab < 0 && home.row < home.rows.size() &&
+                       home.column < home.rows[home.row].cards.size() && !(home.arranging && home.arrangeFocus);
+    if (shown) {
+        Rect rest = homeFocusedRect(state_);
+        rest.x += static_cast<float>(homeRowTarget(home.row));
+        rest.y += static_cast<float>(homeStackTarget());
+        const CardRow &row = home.rows[home.row];
+        const double values[] = {rest.x, rest.y, rest.w, rest.h, home::itemRadius(row) * home::focusScale(row)};
+        const char *const names[] = {"rg:x", "rg:y", "rg:w", "rg:h", "rg:r"};
+        const bool appears = jump || motion_.value("rg:a") < .05;
+        for (int i = 0; i < 5; ++i) {
+            if (appears)
+                motion_.set(names[i], values[i]);
+            else
+                motion_.spring(names[i], values[i], springParams(kit::motion::spring::glide));
+        }
+    }
+    if (jump)
+        motion_.set("rg:a", shown ? 1 : 0);
+    else
+        motion_.tween("rg:a", shown ? 1 : 0, shown ? ms::focus : ms::instant, easing(ease::out));
+}
+void Application::retargetSoft(bool jump) {
+    const auto &home = state_.home;
+    const bool onHome = state_.screen == Screen::Home || (screen_ && screen_->paintsWall());
+    const size_t tab = flow_.pendingTab >= 0 ? static_cast<size_t>(flow_.pendingTab) : home.tab;
+    const bool sharp = onHome && tab < home.tabs.size() && home.tabs[tab].key == "home";
+    if (jump)
+        motion_.set("soft", sharp ? 0 : 1);
+    else
+        motion_.tween("soft", sharp ? 0 : 1, ms::page, easing(ease::out));
+}
 void Application::homeFocus(bool jump) {
     auto &home = state_.home;
     if (home.tabs.empty())
         return;
+    const kit::SpringTuning rowSpring = kit::look::glide ? kit::motion::spring::glide : kit::motion::spring::row,
+                            pageSpring = kit::look::glide ? kit::motion::spring::glide : kit::motion::spring::page;
     auto glide = [&](const std::string &name, double to) {
         if (jump)
             motion_.set(name, to);
@@ -376,43 +456,39 @@ void Application::homeFocus(bool jump) {
     else if (home.row < home.rows.size() && flow_.pendingTab < 0)
         now = home::id("f", home.row, home.column);
     if (now != flow_.focusId) {
+        // Under a gliding frame an item grows and shrinks on the frame's own spring.
+        const auto turn = [&](const std::string &name, double to) {
+            if (jump || !kit::look::glide)
+                glide(name, to);
+            else
+                motion_.spring(name, to, springParams(kit::motion::spring::glide));
+        };
         if (!flow_.focusId.empty())
-            glide(flow_.focusId, 0);
+            turn(flow_.focusId, 0);
         if (!now.empty())
-            glide(now, 1);
+            turn(now, 1);
         flow_.focusId = now;
     }
     for (size_t r = 0; r < home.rows.size(); ++r)
         glide(home::id("rd", r), !home.navigation && r != home.row ? 1 : 0);
     if (!home.navigation && home.row < home.rows.size()) {
-        const CardRow &row = home.rows[home.row];
         std::string name = home::id("rx", home.row);
-        bool named = home::namesShown(home.tabs[home.tab].key, state_.catalogue["layout"]) ||
-                     home::onDock(home.tabs[home.tab].key);
-        double target = kit::geometry::rowScrollTarget(
-            static_cast<int>(home.column), static_cast<int>(row.cards.size()),
-            home::itemWidth(row, named), home::itemGap(row, named));
+        const double target = homeRowTarget(home.row);
         if (jump)
             motion_.set(name, target);
         else
-            motion_.spring(name, target, springParams(kit::motion::spring::row));
+            motion_.spring(name, target, springParams(rowSpring));
     }
-    // The apps row and the top picks share the hero's screen; the stack rises from the picks on.
-    const bool kindRows = home.tabs[home.tab].key == "apps";
-    const bool dock = home::onDock(home.tabs[home.tab].key);
-    // A Home with no feed has three rows that all fit, so its stack stays put.
-    double stack = home.navigation ? 0
-                   : kindRows   ? home::kindStackTarget(home.row, home.rows.size())
-                   // Editing the dock's apps lifts the row clear of the hint keys under it.
-                   : dock && home.editing ? -kit::look::dockEditLift
-                   : dock                 ? kit::geometry::dockStackTarget(static_cast<int>(home.row))
-                   : !kit::look::discover ? 0
-                                          : kit::geometry::stackTarget(static_cast<int>(home.row) -
-                                                                       static_cast<int>(anchorRow(home)));
+    const double stack = homeStackTarget();
     if (jump)
         motion_.set("sy", stack);
     else
-        motion_.spring("sy", stack, springParams(kit::motion::spring::page));
+        motion_.spring("sy", stack, springParams(pageSpring));
+    homeRetargetFrame(jump);
+    if (kit::look::floating) {
+        glide("barf", home.navigation && home.nav < home.tabs.size() ? 1 : 0);
+        glide("hints", home.editing || home.arranging || home.appMenu ? 1 : 0);
+    }
     // A theme with a dock rests the bar as a pill; focus on the bar brings the whole bar in.
     // It stays in while the page it leads to is being swapped in.
     glide("bar", home.navigation || flow_.pendingTab >= 0 ? 1 : 0);
@@ -426,7 +502,7 @@ void Application::homeKeyMoved(Key key) {
         flow_.tabPending = true;
         flow_.commitAt = now_ + kTabSettleMs;
     } else if (key == Key::Left || key == Key::Right || key == Key::Up)
-        flow_.tabPending = false;
+        flow_.tabPending = false; // in a floating theme Up has just opened the tab's page itself
     homeFocus();
 }
 
@@ -567,6 +643,7 @@ void Application::homeSelectTab(size_t tab) {
                    now_);
     }
     motion_.tween("pgx", 1, ms::pageOut, easing(ease::out));
+    retargetSoft();
     motion_.tween("wall", showsHeroArt(home.tabs[tab].key) ? 1 : 0, ms::page, easing(ease::out));
     dirty_ = true;
 }
@@ -588,7 +665,7 @@ void Application::homeUpdate() {
         home.art.shownId.clear();
         flow_.wantId.clear();
         flow_.heroWaiting = false;
-        for (const char *prefix : {"f:", "rx", "rd", "E"})
+        for (const char *prefix : {"f:", "rx", "rd", "E", "rg"})
             motion_.erasePrefix(prefix);
         for (const char *name : {"gy", "sy", "pgx"})
             motion_.set(name, 0);
@@ -610,7 +687,8 @@ void Application::homeUpdate() {
         }
     }
     // Hero: what the focused card, or the spotlight, asks for; the change waits for the art.
-    bool heroTab = home.tabs[home.tab].key != "apps" && flow_.pendingTab < 0;
+    bool heroTab = (kit::look::floating ? home.tabs[home.tab].key == "home" : home.tabs[home.tab].key != "apps") &&
+                   flow_.pendingTab < 0;
     for (const char *name : {"hp", "hk:0", "hk:1"})
         if (!heroTab && motion_.moving(name))
             motion_.set(name, motion_.value(name));
@@ -765,6 +843,81 @@ void Application::homeSwapText() {
     for (int i = 0; i < 3; ++i)
         motion_.play(home::id("hx", i),
                      Tween(1, 0, ms::heroText, easing(ease::out), stagger::heroText[i]));
+}
+
+// ---- Opening an app ---------------------------------------------------------------------------
+
+namespace {
+constexpr uint32_t kOpenedMs = 2600;  // an app that is not on screen this long after the TV was asked never covered Home
+constexpr uint32_t kOpenLimitMs = 12000; // the longest wait for the TV to be asked
+constexpr uint32_t kOpenWaitMs = 900;    // from then on a spinner shows that the TV is at it
+} // namespace
+
+// Opens an app or input of Home. It has a channel of its own: a save still on its way neither holds it back
+// nor drops it.
+void Application::homeOpen(const Card &card) {
+    auto &home = state_.home;
+    if (home.opening.asked && !due(now_, home.opening.at + kOpenLimitMs))
+        return;
+    if (!services_.write("open", card.command.operation, card.command.body)) {
+        toast("Too many pending requests. Try again.");
+        return;
+    }
+    home.opening = HomeOpening();
+    home.opening.asked = true;
+    home.opening.at = now_;
+    if (!kit::look::glide || motionLevel() == kit::MotionLevel::Off || home.row >= home.rows.size())
+        return;
+    HomeOpening opening = home.opening;
+    opening.on = true;
+    opening.from = homeFocusedRect(state_);
+    opening.from.x += static_cast<float>(motion_.value(home::id("rx", home.row)));
+    opening.from.y += static_cast<float>(motion_.value("sy"));
+    opening.radius = home::itemRadius(home.rows[home.row]) * home::focusScale(home.rows[home.row]);
+    opening.image = card.image;
+    opening.icon = card.kind == "dev" ? "hdmi" : card.kind == "ch" ? "tv" : "apps";
+    opening.title = card.title;
+    home.opening = opening;
+    motion_.play("open", Tween(0, 1, ms::page, easing(ease::emphasized)));
+    motion_.play("openw", Tween(0, 1, ms::base, easing(ease::out), kOpenWaitMs));
+    dirty_ = true;
+}
+void Application::homeOpened(const Response &response) {
+    const Json data = response.json();
+    state_.home.opening.asked = false;
+    dirty_ = true;
+    if (!response.ok() || !data.valid() || (data.has("ok") && !data["ok"].boolean())) {
+        homeOpenEnd();
+        if (!response.json()["pin"].boolean()) // the PIN prompt speaks for itself
+            toast(data["error"].string("That did not open. Try again."));
+        return;
+    }
+    state_.home.opening.answered = true;
+    state_.home.opening.at = now_;
+    refresh();
+}
+// The card goes back into its tile.
+void Application::homeOpenEnd() {
+    auto &opening = state_.home.opening;
+    if (!opening.on)
+        return;
+    opening.on = false;
+    motion_.tween("open", 0, ms::base, easing(ease::out));
+    motion_.set("openw", 0);
+    dirty_ = true;
+}
+void Application::homeOpenTick() {
+    auto &opening = state_.home.opening;
+    if (!opening.on)
+        return;
+    if (motion_.value("openw") > .002)
+        dirty_ = true; // the spinner turns by the frame's clock
+    if (due(now_, opening.at + (opening.answered ? kOpenedMs : kOpenLimitMs))) {
+        const bool answered = opening.answered;
+        homeOpenEnd();
+        if (!answered)
+            toast("That did not open. Try again.");
+    }
 }
 
 // ---- Idle, beat -------------------------------------------------------------------------------

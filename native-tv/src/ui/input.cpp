@@ -15,6 +15,11 @@ void Application::key(Key key) {
         screenKey(key);
         return;
     }
+    if (state_.home.opening.on && state_.screen == Screen::Home) {
+        if (key == Key::Back)
+            homeOpenEnd(); // the only key that counts while an app is on its way
+        return;
+    }
     if (key == Key::Back) {
         back();
         return;
@@ -29,16 +34,10 @@ void Application::key(Key key) {
         auto &home = state_.home;
         // A key that arrives while the page is changing acts on the page that is leaving.
         if (home.navigation) {
-            auto stops = navigationStops(state_);
-            auto current = std::find(stops.begin(), stops.end(), home.nav);
-            size_t position =
-                current == stops.end() ? 0 : static_cast<size_t>(current - stops.begin());
-            if (key == Key::Left && position)
-                --position;
-            if (key == Key::Right && position + 1 < stops.size())
-                ++position;
-            home.nav = stops[position];
-            if (key == Key::Down) {
+            homeBarKey(key);
+            // The way back to the rows: down from a bar at the top and up from a capsule at the foot.
+            const bool onCapsule = kit::look::floating && home.nav < home.tabs.size();
+            if (key == (onCapsule ? Key::Up : Key::Down)) {
                 // Down from a tab opens its page first; the focus lands on the page's first item.
                 if (home.nav < home.tabs.size() && home.nav != flow_.shown)
                     homeSelectTab(home.nav);
@@ -61,17 +60,30 @@ void Application::key(Key key) {
         } else if (home.editing) {
             homeEditKey(key);
         } else if (home.rows.empty()) {
-            if (key == Key::Up)
-                home.navigation = true; // nothing to move on: Up reaches the bar
+            // Nothing to move on: Up reaches the bar, and Down a floating theme's tabs.
+            if (key == Key::Up || (key == Key::Down && kit::look::floating)) {
+                home.navigation = true;
+                if (kit::look::floating)
+                    home.nav = key == Key::Up ? home.tabs.size() + 1 : home.tab;
+            }
         } else {
             if (key == Key::Up) {
                 if (home.row)
                     --home.row;
-                else
+                else {
                     home.navigation = true;
+                    if (kit::look::floating)
+                        home.nav = home.tabs.size() + 1; // the buttons, from the gear
+                }
             }
-            if (key == Key::Down && home.row + 1 < home.rows.size())
-                ++home.row;
+            if (key == Key::Down) {
+                if (home.row + 1 < home.rows.size())
+                    ++home.row;
+                else if (kit::look::floating && home.tabs.size() > 1) {
+                    home.navigation = true;
+                    home.nav = home.tab;
+                }
+            }
             if (key == Key::Left && home.column)
                 --home.column;
             if (key == Key::Right && home.column + 1 < home.rows[home.row].cards.size())
@@ -82,11 +94,16 @@ void Application::key(Key key) {
                 if (card.kind == "title") {
                     if (key == Key::Ok)
                         openDetails(card.data);
-                    else // Red: straight to Netflix, without the details
-                        execute(post(Operation::OpenHomeItem, fields({{"kind", Json::text("netflix")},
-                                                                      {"type", card.data["type"]},
-                                                                      {"id", card.data["id"]}})));
-                } else
+                    else { // Red: straight to Netflix, without the details
+                        Card netflix = card;
+                        netflix.command = post(Operation::OpenHomeItem, fields({{"kind", Json::text("netflix")},
+                                                                                {"type", card.data["type"]},
+                                                                                {"id", card.data["id"]}}));
+                        homeOpen(netflix);
+                    }
+                } else if (card.command.operation == Operation::OpenHomeItem && !card.command.confirm)
+                    homeOpen(card);
+                else
                     execute(card.command);
             }
         }
@@ -128,6 +145,17 @@ void Application::key(Key key) {
             execute(menu.rows[menu.selected].command);
     }
 }
+// Left and Right along the bar, or along the part of a floating theme's that has the focus.
+void Application::homeBarKey(Key key) {
+    const std::vector<size_t> stops = barStops(state_, state_.home.nav);
+    const auto current = std::find(stops.begin(), stops.end(), state_.home.nav);
+    size_t position = current == stops.end() ? 0 : static_cast<size_t>(current - stops.begin());
+    if (key == Key::Left && position)
+        --position;
+    if (key == Key::Right && position + 1 < stops.size())
+        ++position;
+    state_.home.nav = stops[position];
+}
 void Application::input(const std::string &text) {
     wake(); // typing on a dimmed screen wakes it and is still typed
     if (screen_ && screen_->text(*this, text))
@@ -148,6 +176,8 @@ std::string controllerHit(const ViewState &state, const std::string &id) {
 void Application::click(float x, float y) {
     if (wake())
         return;
+    if (state_.home.opening.on && state_.screen == Screen::Home && !screen_)
+        return; // as with the keys: an app is on its way
     Scene visible = scene();
     for (auto it = visible.hits.rbegin(); it != visible.hits.rend(); ++it)
         if (it->rect.contains(x, y)) {
@@ -156,6 +186,10 @@ void Application::click(float x, float y) {
                 continue;
             if (id == "back") {
                 back();
+                return;
+            }
+            if (id == "ok") {
+                key(Key::Ok);
                 return;
             }
             if (screen_ && id.compare(0, 4, "tab:") != 0 && id.compare(0, 5, "tool:") != 0) {
@@ -525,8 +559,9 @@ void Application::saveApps(const std::string &list, const std::vector<std::strin
 // (the hidden ones last, dimmed, to be shown again) are edited on it and Up and Down move the card.
 void Application::homeKindEditStart() {
     auto &home = state_.home;
+    const std::string focused = home.rows[home.row].cards[home.column].id;
+    joinKindRows(home.rows, home.row); // a card holds its whole kind
     CardRow &row = home.rows[home.row];
-    const std::string focused = row.cards[home.column].id;
     row.cards.clear();
     for (const Card &card : appsRow(state_.catalogue, state_.guide, true, editedList()).cards)
         if (kindOf(card) == row.group)

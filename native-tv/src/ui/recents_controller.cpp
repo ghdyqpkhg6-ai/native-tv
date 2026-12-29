@@ -44,8 +44,9 @@ void Application::recentsFocus(bool jump) {
               i == recent.selected && recent.focus != RecentState::Focus::All ? 1 : 0);
     glide("rfa", recent.focus == RecentState::Focus::All ? 1 : 0);
     glide("rfx", recent.focus == RecentState::Focus::Close ? 1 : 0);
-    float pitch = 320 + 24, keep = 3;
-    float room = std::max(0.0f, static_cast<float>(recent.cards.size()) * pitch - 24 -
+    const Rect first = home::recentCard(0), second = home::recentCard(1);
+    const float gap = second.x - first.x - first.w, pitch = first.w + gap, keep = kit::look::floating ? 2 : 3;
+    float room = std::max(0.0f, static_cast<float>(recent.cards.size()) * pitch - gap -
                                     (kit::canvas::width - 2 * kit::canvas::safeX));
     double target = -std::min(room, std::max(0.0f, (static_cast<float>(recent.selected) - keep) * pitch));
     if (jump)

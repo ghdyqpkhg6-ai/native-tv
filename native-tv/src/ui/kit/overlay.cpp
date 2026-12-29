@@ -146,7 +146,8 @@ void popupMenu(Paint paint, const PopupMenu &menu) {
     const Transform grow = focus::transformAt(box, focus::mix(motion::scale::press, 1, appear),
                                               menu.above ? focus::Pivot{.5f, 1} : focus::Pivot{.5f, 0});
     Group group(scene, {appear, 0}, &grow);
-    Node &panel = scene.shape(box, color::surface3, radius::lg);
+    Node &panel = scene.shape(box, look::grouped ? focus::withAlpha(color::surface1, .96f) : color::surface3,
+                              look::grouped ? radius::md + menuInset : radius::lg);
     panel.ring = {1, 0, alpha::outline};
     panel.shadow = {0, elevation::raised.dy, elevation::raised.blur, 0, {0, 0, 0, elevation::raised.alpha}};
     const float icon = type::labelL.px;

@@ -6,6 +6,7 @@
 #include "ui/application.hpp"
 #include "ui/dashboard_screens.hpp"
 #include "ui/home_layout.hpp"
+#include "ui/kit/entry.hpp"
 #include "ui/kit/tuning.hpp"
 #include "ui/optimistic.hpp"
 #include "ui/settings_list.hpp"
@@ -70,7 +71,10 @@ struct App {
 class CatalogScreen final : public ScreenView {
   public:
     // The install steps' list is the left half of the page; the kit's panel is the right.
-    CatalogScreen() : list_("catl", {{64, 288, 896, 740}, 80, 816, false}) {}
+    CatalogScreen() : list_("catl", {kit::look::grouped
+                                                ? Rect{80, layout::groupTop, 816, layout::groupBottom - layout::groupTop}
+                                                : Rect{64, 288, 896, 740},
+                                            80, 816, false}) {}
     std::string name() const override {
         return "catalog";
     }
@@ -202,6 +206,7 @@ class CatalogScreen final : public ScreenView {
             page.subtitle = "";
         else
             page.subtitle = say::msg("tv.catalog.subtitle", "From the Homebrew Channel catalog.");
+        page.clock = homeClockText(host.view());
         page.enter = {static_cast<float>(1 - head), static_cast<float>(28 * head)};
         kit::pageHead(paint, page);
         if (now == View::Preview || now == View::Result) {
@@ -749,10 +754,16 @@ class CatalogScreen final : public ScreenView {
     void buildGrid(ScreenHost &host, kit::Paint paint) {
         Motion &motion = host.motion();
         Scene &scene = paint.scene;
+        if (apps_.empty() && kit::look::floating) {
+            std::vector<kit::Hint> hints = {{"Back", say::msg("tv.catalog.return", "Return")}};
+            if (catalogFailed_)
+                hints.insert(hints.begin(), {"OK", say::msg("tv.catalog.retry", "Try again")});
+            kit::hintCapsule(paint, hints, 1);
+        }
         if (apps_.empty() && !catalogFailed_ && !catalog_.valid()) {
             // The first read: the list is on its way.
             kit::Loading spinner;
-            spinner.area = {kit::canvas::safeX, layout::gridTop,
+            spinner.area = {kit::canvas::safeX, kit::geometry::gridTop(),
                             kit::canvas::width - 2 * kit::canvas::safeX, 560};
             spinner.label = say::msg("apps.install.loading", "Loading the catalog…");
             spinner.phase = kit::spinnerPhase(motion, "cat:spin");
@@ -774,27 +785,27 @@ class CatalogScreen final : public ScreenView {
                     : say::msg("tv.apps.install.loading.hint",
                                "The TV is fetching the list. This needs internet access.");
             paint.glyphs.text(
-                scene, {kit::canvas::safeX, layout::gridTop + 8, 1400, kit::type::headline.line},
+                scene, {kit::canvas::safeX, kit::geometry::gridTop() + 8, 1400, kit::type::headline.line},
                 title, kit::type::headline, kit::color::onSurface);
             paint.glyphs.text(
-                scene, {kit::canvas::safeX, layout::gridTop + 72, 1400, kit::type::body.line * 2},
+                scene, {kit::canvas::safeX, kit::geometry::gridTop() + 72, 1400, kit::type::body.line * 2},
                 hint, kit::type::body, kit::color::onSurface2, Node::Align::Left, 2);
-            if (catalogFailed_)
+            if (catalogFailed_ && !kit::look::floating)
                 paint.glyphs.text(
                     scene,
-                    {kit::canvas::safeX, layout::gridTop + 160, 1400, kit::type::labelM.line},
+                    {kit::canvas::safeX, kit::geometry::gridTop() + 160, 1400, kit::type::labelM.line},
                     say::msg("tv.apps.install.press.retry", "Press OK to try again"),
                     kit::type::labelM, kit::color::onSurface3);
             return;
         }
         const float scroll = static_cast<float>(motion.value("cat:gy"));
-        scene.pushClip({0, layout::bannerTop - 28, kit::canvas::width,
+        scene.pushClip({0, kit::geometry::bannerTop() - 28, kit::canvas::width,
                         kVisibleRows * (layout::bannerH + layout::bannerGapY) + 28});
         for (size_t i = 0; i < apps_.size(); ++i) {
             const App &app = apps_[i];
             Rect rest = kit::geometry::banner(static_cast<int>(i));
             rest.y += scroll;
-            if (rest.y + rest.h < layout::bannerTop - 60 || rest.y > kStripY)
+            if (rest.y + rest.h < kit::geometry::bannerTop() - 60 || rest.y > kStripY)
                 continue;
             kit::AppTile tile;
             tile.rest = rest;
@@ -851,7 +862,8 @@ class CatalogScreen final : public ScreenView {
         Scene &scene = paint.scene;
         Rect box = {kit::canvas::safeX, kStripY, kit::canvas::width - 2 * kit::canvas::safeX,
                     kStripH};
-        Node &base = scene.shape(box, kit::color::surface1, kit::radius::lg);
+        Node &base = scene.shape(box, kit::focus::withAlpha(kit::color::surface1, kit::look::grouped ? .82f : 1),
+                                 kit::look::grouped ? kit::radius::xl : kit::radius::lg);
         base.ring = {1, 0, kit::alpha::outline};
         float left = box.x + 28, inner = box.w - 56;
         paint.glyphs.text(scene, {left, box.y + 18, inner - 360, kit::type::title.line}, app.title,
@@ -905,7 +917,7 @@ class CatalogScreen final : public ScreenView {
             : state == "verifying"  ? say::msg("apps.install.verifying", "Checking the package…")
             : state == "installing" ? say::msg("apps.install.installing", "Installing…")
                                     : say::msg("apps.install.elevating", "Setting up root access…");
-        Rect box = {kit::canvas::safeX, layout::gridTop, 1000, 300};
+        Rect box = {kit::canvas::safeX, kit::geometry::gridTop(), 1000, 300};
         Node &card = scene.shape(box, kit::color::surface1, kit::radius::xl);
         card.ring = {1, 0, kit::alpha::outline};
         paint.glyphs.text(scene, {box.x + 48, box.y + 48, box.w - 96, kit::type::headline.line},

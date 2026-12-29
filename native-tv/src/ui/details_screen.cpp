@@ -6,6 +6,7 @@
 #include "domain/models.hpp"
 #include "domain/say.hpp"
 #include "ui/home_layout.hpp"
+#include "ui/kit/entry.hpp"
 #include "ui/kit/overlay.hpp"
 #include "ui/kit/tuning.hpp"
 #include "ui/optimistic.hpp"
@@ -557,8 +558,7 @@ void DetailsScreen::build(ScreenHost &host, kit::Paint paint) {
         }
         endGroup();
     }
-    kit::keyHint(paint, kit::canvas::safeX, 1002, "Back", msg("tv.details.return", "Return"),
-                 "details:back");
+    kit::keyHint(paint, kit::canvas::safeX, 1002, "Back", msg("tv.details.return", "Return"), "details:back");
     float open = static_cast<float>(motion.value("details:ov"));
     if (open > .002f)
         overviewSheet(paint, item["title"].string(),

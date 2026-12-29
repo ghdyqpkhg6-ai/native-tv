@@ -19,10 +19,16 @@ namespace ms = kit::motion::ms;
 
 constexpr double kKeepMs = 10000; // a theme nobody confirms goes back after this
 // The previews share the width; each is drawn at 560x315 and scaled to its card.
-constexpr float kCardX = 80, kCardY = 314, kCardGap = 40, kPreviewW = 560, kPreviewH = 315;
+constexpr float kCardX = 80, kCardTop = 314, kCardGap = 40, kPreviewW = 560, kPreviewH = 315;
 constexpr float kCardW = (kit::canvas::width - 2 * kCardX - kCardGap * (kThemeChoiceCount - 1)) / kThemeChoiceCount;
 constexpr float kCardPitch = kCardW + kCardGap, kCardH = kCardW * kPreviewH / kPreviewW;
-constexpr float kNameY = kCardY + kCardH + 23;
+float cardY() {
+    return kit::look::floating ? kit::layout::groupTop + kit::space::x24 : kCardTop;
+}
+// How far the sheet stands above its place, clear of the hints' capsule.
+float sheetLift() {
+    return kit::look::floating ? 64.0f : 0.0f;
+}
 constexpr Rect kSheet = {80, 840, 1760, 148};
 constexpr Rect kHints = {80, 998, 0, 30};
 constexpr const char *kOfferedTheme = "n-oled-care";
@@ -61,6 +67,28 @@ void preview(kit::Paint paint, Rect box, const kit::Palette &p) {
                                           kit::focus::withAlpha(p.wash, 0));
     }
     const float x = box.x, y = box.y;
+    const Color floatingApps[] = {kit::rgb(0xC0392B), kit::rgb(0x12805C), kit::rgb(0x6C3483), kit::rgb(0x1F618D),
+                                  kit::rgb(0xB9651B), kit::rgb(0x12805C), kit::rgb(0x6C3483)};
+    if (p.floating) {
+        // The clock over the wallpaper, one row of apps and the tabs in their capsule at the foot.
+        Node &land = scene.shape(box, kClear, 16);
+        land.gradient = Gradient::between(180, kit::rgb(0x3E5C76), kit::rgb(0x20331F));
+        scene.shape({x + 30, y + 28, 112, 26}, p.onSurface, 8);
+        scene.shape({x + 30, y + 64, 74, 8}, p.onSurface2, 4);
+        for (int i = 0; i < 2; ++i)
+            scene.shape({x + box.w - 54 - 34.0f * i, y + 28, 24, 24}, p.surface1, 12);
+        for (int i = 0; i < 7; ++i) {
+            const Rect tile = {x + 30 + 74.0f * i, y + 182, 52, 52};
+            scene.shape(tile, floatingApps[i], 12);
+            if (i == 0)
+                scene.shape({tile.x - 5, tile.y - 5, 62, 62}, kClear, 17).ring = {0, 3, p.focusRingColor};
+        }
+        scene.shape({x + box.w / 2 - 90, y + 266, 180, 26}, p.surface1, 13);
+        scene.shape({x + box.w / 2 - 87, y + 269, 60, 20}, p.pillRest, 10);
+        for (int i = 0; i < 3; ++i)
+            scene.shape({x + box.w / 2 - 72 + 57.0f * i, y + 276, 30, 6}, i ? p.onSurface2 : p.onSurface, 3);
+        return;
+    }
     scene.shape({x + 24, y + 22, 28, 28}, p.navButton, 14);
     const float tabWidth[] = {44, 36, 44};
     // A centred bar puts the tabs in one glass capsule at the middle.
@@ -355,11 +383,13 @@ void ThemeScreen::build(ScreenHost &host, kit::Paint paint) {
             button(host, paint, {392, 560, 280, 84}, msg("tv.theme.offer.no", "Not now"), 1);
         }
     } else {
-        paint.glyphs.text(scene, {80, 159, 1760, kit::type::headline.line}, msg("tv.theme.title", "TV theme"),
-                          kit::type::headline, kit::color::onSurface);
-        paint.glyphs.text(scene, {80, 232, 1760, kit::type::body.line},
-                          msg("tv.theme.lead", "Changes how the TV screens look and what Home shows."),
-                          kit::type::body, kit::color::onSurface2);
+        const float kCardY = cardY(), kNameY = kCardY + kCardH + 23;
+        paint.glyphs.text(scene, {80, kit::look::floating ? kit::layout::headTop : 159, 1760, kit::type::headline.line},
+                          msg("tv.theme.title", "TV theme"), kit::type::headline, kit::color::onSurface);
+        if (!kit::look::floating)
+            paint.glyphs.text(scene, {80, 232, 1760, kit::type::body.line},
+                              msg("tv.theme.lead", "Changes how the TV screens look and what Home shows."),
+                              kit::type::body, kit::color::onSurface2);
         for (int i = 0; i < kThemeChoiceCount; ++i) {
             const ThemeChoice &choice = kThemeChoices[i];
             const float x = kCardX + kCardPitch * i, focus = static_cast<float>(host.motion().value(cardId(i)));
@@ -389,19 +419,20 @@ void ThemeScreen::build(ScreenHost &host, kit::Paint paint) {
         }
     }
     if (sheet_ == Sheet::Keep) {
-        scene.shape(kSheet, kit::color::surface2, 28);
+        const float lift = sheetLift();
+        scene.shape({kSheet.x, kSheet.y - lift, kSheet.w, kSheet.h}, kit::color::surface2, 28);
         Json values = Json::object();
         values.set("name", Json::text(nameOf(kit::themeId())));
-        paint.glyphs.text(scene, {128, 868, 1100, kit::type::title.line},
+        paint.glyphs.text(scene, {128, 868 - lift, 1100, kit::type::title.line},
                           msg("tv.theme.keep", "Keep {name}?", values), kit::type::title, kit::color::onSurface);
         Json back = Json::object();
         back.set("name", Json::text(nameOf(previous_)));
         back.set("n", Json::text(std::to_string(std::max(0, secondsLeft(host)))));
-        paint.glyphs.text(scene, {128, 920, 1100, kit::type::body.line},
+        paint.glyphs.text(scene, {128, 920 - lift, 1100, kit::type::body.line},
                           msg("tv.theme.keepNote", "It goes back to {name} in {n} seconds if neither button is pressed.", back),
                           kit::type::body, kit::color::onSurface2);
-        button(host, paint, {1296, 872, 240, 84}, msg("tv.theme.keepYes", "Keep"), 0);
-        button(host, paint, {1568, 872, 240, 84}, msg("tv.theme.keepNo", "Go back"), 1);
+        button(host, paint, {1296, 872 - lift, 240, 84}, msg("tv.theme.keepYes", "Keep"), 0);
+        button(host, paint, {1568, 872 - lift, 240, 84}, msg("tv.theme.keepNo", "Go back"), 1);
     }
     kit::hintBar(paint, kHints,
                  {{"", msg("setup.hint.move", "Move")},
