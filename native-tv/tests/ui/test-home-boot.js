@@ -63,6 +63,23 @@ function check(config, reason, front, expected, label) {
   assert.strictEqual(/Native Tv Home opened over/.test(output), expected, label + ': ' + output);
 }
 
+// startup.sh, which starts SSH and the other hooks, is asked for when nothing ran it by the deadline.
+function startupAsked(ran, wait) {
+  var marker = path.join(dir, 'webosbrew_startup');
+  fs.writeFileSync(logFile, '');
+  if (ran) fs.writeFileSync(marker, '');
+  var script = 'fake_luna() { printf "%s\\n" "$*" >>' + quote(logFile) + '; }\n' +
+    'bootlog() { :; }\nsleep() { : >' + quote(marker) + '; }\ncut() { echo 20; }\n' +
+    shellFunction('run_missing_startup').replace(/\/tmp\/webosbrew_startup/g, marker)
+      .replace(/luna-send/g, 'fake_luna') + '\nrun_missing_startup ' + wait + '\n';
+  child.execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8' });
+  try { fs.unlinkSync(marker); } catch (e) {}
+  return /hbchannel\.service\/autostart/.test(fs.readFileSync(logFile, 'utf8'));
+}
+assert.strictEqual(startupAsked(false, 20), true, 'a start without startup.sh asks for it');
+assert.strictEqual(startupAsked(true, 20), false, 'a start with startup.sh does not');
+assert.strictEqual(startupAsked(false, 30), false, 'startup.sh may still come before the deadline');
+
 check({ openOnPowerOn: true, lgAutoLaunch: null }, 'remoteKey', 'com.webos.app.hdmi4', true,
   'the explicit preference works without an earlier LG Home preference');
 check({ openOnPowerOn: true, lgAutoLaunch: 'off' }, 'localKey', 'com.webos.app.hdmi4', true,

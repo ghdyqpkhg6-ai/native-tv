@@ -2184,3 +2184,20 @@ app, volume, remote) is a child process reading from a pipe. When the server was
 SIGKILL after 8 s), its `getPowerState` subscription was left running with parent 1, blocked until the TV next had
 power news; eight of them had piled up after a day of restarts (ages 7 minutes to 4 hours). `posix_spawn` cannot ask a
 child to die with its parent, so `tvwebctl stop` now ends any `luna-send -i` whose parent is 1 after the server is gone.
+
+## A start without `startup.sh` (NANO81, webOS 10.3.2)
+
+`tvweb-boot.log` of 17 to 29 December 2026 has 32 cold starts. On the first 30 `startup.sh` ran, 35 to 45 s after
+power-on. On the last two, both on 29 December, it never ran: no SSH, no hooks but Native Tv's own, which start early
+through `com.webos.nativetv.boot`. Opening the Homebrew Channel started `startup.sh` within seconds, and after it the
+next cold start ran it at 44 s again.
+
+- **The Activity Manager is the trigger here.** Its list, asked with `details`, `subscribers`, `current` and `internal`
+  all true, then held `org.webosbrew.hbchannel.service.autostart`, waiting for `core-boot-done`; without all four flags the
+  reply leaves such activities out. On this TV `activitymanager` starts 37 s after power-on and the Homebrew Channel's
+  service 36 s, unlike the B3 above, whose Activity Manager came 19 s after the service.
+- **What removed the booking is not known.** Native Tv was updated once between the last start that ran the script and the
+  first that did not, but an update with the booking in place left it there.
+- **`luna://org.webosbrew.hbchannel.service/autostart` from a root shell** answers `Startup script already executed.`
+  once the script has run. Otherwise it runs it and books the activity again, which is what the Homebrew Channel's page
+  does when it opens. The boot hook calls it 90 s into a start that has had no `startup.sh`.

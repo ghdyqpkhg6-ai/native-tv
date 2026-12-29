@@ -548,6 +548,25 @@ fi
   /var/lib/tvweb/tvwebctl start
 ) &
 
+# startup.sh, which starts SSH and every other hook in init.d, is run by the
+# Homebrew Channel's service, which the Activity Manager calls at boot by a
+# booking the Homebrew Channel made. On an 86NANO81 (webOS 10.3.2) the booking
+# was gone one day: startup.sh ran at 35-45 s on 30 starts in a row and on none
+# after, so the TV was left without SSH and its other hooks until the Homebrew
+# Channel was opened. An early start does not need startup.sh, so it notices, and
+# asks the service itself, as the Homebrew Channel does when it opens: that
+# runs startup.sh, failsafe mode included, and books the next boot again.
+run_missing_startup() {
+  while [ "$(cut -d. -f1 /proc/uptime)" -lt "$1" ]; do
+    [ -e /tmp/webosbrew_startup ] && return 0
+    sleep 5
+  done
+  [ -e /tmp/webosbrew_startup ] && return 0
+  bootlog "startup.sh has not run: asking the Homebrew Channel to run it"
+  luna-send -n 1 luna://org.webosbrew.hbchannel.service/autostart '{}'
+}
+[ -e /tmp/webosbrew_startup ] || run_missing_startup 90 &
+
 # The early start (assets/early-service) is done with: it left this flag until here.
 rm -f /var/lib/tvweb/early-pending
 
