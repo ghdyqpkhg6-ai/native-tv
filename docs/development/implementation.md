@@ -2118,6 +2118,8 @@ and `/api/home/gallery/upload`. They have a folder and an index of their own, `h
 `fork-tools/sync-wallpapers.ps1` swaps the gallery's folder whole. The app makes the four pictures; the server takes only
 JPEGs of each part's size without metadata, since a photograph taken at home says where home is, and lists one only when
 all four are there. The index is written first when one is removed. Pictures never listed are cleared away after an hour.
+Another edit of a photograph names the one before in `replaces`: every profile with the old one as its wallpaper gets the
+new one, then the old one is removed. A full gallery takes it too.
 
 A failed Home restore persists `restorePending` with the guard stopped; both dashboards keep a retry action until all settings and the Home key are restored. HBC uninstall uses the same owner before removing the app, and skips Home service writes on TVs that never used it. App absence requires the specific `Invalid appId` response, including raw replies accompanying a non-zero luna-send exit. A failed Home layout restore makes the backup result report partial failure.
 

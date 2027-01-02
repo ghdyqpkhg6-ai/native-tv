@@ -275,6 +275,18 @@ int main() {
     assert(!refused.response["ok"].boolean());
     assert(refused.document.dump() == normalized.dump());
 
+    // Another edit of a photograph: it stays the wallpaper of everybody who had it.
+    Json people = Json::parse("{\"wallpaper\":\"a00000001\",\"profile\":\"a\",\"profiles\":["
+                              "{\"id\":\"a\",\"name\":\"One\",\"layout\":null},"
+                              "{\"id\":\"b\",\"name\":\"Two\",\"layout\":{\"wallpaper\":\"a00000001\"}},"
+                              "{\"id\":\"c\",\"name\":\"Three\",\"layout\":{\"wallpaper\":\"g07\"}}]}");
+    const HomeDocumentUpdate moved = replaceHomeWallpaper(people, "a00000001", "a00000002");
+    assert(moved.changed && moved.document["wallpaper"].string() == "a00000002");
+    assert(moved.document["profiles"].size() == 3 && !moved.document["profiles"][0]["layout"].isObject());
+    assert(moved.document["profiles"][1]["layout"]["wallpaper"].string() == "a00000002");
+    assert(moved.document["profiles"][2]["layout"]["wallpaper"].string() == "g07");
+    assert(!replaceHomeWallpaper(moved.document, "a00000001", "a00000003").changed);
+
     std::cout << "Native Home profiles and layouts passed.\n";
     return 0;
 }

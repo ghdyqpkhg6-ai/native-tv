@@ -382,6 +382,8 @@ class HttpFrontDoor {
     void sendGalleryError(HttpExchange &exchange, service::GalleryResult result, const std::string &error) const;
     void handleGalleryUpload(HttpExchange &exchange) const;
     void handleGalleryChange(HttpExchange &exchange) const;
+    // Every profile whose wallpaper is the gallery picture `from` gets `to`.
+    bool moveHomeWallpaper(const std::string &from, const std::string &to, std::string &error) const;
     void handleHomeWallpapersRemove(HttpExchange &exchange) const;
     void sendHomeRecentApps(HttpExchange &exchange) const;
     void sendHomeRecentAppImage(HttpExchange &exchange) const;

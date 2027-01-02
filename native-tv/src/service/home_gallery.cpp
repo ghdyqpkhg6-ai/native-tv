@@ -109,10 +109,13 @@ std::vector<Json> readItems(const std::string &dataRoot) {
         if (sentPhotoId(item["id"].string()) && w >= 1 && w <= 1920 && h >= 1 && h <= 1080 &&
             (orientation == "landscape" || orientation == "portrait" || orientation == "square"))
             items.push_back(item);
-        if (items.size() >= kGalleryLimit)
+        if (items.size() > kGalleryLimit) // one more, while a photograph takes the place of another
             break;
     }
     return items;
+}
+bool sentPhotoIn(const std::vector<Json> &items, const std::string &id) {
+    return std::any_of(items.begin(), items.end(), [&](const Json &item) { return item["id"].string() == id; });
 }
 bool writeItems(int folder, const std::vector<Json> &items, std::string &error) {
     Json list = Json::array();
@@ -136,7 +139,7 @@ void removeOrphans(int folder, const std::string &path, const std::vector<Json> 
         if (!sentPhotoId(id) || fstatat(folder, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0 ||
             now - info.st_mtime < kOrphanSeconds)
             continue;
-        if (std::none_of(items.begin(), items.end(), [&](const Json &item) { return item["id"].string() == id; }))
+        if (!sentPhotoIn(items, id))
             stale.push_back(name);
     }
     closedir(entries);
@@ -193,6 +196,11 @@ Json sentPhotos(const std::string &dataRoot) {
     for (const Json &item : readItems(dataRoot))
         list.add(item);
     return list;
+}
+
+bool sentPhotoHere(const std::string &dataRoot, const std::string &id) {
+    std::lock_guard<std::mutex> lock(galleryMutex);
+    return sentPhotoIn(readItems(dataRoot), id);
 }
 
 std::string sentPhotosRevision(const std::string &dataRoot) {
@@ -296,7 +304,10 @@ GalleryResult addSentPhoto(const std::string &dataRoot, const Json &photo, std::
         return fail(GalleryResult::badRequest, error, "orientation must be landscape, portrait or square");
     if (!tone.empty() && tone != "day" && tone != "evening" && tone != "night")
         return fail(GalleryResult::badRequest, error, "tone must be day, evening or night");
-    const size_t others = homeWallpaperStatus(dataRoot)["gallery"].size();
+    const std::string replaced = photo["replaces"].string();
+    if (photo.has("replaces") && !sentPhotoId(replaced))
+        return fail(GalleryResult::badRequest, error, "replaces must be the id of a photograph sent before");
+    const GalleryCounts before = galleryCounts(homeWallpaperStatus(dataRoot)["gallery"]);
 
     std::lock_guard<std::mutex> lock(galleryMutex);
     const std::string path = sentFolder(dataRoot);
@@ -311,7 +322,8 @@ GalleryResult addSentPhoto(const std::string &dataRoot, const Json &photo, std::
     const auto same = std::find_if(items.begin(), items.end(), [&](const Json &item) { return item["id"].string() == id; });
     if (same != items.end())
         items.erase(same);
-    else if (others >= kGalleryLimit)
+    else if (before.all - before.sent + items.size() >=
+             kGalleryLimit + (sentPhotoIn(items, replaced) ? 1 : 0)) // counted here: two may be sending
         return fail(GalleryResult::full, error, "the gallery is full");
     Json item = Json::object();
     item.set("id", Json::text(id));
