@@ -1,6 +1,7 @@
 #include "graphics/image_loader.hpp"
 #include <SDL.h>
 #include <SDL_image.h>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
