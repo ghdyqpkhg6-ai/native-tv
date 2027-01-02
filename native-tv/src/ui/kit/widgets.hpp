@@ -282,7 +282,6 @@ struct SettingsRow {
     float level = -1;     // 0..1: the whole row is a bar filled this far
     float mark = -1;      // 0..1: a tick on the chosen one of several
 };
-<<<<<<< HEAD
 // A list in a theme with look::grouped: runs of rows on rounded cards with hairlines between them, and one
 // light pill that glides to the focused row. Words take the pill's ink exactly where it lies under them.
 struct GroupedList {
@@ -307,12 +306,9 @@ struct Segments {
 std::vector<Rect> segmentBoxes(const Glyphs &glyphs, const std::vector<std::string> &labels, float x, float y,
                                float width);
 void segments(Paint paint, const Segments &item);
-||||||| 2d47fb8
-=======
 // The room a row's value has: a third of the row, or what its title leaves where that is too little.
 float settingsValueWidth(const Glyphs &glyphs, float rowWidth, const std::string &title,
                          const std::string &value, bool stepper);
->>>>>>> v0.129.0
 void settingsRow(Paint paint, const SettingsRow &row);
 // 68x38 in `rect`. `rowFocus` darkens the ring and knob once the row's fill turns light.
 void toggle(Paint paint, Rect rect, float on, float rowFocus = 0);

@@ -64,26 +64,17 @@ void Application::rebuildHome() {
             if (cards[i].id == oldId)
                 home.column = i;
     }
-<<<<<<< HEAD
-    // A dock's apps run six to a row, and a kind's look::columns, so an edit or a feed that adds Search can
-    // move the focused app to another of its rows: the focus follows it.
-    if (!oldId.empty() && (home::onDock(home.tabs[home.tab].key) ||
-                           (kit::look::columns > 0 && home.tabs[home.tab].key == "apps"))) {
-||||||| 2d47fb8
-    // A dock's apps run six to a row, so an edit or a feed that adds Search can move the focused app to
-    // another of its rows: the focus follows it.
-    if (!oldId.empty() && home::onDock(home.tabs[home.tab].key)) {
-=======
     // An edit or a feed that adds Search can move one of Home's apps between the dock and the row under
-    // it: the focus follows it. The same app in the Apps page's rows is another card.
-    if (!oldId.empty() && dock && home::isApps(oldRow) && !oldRow.appsPage) {
->>>>>>> v0.129.0
+    // it, and an app of the Apps page to another of its kind's rows where a kind runs look::columns to a
+    // row: the focus follows it. The same app in the other list is another card.
+    const bool wrapped = kit::look::columns > 0 && home.tabs[home.tab].key == "apps";
+    if (!oldId.empty() && home::isApps(oldRow) && ((dock && !oldRow.appsPage) || wrapped)) {
         bool held = false;
         if (home.row < home.rows.size())
             for (const Card &card : home.rows[home.row].cards)
                 held = held || card.id == oldId;
         for (size_t r = 0; !held && r < home.rows.size(); ++r)
-            if (home::isApps(home.rows[r]) && !home.rows[r].appsPage)
+            if (home::isApps(home.rows[r]) && home.rows[r].appsPage == oldRow.appsPage)
                 for (size_t c = 0; !held && c < home.rows[r].cards.size(); ++c)
                     if (home.rows[r].cards[c].id == oldId) {
                         home.row = r;
@@ -101,18 +92,11 @@ std::vector<CardRow> Application::homeRowsFor(const std::string &tab) const {
     if (tab == "home" && !kit::look::discover)
         return compactHomeRows(state_.catalogue, state_.guide, state_.stats);
     if (tab == "home" && kit::look::dock)
-<<<<<<< HEAD
-        rows = dockRows(std::move(rows), state_.titleSearch());
+        return dockRows(state_.catalogue, state_.discover, state_.guide, state_.titleSearch());
+    std::vector<CardRow> rows = homeRows(tab, state_.catalogue, state_.discover, state_.guide);
     if (tab == "apps" && kit::look::columns > 0)
         rows = wrapKindRows(rows, static_cast<size_t>(kit::look::columns));
     return rows;
-||||||| 2d47fb8
-        rows = dockRows(std::move(rows), state_.titleSearch());
-    return rows;
-=======
-        return dockRows(state_.catalogue, state_.discover, state_.guide, state_.titleSearch());
-    return homeRows(tab, state_.catalogue, state_.discover, state_.guide);
->>>>>>> v0.129.0
 }
 void Application::themeChanged() {
     // The theme the client started in has nothing to redo, unless Home's data was already asked for under

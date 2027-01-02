@@ -509,13 +509,7 @@ struct Walk {
     static bool known(const std::string &name) {
         static const std::set<std::string> exact = {
             "home", "quick", "quick:recents", "profiles", "details", "rename", "search", "pin",
-<<<<<<< HEAD
             "live", "catalog", "qr", "dashboard", "tvtheme", "youtube-account"};
-||||||| 2d47fb8
-            "live", "catalog", "qr", "dashboard"};
-=======
-            "live", "catalog", "qr", "dashboard", "tvtheme"};
->>>>>>> v0.129.0
         if (exact.count(name))
             return true;
         for (const char *prefix : {"dashboard:", "quick:", "setup:"})
@@ -872,24 +866,12 @@ struct Walk {
             press(Key::Ok);
         }
         {
-<<<<<<< HEAD
-            // The drawer's own "Recent apps" row (OK, Right or a click on it) is the other way in.
-||||||| 2d47fb8
-            // The drawer's own "Recent apps" row (OK or a click on it) is the other way in.
-=======
-            // The drawer's own "Recent apps" row (OK or a click on it) is the other way in. The OK can
+            // The drawer's own "Recent apps" row (OK, Right or a click on it) is the other way in. The OK can
             // be one of several keys in a step, so only the keys that close the drawer are ruled out.
->>>>>>> v0.129.0
             const std::string &action = trail.back();
             Json drawer = app().snapshot();
             if (before == "quick" && drawer["closing"].boolean() && drawer["focus"].string() == "Recent apps" &&
-<<<<<<< HEAD
-                (action == "OK" || action == "Right" || action.compare(0, 5, "click") == 0))
-||||||| 2d47fb8
-                (action == "OK" || action.compare(0, 5, "click") == 0))
-=======
                 action != "Back" && action != "Left")
->>>>>>> v0.129.0
                 sawRecentsRow = true;
             else if (before != "quick")
                 sawRecentsRow = false;
@@ -973,15 +955,10 @@ int main() {
     for (const std::string &theme : themes)
     for (unsigned seed = only ? static_cast<unsigned>(std::atoi(only)) : 0;
          seed < (only ? static_cast<unsigned>(std::atoi(only)) + 1 : seeds); ++seed) {
-<<<<<<< HEAD
-        kit::useTheme(theme);
-||||||| 2d47fb8
-=======
         if (!kit::useTheme(theme)) { // each walk starts in it: the theme picker is on the way
             std::printf("no theme %s\n", theme.c_str());
             return 1;
         }
->>>>>>> v0.129.0
         Walk walk(seed);
         walk.verbose = only != nullptr;
         try {

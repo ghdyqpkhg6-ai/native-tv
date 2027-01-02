@@ -94,7 +94,6 @@ struct Palette {
     float dockEditLift;
     float heroTop;
     float dotsTop;
-<<<<<<< HEAD
     bool floating;
     float columns;
     float kindsTop;
@@ -102,10 +101,7 @@ struct Palette {
     float softVeil;
     bool glide;
     bool grouped;
-||||||| 2d47fb8
-=======
     bool settingsSplit;
->>>>>>> v0.129.0
     float sm;
     float md;
     float lg;
@@ -173,7 +169,6 @@ constexpr Palette nGoogleTv = {
     240,
     226,
     488,
-<<<<<<< HEAD
     false,
     0,
     180,
@@ -181,10 +176,7 @@ constexpr Palette nGoogleTv = {
     0,
     false,
     false,
-||||||| 2d47fb8
-=======
     false,
->>>>>>> v0.129.0
     8,
     12,
     20,
@@ -245,10 +237,10 @@ constexpr Palette nCalm = {
     58,
     false,
     false,
-    790,
-    256,
+    770,
+    300,
     54,
-    680,
+    660,
     240,
     226,
     488,
@@ -259,6 +251,7 @@ constexpr Palette nCalm = {
     0.36f,
     true,
     true,
+    false,
     10,
     18,
     22,
@@ -326,7 +319,6 @@ constexpr Palette nOledCare = {
     240,
     226,
     488,
-<<<<<<< HEAD
     false,
     0,
     180,
@@ -334,10 +326,7 @@ constexpr Palette nOledCare = {
     0,
     false,
     false,
-||||||| 2d47fb8
-=======
     false,
->>>>>>> v0.129.0
     8,
     12,
     20,
@@ -404,8 +393,7 @@ constexpr Palette nAppleTv = {
     660,
     240,
     150,
-<<<<<<< HEAD
-    686,
+    666,
     false,
     0,
     180,
@@ -413,12 +401,7 @@ constexpr Palette nAppleTv = {
     0,
     false,
     false,
-||||||| 2d47fb8
-    686,
-=======
-    666,
     true,
->>>>>>> v0.129.0
     10,
     18,
     26,
@@ -505,7 +488,6 @@ extern const float &dockRise;
 extern const float &dockEditLift;
 extern const float &heroTop;
 extern const float &dotsTop;
-<<<<<<< HEAD
 extern const bool &floating;
 extern const float &columns;
 extern const float &kindsTop;
@@ -513,10 +495,7 @@ extern const bool &soft;
 extern const float &softVeil;
 extern const bool &glide;
 extern const bool &grouped;
-||||||| 2d47fb8
-=======
 extern const bool &settingsSplit;
->>>>>>> v0.129.0
 } // namespace look
 namespace type {
 constexpr const char *family = "Google Sans Flex";
@@ -653,7 +632,6 @@ constexpr float keyWide = 120;
 constexpr float keySpace = 450;
 constexpr float keyDone = 260;
 constexpr float appNameGap = 12;
-<<<<<<< HEAD
 constexpr float cardAvatar = 68;
 constexpr float headTop = 56;
 constexpr float headGap = 16;
@@ -673,8 +651,6 @@ constexpr float wideCardW = 320;
 constexpr float wideCardH = 180;
 constexpr float wideCardGap = 40;
 constexpr float rise = 14;
-||||||| 2d47fb8
-=======
 constexpr float splitListX = 960;
 constexpr float splitListW = 880;
 constexpr float splitListTop = 76;
@@ -686,7 +662,6 @@ constexpr float splitTileTop = 160;
 constexpr float splitIcon = 128;
 constexpr float splitTitleGap = 32;
 constexpr float splitHintTop = 884;
->>>>>>> v0.129.0
 constexpr int dotSlots = 6;
 constexpr int tileCols = 6;
 constexpr int statCols = 4;

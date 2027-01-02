@@ -73,10 +73,14 @@ ListStyle splitStyle() {
             l::splitListX, l::splitListW - kRowReach, false, true};
 }
 ListStyle sectionsStyle(bool split) {
-    return split ? splitStyle() : ListStyle{listViewport(), kListX, kListW - 16, true};
+    return split ? splitStyle()
+                 : ListStyle{listViewport(), kListX, kit::look::grouped ? kGroupListW : kListW - 16, true};
 }
 ListStyle rowsStyle(bool split, bool tabs) {
-    return split ? splitStyle() : ListStyle{rowsViewport(tabs), kPaneX, kPaneW - kRowReach, false};
+    if (split)
+        return splitStyle();
+    return kit::look::grouped ? ListStyle{rowsViewport(tabs), kGroupPaneX, kGroupPaneW, false}
+                              : ListStyle{rowsViewport(tabs), kPaneX, kPaneW - kRowReach, false};
 }
 // The heading a subsection becomes in a split page.
 std::string pageHeadingId(const std::string &title) {
@@ -93,17 +97,8 @@ class SettingsScreen final : public ScreenView {
     // `group` is the section the route names, or empty for the first one; `page` the title of the
     // section's page to open on, or empty for the first one.
     SettingsScreen(const std::string &group, const std::string &page)
-<<<<<<< HEAD
-        : groups_(settingGroups()), sections_("sec", {listViewport(), kListX, kit::look::grouped ? kGroupListW : kListW - 16, true}),
-          rows_("set", {rowsViewport(false), kit::look::grouped ? kGroupPaneX : kPaneX,
-                        kit::look::grouped ? kGroupPaneW : kPaneW - kRowReach, false}) {
-||||||| 2d47fb8
-        : groups_(settingGroups()), sections_("sec", {listViewport(), kListX, kListW - 16, true}),
-          rows_("set", {rowsViewport(false), kPaneX, kPaneW - kRowReach, false}) {
-=======
-        : groups_(settingGroups()), split_(kit::look::settingsSplit),
+        : groups_(settingGroups()), split_(kit::look::settingsSplit), grouped_(kit::look::grouped),
           sections_("sec", sectionsStyle(split_)), rows_("set", rowsStyle(split_, false)) {
->>>>>>> v0.129.0
         for (size_t i = 0; i < groups_.size(); ++i)
             if (groups_[i].key == group) {
                 section_ = i;
@@ -169,24 +164,12 @@ class SettingsScreen final : public ScreenView {
             return true;
         }
         if (zone_ == Zone::Sections) {
-<<<<<<< HEAD
             // Where Settings was opened from; Home as it was when that was Home, or when it was a page
-            // Settings itself opened: going back to that one would lead here again.
-||||||| 2d47fb8
-            // Where Settings was opened from; Home as it was when that was Home.
-=======
-            // Where Settings was opened from; Home as it was when that was Home. A page Settings
-            // opened itself returned here, and going back to it would never end.
->>>>>>> v0.129.0
+            // Settings itself opened: going back to that one would lead here again and never end.
             std::string from = host.cameFrom();
             bool sibling = from.empty() || from.compare(0, 9, "dashboard") == 0 ||
                            from == "settings" || from == "catalog" || from == "live" ||
-<<<<<<< HEAD
                            from.compare(0, 7, "tvtheme") == 0 || from.compare(0, 5, "setup") == 0 ||
-||||||| 2d47fb8
-=======
-                           from == "tvtheme" || from.compare(0, 5, "setup") == 0 ||
->>>>>>> v0.129.0
                            from.compare(0, 4, "tab:") == 0;
             host.open(sibling ? "home" : returnRoute(from));
             return true;
@@ -240,7 +223,7 @@ class SettingsScreen final : public ScreenView {
     bool update(ScreenHost &host) override {
         const double now = host.nowMs();
         syncFocus(host, false);
-        if (split_ != kit::look::settingsSplit)
+        if (split_ != kit::look::settingsSplit || grouped_ != kit::look::grouped)
             relay(host);
         sections_.update(host);
         rows_.update(host);
@@ -498,6 +481,7 @@ class SettingsScreen final : public ScreenView {
     // The theme changed under the page: the same rows in the other layout.
     void relay(ScreenHost &host) {
         split_ = kit::look::settingsSplit;
+        grouped_ = kit::look::grouped;
         if (split_ && zone_ == Zone::Tabs)
             zone_ = Zone::Rows;
         sections_.place(host, sectionsStyle(split_));
@@ -1140,7 +1124,7 @@ class SettingsScreen final : public ScreenView {
     }
 
     std::vector<SettingGroup> groups_;
-    bool split_; // the layout in use, which follows look::settingsSplit
+    bool split_, grouped_; // the layout in use, which follows look::settingsSplit and look::grouped
     SettingsList sections_, rows_;
     Zone zone_ = Zone::Sections;
     size_t section_ = 0, page_ = 0;
