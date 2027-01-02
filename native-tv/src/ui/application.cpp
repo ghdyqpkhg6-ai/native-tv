@@ -206,7 +206,17 @@ void Application::askCaps() {
         dirty_ = true;
 }
 bool Application::coveredForCaps() const {
-    return holdForCaps_ && !capsAnswered_ && now_ < kCapsCoverMs;
+    // A Home that was on show before has its setup behind it.
+    return holdForCaps_ && !capsAnswered_ && !remembered_ && now_ < kCapsCoverMs;
+}
+void Application::remember(const Json &catalogue) {
+    if (!catalogue["layout"].isObject() || state_.catalogue.valid() || state_.screen != Screen::Home || screen_)
+        return;
+    state_.catalogue = catalogue;
+    remembered_ = true;
+    rebuildHome();
+    syncWallpaper();
+    dirty_ = true;
 }
 void Application::active(bool value) {
     active_ = value;

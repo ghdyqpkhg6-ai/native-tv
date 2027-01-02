@@ -290,6 +290,21 @@ void ImageLoader::provide(const std::string &id, std::string bytes, double nowMs
             wake_.notify_one();
         }
 }
+void ImageLoader::replace(const std::string &id, std::string bytes, double nowMs) {
+    const auto found = slots_.find(id);
+    if (found == slots_.end())
+        return;
+    for (auto &slot : found->second)
+        if (slot->state == Slot::State::Ready) {
+            store_.destroy(slot->texture);
+            resident_ -= slot->bytes;
+            const unsigned used = slot->usedTick;
+            slot = std::make_shared<Slot>(id, slot->width, slot->height, slot->fit);
+            slot->usedTick = used;
+            slot->retryAtMs = nowMs + kRetryMs;
+        }
+    provide(id, std::move(bytes), nowMs);
+}
 void ImageLoader::fail(const std::string &id, double nowMs) {
     auto found = slots_.find(id);
     if (found == slots_.end())

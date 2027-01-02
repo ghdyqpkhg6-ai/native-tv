@@ -933,7 +933,7 @@ void Application::homeOpenTick() {
 void Application::homeBeat(const Response *reply) {
     if (!reply) {
         if (!active_ || state_.screen == Screen::Splash || !state_.catalogue.valid() ||
-            !due(now_, flow_.beatAt))
+            remembered_ || !due(now_, flow_.beatAt))
             return;
         flow_.beatAt = now_ + kBeatMs;
         services_.write("beat", Operation::HomeBeat, Json::object());

@@ -268,6 +268,34 @@ void testUploadOrderAndBudget() {
           "Even a budget smaller than a row still makes progress");
 }
 
+// Fork: an icon shown from the client's own copy whose picture the server has changed since.
+void testReplacesAPictureOnShow() {
+    StubStore store;
+    ImageLoader loader(store, [](const std::string &) { return true; }, 1 << 20, 1,
+                       [](const std::string &bytes, int width, int height, ImageFit fit) {
+                           return solid(bytes == "new" ? 20 : 10, 10)(bytes, width, height, fit);
+                       });
+    double now = 0;
+    auto width = [&] { return loader.get("app:a", 10, 10, ImageFit::Cover, now).width; };
+    auto wait = [&](int wanted) {
+        for (int i = 0; i < 400 && width() != wanted; ++i) {
+            loader.pump(1 << 20, now += 16);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return width() == wanted;
+    };
+    (void)width();
+    loader.provide("app:a", "old", now);
+    check(wait(10), "The kept picture shows");
+    loader.provide("app:a", "new", now);
+    for (int i = 0; i < 20; ++i)
+        loader.pump(1 << 20, now += 16);
+    check(width() == 10, "A second answer alone changes nothing");
+    loader.replace("app:a", "new", now);
+    check(wait(20) && store.alive() == 1, "The server's picture takes its place, and the old texture goes");
+    loader.replace("app:unknown", "new", now);
+}
+
 void testLeastRecentlyUsedEviction() {
     StubStore store;
     int fetches = 0;
@@ -420,6 +448,7 @@ int main() {
         testDecode();
         testOffThreadAndFade();
         testUploadOrderAndBudget();
+        testReplacesAPictureOnShow();
         testLeastRecentlyUsedEviction();
         testIdlePumpsKeepVisiblePictures();
         testFailureAndRetry();

@@ -242,7 +242,7 @@ void Application::response(const Response &response) {
             // after a while, asking again quickly meanwhile. When the TV starts from cold, Home is up
             // a second or two before the server, and the message then stood for the ten seconds to the
             // next refresh.
-            if (!state_.catalogue.valid()) {
+            if (!state_.catalogue.valid() || remembered_) {
                 if (!flow_.unansweredAt)
                     flow_.unansweredAt = std::max<uint32_t>(now_, 1);
                 refreshAt_ = now_ + kAskAgainMs;
@@ -293,6 +293,7 @@ void Application::response(const Response &response) {
         if (state_.busy && pending_.operation == Operation::SetHomeLayout && state_.catalogue.valid())
             return;
         state_.catalogue = data;
+        remembered_ = false;
         flow_.unansweredAt = 0;
         followTheme(data);
         if (state_.serverSilent) {
