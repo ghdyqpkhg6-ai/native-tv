@@ -32,7 +32,8 @@ class HomeMemory {
     void keepCatalogue(const Json &catalogue);
     // A picture from the server. True when another one was shown from here in its place.
     bool keepPicture(const std::string &asset, const std::string &bytes);
-    // Writes one of the files that changed: for a moment in which nothing is drawn.
+    // Writes one of the files that changed: for a moment in which nothing is drawn, or only Home's wallpaper
+    // moves. Nothing to do costs nothing.
     void writeOne();
 
   private:

@@ -470,6 +470,7 @@ int main(int argc, char **argv) {
                     inputAt = stamp;
                 }
             };
+            Uint32 memoryAt = 5000; // after the start, which has enough to do
             while (!quit && !terminationRequested && app.running()) {
                 // Nothing to draw: sleep until an event or the nearest timer.
                 const bool idle = !fixed && (!active || (!draw && !animating));
@@ -707,6 +708,12 @@ int main(int argc, char **argv) {
                     uploaded > 0 || loader.pendingDecodes() > 0 || loader.fading(now);
                 animating = app.update(now) || loading;
                 const bool ambient = animating && !loading && ambientOnly(app);
+                // Home's wallpaper drifts for as long as it shows, so such a Home is never idle: what it
+                // remembers is written then, a small file a second.
+                if (ambient && static_cast<Sint32>(now - memoryAt) >= 0) {
+                    memory.writeOne();
+                    memoryAt = now + 1000;
+                }
                 draw = animating || draw || fixed;
                 // The last frame of a bounded run is always drawn, so it can be captured.
                 // A run that was only waiting for its sweep ends a moment after it, with the last frame captured.
