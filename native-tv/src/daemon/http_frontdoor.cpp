@@ -17388,6 +17388,18 @@ void HttpFrontDoor::handleGalleryUpload(HttpExchange &exchange) const {
                            "{\"ok\":true}");
 }
 
+bool HttpFrontDoor::moveHomeWallpaper(const std::string &from, const std::string &to, std::string &error) const {
+    std::lock_guard<std::mutex> lock(homeConfigMutex_);
+    JsonFile file(dataFilePath(dataRoot_, "home.json"), 8 * 1024 * 1024);
+    const JsonFileResult stored = file.load();
+    if (!stored.found) {
+        error = stored.error;
+        return stored.error.empty(); // no layout saved yet: nobody has chosen anything
+    }
+    const service::HomeDocumentUpdate update = service::replaceHomeWallpaper(stored.value, from, to);
+    return !update.changed || file.save(update.document, &error);
+}
+
 void HttpFrontDoor::handleGalleryChange(HttpExchange &exchange) const {
     if (!config_.allowControl && !loopbackRequest(exchange.request())) {
         sendPictureUploadError(exchange, 403, say::msg("srv.controlsOff", "controls disabled in config"));
@@ -17399,8 +17411,14 @@ void HttpFrontDoor::handleGalleryChange(HttpExchange &exchange) const {
     const std::string action = payload["action"].string();
     std::string error = "action must be add or remove";
     service::GalleryResult result = service::GalleryResult::badRequest;
-    if (action == "add")
+    if (action == "add") {
         result = service::addSentPhoto(dataRoot_, payload, error);
+        // Another edit of a photograph that is here: whoever has it behind the apps keeps it there, as it is now.
+        const std::string id = payload["id"].string(), before = payload["replaces"].string();
+        if (result == service::GalleryResult::ok && id != before && service::sentPhotoHere(dataRoot_, before))
+            result = moveHomeWallpaper(before, id, error) ? service::removeSentPhotos(dataRoot_, {before}, error)
+                                                          : service::GalleryResult::ioError;
+    }
     else if (action == "remove") {
         std::vector<std::string> ids;
         for (const Json &id : payload["ids"].items())

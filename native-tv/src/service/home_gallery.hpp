@@ -39,6 +39,7 @@ enum class GalleryResult { ok, badRequest, badPicture, metadata, incomplete, ful
 
 // The sent photographs, newest first, as the index has them: id, name, orientation, tone, fitW, fitH.
 Json sentPhotos(const std::string &dataRoot);
+bool sentPhotoHere(const std::string &dataRoot, const std::string &id);
 // Of the index, or "" while there is none.
 std::string sentPhotosRevision(const std::string &dataRoot);
 struct GalleryCounts {
@@ -54,7 +55,8 @@ Json galleryForApp(const std::string &dataRoot);
 // One of the four pictures. It is not in the gallery until addSentPhoto names it.
 GalleryResult saveSentPhotoPart(const std::string &dataRoot, const std::string &id, const std::string &part,
                                 const std::string &bytes, std::string &error);
-// {id, name, orientation, tone}: puts a photograph whose four pictures are here into the gallery.
+// {id, name, orientation, tone}: puts a photograph whose four pictures are here into the gallery. "replaces" names
+// the one it takes the place of, which the caller removes once nothing refers to it any more.
 GalleryResult addSentPhoto(const std::string &dataRoot, const Json &photo, std::string &error);
 // Sent photographs only; any other id refuses the whole request.
 GalleryResult removeSentPhotos(const std::string &dataRoot, const std::vector<std::string> &ids, std::string &error);

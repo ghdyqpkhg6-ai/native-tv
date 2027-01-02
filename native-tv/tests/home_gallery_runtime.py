@@ -193,6 +193,42 @@ def main():
             copy_gallery()
             assert [i["id"] for i in tv.read("/api/home/gallery")["items"]] == ["g01", second]
 
+            # Another edit of a photograph takes its place, behind the apps too.
+            def replace(name, old):
+                photo_id, parts = photo(name)
+                for part, data in parts.items():
+                    assert tv.upload(photo_id, part, data)[0] == 200
+                return photo_id, tv.change({"action": "add", "id": photo_id, "name": "", "orientation": "landscape",
+                                            "replaces": old})
+
+            def behind():
+                return tv.read("/api/home/catalogue?view=1")["layout"]["wallpaper"]
+
+            assert request(tv.port, "/api/home/layout", TOKEN, {"Content-Type": "application/json"}, "POST",
+                           json.dumps({"wallpaper": second}).encode())[0] == 200
+            edited, (status, answer) = replace("two, warmer", second)
+            assert status == 200 and [i["id"] for i in answer["items"]] == ["g01", edited], answer
+            assert behind() == edited and not list(sent.glob(second + "*"))
+            same, (status, answer) = replace("two, warmer", edited)
+            assert status == 200 and same == edited and len(answer["items"]) == 2 and behind() == edited
+            new, (status, answer) = replace("five", second)  # one that is gone: simply a new photograph
+            assert status == 200 and [i["id"] for i in answer["items"]] == ["g01", new, edited] and behind() == edited
+            for bad in ("g01", "", "../index", 7):
+                refused(replace("six", bad)[1], 400, "request")
+
+            # A full gallery takes another edit, and nothing else.
+            index = json.loads((sent / "index.json").read_text())
+            many = dict(index, items=index["items"] + [dict(index["items"][0], id="a%08x" % n) for n in range(198)])
+            shutil.rmtree(copied)
+            (sent / "index.json").write_text(json.dumps(many))
+            refused(replace("six", "a99999999")[1], 409, "full")
+            six, (status, answer) = replace("six", new)
+            assert status == 200 and len(answer["items"]) == 200 and answer["items"][0]["id"] == six
+            assert answer["items"][-1]["id"] == "a%08x" % 197, "the oldest fell off the end"
+            (sent / "index.json").write_text(json.dumps(dict(index, items=[i for i in index["items"] if i["id"] == edited])))
+            copy_gallery()
+            second = edited
+
             # An upload given up is cleared away with the next one, a running one is not.
             assert tv.upload(other, "fill", pictures["fill"])[0] == 200
             os.utime(sent / (other + ".jpg"), (time.time() - 7200,) * 2)

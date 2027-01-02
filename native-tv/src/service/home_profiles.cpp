@@ -698,6 +698,29 @@ HomeDocumentUpdate updateHomeProfile(const Json &input, const Json &body,
     return update;
 }
 
+HomeDocumentUpdate replaceHomeWallpaper(const Json &input, const std::string &from, const std::string &to) {
+    HomeDocumentUpdate update;
+    update.document = normalizeHomeDocument(input);
+    update.response = Json::object();
+    update.response.set("ok", Json::flag(true));
+    const auto replace = [&](Json layout) {
+        if (layout["wallpaper"].string() == from) {
+            layout.set("wallpaper", Json::text(to));
+            update.changed = true;
+        }
+        return layout;
+    };
+    update.document = replace(update.document);
+    Json profiles = Json::array();
+    for (Json profile : update.document["profiles"].items()) {
+        if (profile["layout"].isObject())
+            profile.set("layout", replace(profile["layout"]));
+        profiles.add(profile);
+    }
+    update.document.set("profiles", profiles);
+    return update;
+}
+
 HomeDocumentUpdate updateHomeBooleanSetting(const Json &input,
                                             const std::string &key,
                                             const Json &body) {
