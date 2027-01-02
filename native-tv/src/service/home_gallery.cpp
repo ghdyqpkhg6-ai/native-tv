@@ -19,6 +19,7 @@ namespace {
 const char *const kParts[] = {"fill", "fit", "blur", "thumb"};
 const char *const kFolder = "aurelle";
 const char *const kIndex = "index.json";
+const char *const kIndexCopy = "index-copy.json"; // read only when the index itself cannot be
 constexpr size_t kIndexBytes = 128 * 1024;
 constexpr unsigned long long kReserveBytes = 20ull * 1024 * 1024;
 constexpr time_t kOrphanSeconds = 3600; // pictures nobody added for this long are an upload given up
@@ -100,14 +101,32 @@ int openSentFolder(const std::string &dataRoot, bool create) {
                 return -1;
     return open(sentFolder(dataRoot).c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
 }
+Json readIndex(const std::string &dataRoot, bool *fromCopy = nullptr) {
+    for (const char *name : {kIndex, kIndexCopy}) {
+        const Json index = Json::parse(readSmall(sentFolder(dataRoot) + "/" + name, kIndexBytes));
+        if (fromCopy)
+            *fromCopy = name == kIndexCopy;
+        if (index["items"].isArray())
+            return index;
+    }
+    return Json();
+}
+bool picturesHere(const std::string &dataRoot, const std::string &id) {
+    return std::all_of(std::begin(kParts), std::end(kParts), [&](const char *part) {
+        return fileBytes(sentFolder(dataRoot) + "/" + partFile(id, part)) > 0;
+    });
+}
 std::vector<Json> readItems(const std::string &dataRoot) {
     std::vector<Json> items;
-    const Json index = Json::parse(readSmall(sentFolder(dataRoot) + "/" + kIndex, kIndexBytes));
+    bool fromCopy = false;
+    const Json index = readIndex(dataRoot, &fromCopy);
     for (const Json &item : index["items"].items()) {
         const std::string orientation = item["orientation"].string();
         const double w = item["fitW"].number(), h = item["fitH"].number();
         if (sentPhotoId(item["id"].string()) && w >= 1 && w <= 1920 && h >= 1 && h <= 1080 &&
-            (orientation == "landscape" || orientation == "portrait" || orientation == "square"))
+            (orientation == "landscape" || orientation == "portrait" || orientation == "square") &&
+            // The copy may be one change older and still name a photograph that was taken off.
+            (!fromCopy || picturesHere(dataRoot, item["id"].string())))
             items.push_back(item);
         if (items.size() > kGalleryLimit) // one more, while a photograph takes the place of another
             break;
@@ -124,7 +143,12 @@ bool writeItems(int folder, const std::vector<Json> &items, std::string &error) 
     Json index = Json::object();
     index.set("revision", Json::text(hexOf(list.dump(false), 16)));
     index.set("items", list);
-    return writeWallpaperFile(folder, kIndex, index.dump(false), &error);
+    const std::string text = index.dump(false);
+    if (!writeWallpaperFile(folder, kIndex, text, &error))
+        return false;
+    std::string ignored; // the index is what counts
+    (void)writeWallpaperFile(folder, kIndexCopy, text, &ignored);
+    return true;
 }
 // Pictures of a photograph that was never added: an upload broken off.
 void removeOrphans(int folder, const std::string &path, const std::vector<Json> &items) {
@@ -205,7 +229,7 @@ bool sentPhotoHere(const std::string &dataRoot, const std::string &id) {
 
 std::string sentPhotosRevision(const std::string &dataRoot) {
     std::lock_guard<std::mutex> lock(galleryMutex);
-    const Json index = Json::parse(readSmall(sentFolder(dataRoot) + "/" + kIndex, kIndexBytes));
+    const Json index = readIndex(dataRoot);
     const std::string revision = index["revision"].string();
     return index["items"].size() > 0 && revision.size() == 16 &&
                    revision.find_first_not_of("0123456789abcdef") == std::string::npos ? revision : "";

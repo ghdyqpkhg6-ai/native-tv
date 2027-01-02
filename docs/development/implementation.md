@@ -2118,6 +2118,8 @@ and `/api/home/gallery/upload`. They have a folder and an index of their own, `h
 `fork-tools/sync-wallpapers.ps1` swaps the gallery's folder whole. The app makes the four pictures; the server takes only
 JPEGs of each part's size without metadata, since a photograph taken at home says where home is, and lists one only when
 all four are there. The index is written first when one is removed. Pictures never listed are cleared away after an hour.
+`index-copy.json` is written after the index and read only when that is damaged or gone; what it names without its four
+pictures is left out, as it may be one change older. The next change writes both anew.
 Another edit of a photograph names the one before in `replaces`: every profile with the old one as its wallpaper gets the
 new one, then the old one is removed. A full gallery takes it too.
 

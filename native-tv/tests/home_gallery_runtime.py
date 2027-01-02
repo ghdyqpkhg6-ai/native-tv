@@ -229,6 +229,32 @@ def main():
             copy_gallery()
             second = edited
 
+            # A damaged index, or none: the copy stands in, and the next change writes both anew.
+            extra, _, answer = tv.send("seven", "Seven")
+            kept, whole = [i["id"] for i in answer["items"]], (sent / "index.json").read_text()
+            assert (sent / "index-copy.json").read_text() == whole
+            revision = tv.read("/api/home/gallery")["revision"]
+            for damaged in (whole[:len(whole) // 2], "", "[]", "{}", '{"items": 7}', "\0" * 300, None):
+                (sent / "index.json").unlink()
+                if damaged is not None:
+                    (sent / "index.json").write_text(damaged)
+                answer = tv.read("/api/home/gallery")
+                assert [i["id"] for i in answer["items"]] == kept and answer["revision"] == revision, (damaged, answer)
+            for name in sent.glob("a*.jpg"):  # old enough to be cleared away, were they not in the copy
+                os.utime(name, (time.time() - 7200,) * 2)
+            photo_id, pieces = photo("eight")
+            assert tv.upload(photo_id, "thumb", pieces["thumb"])[0] == 200
+            assert all(len(list(sent.glob(i + "*.jpg"))) == 4 for i in kept if i[0] == "a")
+            # The copy is one change older: what it names without its pictures is not shown.
+            older = (sent / "index-copy.json").read_text()
+            status, answer = tv.change({"action": "remove", "ids": [extra]})
+            assert status == 200 and [i["id"] for i in answer["items"]] == [i for i in kept if i != extra], answer
+            assert json.loads((sent / "index.json").read_text())["items"], "written anew"
+            (sent / "index-copy.json").write_text(older)
+            (sent / "index.json").write_text("{")
+            assert [i["id"] for i in tv.read("/api/home/gallery")["items"]] == [i for i in kept if i != extra]
+            (sent / "index.json").write_text(json.dumps(dict(index, items=[i for i in index["items"] if i["id"] == edited])))
+
             # An upload given up is cleared away with the next one, a running one is not.
             assert tv.upload(other, "fill", pictures["fill"])[0] == 200
             os.utime(sent / (other + ".jpg"), (time.time() - 7200,) * 2)
