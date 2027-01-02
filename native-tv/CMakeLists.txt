@@ -64,7 +64,7 @@ add_library(nativetv_daemon src/daemon/app_tile_manager.cpp
   src/daemon/adblock_manager.cpp src/daemon/config.cpp src/daemon/devtools_firewall.cpp
   src/daemon/daily_backup_scheduler.cpp src/daemon/game_frame_rate.cpp
   src/daemon/home_boot_manager.cpp
-  src/daemon/home_crash_breaker.cpp src/daemon/home_video_player.cpp src/daemon/app_closer.cpp
+  src/daemon/home_crash_breaker.cpp src/daemon/home_last_answer.cpp src/daemon/home_video_player.cpp src/daemon/app_closer.cpp
   src/daemon/usb_power.cpp
   src/daemon/home_orchestrator.cpp
   src/daemon/home_probe_gate.cpp
@@ -481,6 +481,11 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_catalogue_runtime.py")
   add_test(NAME native-home-catalogue-runtime COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_catalogue_runtime.py"
+    "$<TARGET_FILE:nativetv-daemon>" "$<TARGET_FILE:native-fake-luna-send>")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_last_answer_runtime.py")
+  add_test(NAME native-home-last-answer-runtime COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_last_answer_runtime.py"
     "$<TARGET_FILE:nativetv-daemon>" "$<TARGET_FILE:native-fake-luna-send>")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_recent_apps_runtime.py")
