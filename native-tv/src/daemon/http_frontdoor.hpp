@@ -10,6 +10,7 @@
 #include "service/admin_pin.hpp"
 #include "service/dashboard_password.hpp"
 #include "service/app_catalog.hpp"
+#include "service/home_gallery.hpp"
 #include "service/app_package_inspector.hpp"
 #include "service/app_package_fetcher.hpp"
 #include "service/cpu_windows.hpp"
@@ -371,7 +372,15 @@ class HttpFrontDoor {
     void sendHomeDiscover(HttpExchange &exchange) const;
     void sendHomeImage(HttpExchange &exchange) const;
     void sendHomeWallpaper(HttpExchange &exchange) const;
+    bool pictureUploadAllowed(HttpExchange &exchange) const;
+    bool readPictureUpload(HttpExchange &exchange, std::string &bytes) const;
+    void sendPictureUploadError(HttpExchange &exchange, int status, const std::string &error,
+                                bool closeConnection = false, const std::string &code = "") const;
     void handleHomeWallpaperUpload(HttpExchange &exchange) const;
+    void sendGallery(HttpExchange &exchange) const;
+    void sendGalleryError(HttpExchange &exchange, service::GalleryResult result, const std::string &error) const;
+    void handleGalleryUpload(HttpExchange &exchange) const;
+    void handleGalleryChange(HttpExchange &exchange) const;
     void handleHomeWallpapersRemove(HttpExchange &exchange) const;
     void sendHomeRecentApps(HttpExchange &exchange) const;
     void sendHomeRecentAppImage(HttpExchange &exchange) const;

@@ -110,6 +110,8 @@ class ImageLoader {
     ImageView get(const std::string &id, int width, int height, ImageFit fit, double nowMs);
     void provide(const std::string &id, std::string bytes, double nowMs);
     void fail(const std::string &id, double nowMs);
+    // Fork: another picture than the one on show under this id.
+    void replace(const std::string &id, std::string bytes, double nowMs);
     // Call once per frame: takes finished decodes and copies up to `uploadBudgetBytes` of them
     // into textures, oldest request first, a big picture across several frames. Returns the
     // bytes copied.

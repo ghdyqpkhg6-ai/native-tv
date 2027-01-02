@@ -81,6 +81,7 @@
 #include "service/history_recorder.hpp"
 #include "service/home_channels.hpp"
 #include "service/home_catalogue.hpp"
+#include "service/home_gallery.hpp"
 #include "service/home_guide.hpp"
 #include "service/home_now.hpp"
 #include "service/home_wallpapers.hpp"
@@ -1081,6 +1082,18 @@ bool waitForLuna(LunaClient &luna, const std::string &uri, const Json &payload,
     reply = result->reply;
     return reply.error.empty() && reply.response.isObject();
 }
+
+// Holds the one upload of a picture the TV takes at a time.
+struct UploadLock {
+    explicit UploadLock(std::atomic<bool> &flag) : active(flag), held(!flag.exchange(true)) {}
+    ~UploadLock() {
+        if (held) active.store(false);
+    }
+    UploadLock(const UploadLock &) = delete;
+    UploadLock &operator=(const UploadLock &) = delete;
+    std::atomic<bool> &active;
+    const bool held;
+};
 
 struct LunaBatchState {
     std::mutex mutex;
@@ -4342,10 +4355,14 @@ void HttpFrontDoor::sendHomeBeat(HttpExchange &exchange) const {
     response.set("ok", Json::flag(true));
     response.set("enabled", document["enabled"]);
     response.set("build", Json::text(displayVersion() + "@" + std::to_string(startedAtMs_)));
-    response.set("wallpapers", service::homeWallpaperStatus(dataRoot_));
+    const Json wallpapers = service::homeWallpaperStatus(dataRoot_);
+    response.set("wallpapers", wallpapers);
     response.set("layoutVersion", Json::text(std::to_string(layoutVersion)));
-    // Fork: the live wallpaper screen saver is due; the TV app shows it (ui/saver_screen.cpp).
+    // Fork: the screen saver is due; the TV app shows it (ui/saver_screen.cpp), with what "saverSource" says.
     response.set("saver", Json::flag(screenTimeEnforcer_ && screenTimeEnforcer_->saverShowing()));
+    response.set("saverSource", Json::text(service::shownSaverSource(
+        screenTimeEnforcer_ ? screenTimeEnforcer_->saverSource() : "video",
+        service::galleryCounts(wallpapers["gallery"]), service::liveWallpapersOn(currentConfigDocument()))));
     // Whether a screen saver time is set: the TV app then leaves idle screens to the saver.
     response.set("saverOn", Json::flag(screenTimeEnforcer_ && screenTimeEnforcer_->saverEnabled()));
     (void)exchange.respond(200,
@@ -11734,7 +11751,7 @@ bool HttpFrontDoor::createBackup(Json &backup, const Json *settingsContext) cons
         fill("ntp", "{\"port\":123,\"server\":\"\"}");
         fill("screenTime", "{\"action\":\"off\",\"appAction\":\"home\",\"apps\":{},"
                            "\"bedtimeEnd\":\"\",\"bedtimeStart\":\"\",\"dailyMinutes\":0,"
-                           "\"enabled\":false,\"idleMinutes\":0,\"saverMinutes\":0,\"saverVideo\":\"\"}");
+                           "\"enabled\":false,\"idleMinutes\":0,\"saverMinutes\":0,\"saverVideo\":\"\",\"saverSource\":\"video\"}");
         fill("volumeCeiling", service::volumeCeilingSettings(Json::object()).dump().c_str());
         fill("syslog", "{\"port\":514,\"redact\":true,\"server\":\"\","
                        "\"sources\":[\"system\",\"nativetv\"]}");
@@ -17149,79 +17166,37 @@ void HttpFrontDoor::sendHomeWallpaper(HttpExchange &exchange) const {
     (void)exchange.finishResponse();
 }
 
-void HttpFrontDoor::handleHomeWallpaperUpload(HttpExchange &exchange) const {
+// What every upload of a picture to the TV is held to before its body is read; answers when it refuses.
+bool HttpFrontDoor::pictureUploadAllowed(HttpExchange &exchange) const {
     const HttpRequest &request = exchange.request();
-    auto respond = [&exchange](int status, const std::string &error,
-                               bool closeConnection) {
-        Json failure = Json::object();
-        failure.set("ok", Json::flag(false));
-        failure.set("error", Json::text(error));
-        std::vector<HttpHeader> headers = {
-            {"Content-Type", "application/json; charset=utf-8"},
-            {"Cache-Control", "no-store"},
-            {"X-Content-Type-Options", "nosniff"}
-        };
-        if (closeConnection)
-            headers.push_back({"Connection", "close"});
-        (void)exchange.respond(status, headers, failure.dump());
-    };
     if (!config_.allowControl && !loopbackRequest(request)) {
-        respond(403, say::msg("srv.controlsOff", "controls disabled in config"), false);
-        return;
+        sendPictureUploadError(exchange, 403, say::msg("srv.controlsOff", "controls disabled in config"));
+        return false;
     }
-
     std::string contentType = request.header("content-type");
     std::transform(contentType.begin(), contentType.end(), contentType.begin(),
                    [](unsigned char character) {
                        return static_cast<char>(std::tolower(character));
                    });
     if (contentType != "image/jpeg") {
-        respond(415, "Content-Type must be image/jpeg", false);
-        return;
+        sendPictureUploadError(exchange, 415, "Content-Type must be image/jpeg");
+        return false;
     }
-    if (rejectCrossSitePost(exchange))
-        return;
+    return !rejectCrossSitePost(exchange);
+}
 
-    const std::string slot = [&request]() {
-        std::string value;
-        if (!uniqueQueryParameter(request.query, "slot", value))
-            return std::string();
-        return value;
-    }();
-    if (slot != "morning" && slot != "afternoon" && slot != "evening" &&
-        slot != "night") {
-        respond(400, say::msg("srv.home.wallSlot", "unknown wallpaper slot"), false);
-        return;
-    }
-
-    const std::string transferEncoding = request.header("transfer-encoding");
-    if (!transferEncoding.empty() || request.contentLength < 1 ||
-        request.contentLength > 5 * 1024 * 1024) {
-        respond(413, say::msg("srv.home.wallUploadSize",
-                              "The uploaded JPEG must be at most 5 MB and state its size."),
-                true);
-        return;
-    }
-
-    bool expected = false;
-    if (!homeWallpaperUploadActive_.compare_exchange_strong(expected, true)) {
-        respond(409, say::msg("srv.home.wallUploading",
-                              "Wait for the wallpaper upload to finish."), false);
-        return;
-    }
-    struct UploadFlagReset {
-        std::atomic<bool> &active;
-        ~UploadFlagReset() { active.store(false); }
-    } uploadFlagReset{homeWallpaperUploadActive_};
-
+// The JPEG in the request's body, one upload at a time (UploadLock). Answers when it refuses.
+bool HttpFrontDoor::readPictureUpload(HttpExchange &exchange, std::string &bytes) const {
+    const HttpRequest &request = exchange.request();
     const size_t maximumBytes = 5 * 1024 * 1024;
-    if (!exchange.setBodyLimit(maximumBytes)) {
-        respond(413, say::msg("srv.home.wallUploadSize",
-                              "The uploaded JPEG must be at most 5 MB and state its size."),
-                true);
-        return;
+    const std::string tooLarge = say::msg("srv.home.wallUploadSize",
+                                          "The uploaded JPEG must be at most 5 MB and state its size.");
+    if (!request.header("transfer-encoding").empty() || request.contentLength < 1 ||
+        request.contentLength > static_cast<long long>(maximumBytes) || !exchange.setBodyLimit(maximumBytes)) {
+        sendPictureUploadError(exchange, 413, tooLarge, true);
+        return false;
     }
-    std::string bytes;
+    bytes.clear();
     bytes.reserve(static_cast<size_t>(request.contentLength));
     char buffer[65536];
     while (bytes.size() < static_cast<size_t>(request.contentLength)) {
@@ -17229,24 +17204,57 @@ void HttpFrontDoor::handleHomeWallpaperUpload(HttpExchange &exchange) const {
             sizeof(buffer), static_cast<size_t>(request.contentLength) - bytes.size());
         const int count = exchange.readBody(buffer, capacity);
         if (count <= 0) {
-            const bool tooLarge = exchange.bodyLimitExceeded();
-            homeWallpaperUploadActive_.store(false);
-            respond(tooLarge ? 413 : 400,
-                    tooLarge
-                        ? say::msg("srv.home.wallUploadSize",
-                                   "The uploaded JPEG must be at most 5 MB and state its size.")
-                        : say::msg("srv.home.wallUploadImage",
-                                   "Choose a valid JPEG up to 1920 × 1080 pixels."),
-                    true);
-            return;
+            if (exchange.bodyLimitExceeded())
+                sendPictureUploadError(exchange, 413, tooLarge, true);
+            else
+                sendPictureUploadError(exchange, 400, say::msg("srv.home.wallUploadImage",
+                                       "Choose a valid JPEG up to 1920 × 1080 pixels."), true);
+            return false;
         }
         bytes.append(buffer, static_cast<size_t>(count));
     }
+    return true;
+}
 
+void HttpFrontDoor::sendPictureUploadError(HttpExchange &exchange, int status, const std::string &error,
+                                           bool closeConnection, const std::string &code) const {
+    Json failure = Json::object();
+    failure.set("ok", Json::flag(false));
+    failure.set("error", Json::text(error));
+    if (!code.empty()) failure.set("code", Json::text(code));
+    std::vector<HttpHeader> headers = {
+        {"Content-Type", "application/json; charset=utf-8"},
+        {"Cache-Control", "no-store"},
+        {"X-Content-Type-Options", "nosniff"}
+    };
+    if (closeConnection)
+        headers.push_back({"Connection", "close"});
+    (void)exchange.respond(status, headers, failure.dump());
+}
+
+void HttpFrontDoor::handleHomeWallpaperUpload(HttpExchange &exchange) const {
+    if (!pictureUploadAllowed(exchange))
+        return;
+    std::string slot;
+    if (!uniqueQueryParameter(exchange.request().query, "slot", slot) ||
+        (slot != "morning" && slot != "afternoon" && slot != "evening" && slot != "night")) {
+        sendPictureUploadError(exchange, 400, say::msg("srv.home.wallSlot", "unknown wallpaper slot"));
+        return;
+    }
     std::string error;
-    const service::HomeWallpaperSaveResult result = service::saveHomeWallpaper(
-        slot, dataRoot_, bytes, &error);
-    homeWallpaperUploadActive_.store(false);
+    service::HomeWallpaperSaveResult result = service::HomeWallpaperSaveResult::ioError;
+    {
+        UploadLock upload(homeWallpaperUploadActive_);
+        if (!upload.held) {
+            sendPictureUploadError(exchange, 409, say::msg("srv.home.wallUploading",
+                                                           "Wait for the wallpaper upload to finish."));
+            return;
+        }
+        std::string bytes;
+        if (!readPictureUpload(exchange, bytes))
+            return;
+        result = service::saveHomeWallpaper(slot, dataRoot_, bytes, &error);
+    }
     if (result != service::HomeWallpaperSaveResult::saved) {
         int status = 500;
         switch (result) {
@@ -17264,12 +17272,10 @@ void HttpFrontDoor::handleHomeWallpaperUpload(HttpExchange &exchange) const {
                              "Not enough confirmed free space for the wallpaper.");
             break;
         case service::HomeWallpaperSaveResult::ioError:
-            status = 500;
-            break;
         case service::HomeWallpaperSaveResult::saved:
             break;
         }
-        respond(status, error, false);
+        sendPictureUploadError(exchange, status, error);
         return;
     }
 
@@ -17284,6 +17290,87 @@ void HttpFrontDoor::handleHomeWallpaperUpload(HttpExchange &exchange) const {
                             {"Cache-Control", "no-store"},
                             {"X-Content-Type-Options", "nosniff"}},
                            response.dump());
+}
+
+// ---- Fork: photographs sent from Aurelle (service/home_gallery.hpp) -----------------------------
+
+void HttpFrontDoor::sendGallery(HttpExchange &exchange) const {
+    (void)exchange.respond(200,
+                           {{"Content-Type", "application/json; charset=utf-8"},
+                            {"Cache-Control", "no-store"},
+                            {"X-Content-Type-Options", "nosniff"}},
+                           service::galleryForApp(dataRoot_).dump());
+}
+
+// The status and the word an app can act on; the message is for a log.
+void HttpFrontDoor::sendGalleryError(HttpExchange &exchange, service::GalleryResult result,
+                                     const std::string &error) const {
+    using service::GalleryResult;
+    const std::pair<int, const char *> answer =
+        result == GalleryResult::badRequest   ? std::make_pair(400, "request")
+        : result == GalleryResult::badPicture ? std::make_pair(400, "picture")
+        : result == GalleryResult::metadata   ? std::make_pair(400, "metadata")
+        : result == GalleryResult::incomplete ? std::make_pair(409, "incomplete")
+        : result == GalleryResult::full       ? std::make_pair(409, "full")
+        : result == GalleryResult::noSpace    ? std::make_pair(507, "space")
+                                              : std::make_pair(500, "storage");
+    sendPictureUploadError(exchange, answer.first, error, false, answer.second);
+}
+
+void HttpFrontDoor::handleGalleryUpload(HttpExchange &exchange) const {
+    if (!pictureUploadAllowed(exchange))
+        return;
+    std::string id, part;
+    (void)uniqueQueryParameter(exchange.request().query, "id", id);
+    (void)uniqueQueryParameter(exchange.request().query, "part", part);
+    UploadLock upload(homeWallpaperUploadActive_);
+    if (!upload.held) {
+        sendPictureUploadError(exchange, 409, say::msg("srv.home.wallUploading",
+                                                       "Wait for the wallpaper upload to finish."), false, "busy");
+        return;
+    }
+    std::string bytes, error;
+    if (!readPictureUpload(exchange, bytes))
+        return;
+    const service::GalleryResult result = service::saveSentPhotoPart(dataRoot_, id, part, bytes, error);
+    if (result != service::GalleryResult::ok) {
+        sendGalleryError(exchange, result, error);
+        return;
+    }
+    (void)exchange.respond(200,
+                           {{"Content-Type", "application/json; charset=utf-8"},
+                            {"Cache-Control", "no-store"},
+                            {"X-Content-Type-Options", "nosniff"}},
+                           "{\"ok\":true}");
+}
+
+void HttpFrontDoor::handleGalleryChange(HttpExchange &exchange) const {
+    if (!config_.allowControl && !loopbackRequest(exchange.request())) {
+        sendPictureUploadError(exchange, 403, say::msg("srv.controlsOff", "controls disabled in config"));
+        return;
+    }
+    Json payload;
+    if (!readAppInstallJson(exchange, payload))
+        return;
+    const std::string action = payload["action"].string();
+    std::string error = "action must be add or remove";
+    service::GalleryResult result = service::GalleryResult::badRequest;
+    if (action == "add")
+        result = service::addSentPhoto(dataRoot_, payload, error);
+    else if (action == "remove") {
+        std::vector<std::string> ids;
+        for (const Json &id : payload["ids"].items())
+            ids.push_back(id.string());
+        result = service::removeSentPhotos(dataRoot_, ids, error);
+    }
+    if (result != service::GalleryResult::ok) {
+        sendGalleryError(exchange, result, error);
+        return;
+    }
+    if (logger_) // counts only: a photograph's name is nobody's business in a log
+        logger_->info("gallery: " + std::string(action == "add" ? "a photograph was sent from Aurelle"
+                                                                 : "photographs sent from Aurelle were removed"));
+    sendGallery(exchange);
 }
 
 void HttpFrontDoor::handleHomeWallpapersRemove(HttpExchange &exchange) const {
@@ -18762,6 +18849,18 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
         handleHomeWallpaperUpload(exchange);
         return;
     }
+    if (request.uri == "/api/home/gallery" && request.method == "GET") {
+        sendGallery(exchange);
+        return;
+    }
+    if (request.uri == "/api/home/gallery" && request.method == "POST") {
+        handleGalleryChange(exchange);
+        return;
+    }
+    if (request.uri == "/api/home/gallery/upload" && request.method == "POST") {
+        handleGalleryUpload(exchange);
+        return;
+    }
     if (request.uri == "/api/home/icon" && request.method == "GET") {
         sendAppIcon(exchange);
         return;
@@ -19166,9 +19265,19 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                     offered.add(Json::numeric(minutes));
                 idle.set("choices", offered);
                 idle.set("writable", Json::flag(config_.allowControl && config_.allowPower));
-                // Fork: the live wallpaper screen saver's idle time, beside the idle power-off.
+                // Fork: the screen saver's idle time and what it shows, beside the idle power-off.
+                const Json screenTime = service::screenTimeSettings(document, config_.allowPower, true);
+                const bool live = service::liveWallpapersOn(currentConfigDocument());
+                const service::GalleryCounts pictures =
+                    service::galleryCounts(service::homeWallpaperStatus(dataRoot_)["gallery"]);
                 Json saver = Json::object();
-                saver.set("minutes", service::screenTimeSettings(document, config_.allowPower, true)["saverMinutes"]);
+                saver.set("minutes", screenTime["saverMinutes"]);
+                saver.set("source", screenTime["saverSource"]);
+                Json sources = Json::array();
+                if (pictures.sent) sources.add(Json::text("aurelle"));
+                if (pictures.all) sources.add(Json::text("gallery"));
+                if (live) sources.add(Json::text("video"));
+                saver.set("sources", sources);
                 Json saverOffered = Json::array();
                 for (int minutes : service::screenTimeSaverChoices())
                     saverOffered.add(Json::numeric(minutes));
@@ -19177,7 +19286,7 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                 Json copy = Json::object();
                 for (const std::string &key : stats.keys()) copy.set(key, stats[key]);
                 copy.set("idlePowerOff", idle);
-                if (service::liveWallpapersOn(currentConfigDocument()))
+                if (sources.size() > 0)
                     copy.set("saverIdle", saver);
                 stats = copy;
             }

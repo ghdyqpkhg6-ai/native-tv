@@ -64,7 +64,7 @@ void Application::key(Key key) {
             if (key == Key::Up || (key == Key::Down && kit::look::floating)) {
                 home.navigation = true;
                 if (kit::look::floating)
-                    home.nav = key == Key::Up ? home.tabs.size() + 1 : home.tab;
+                    home.nav = key == Key::Up ? home.tabs.size() + 1 : flow_.goingTo();
             }
         } else {
             if (key == Key::Up) {
@@ -81,7 +81,7 @@ void Application::key(Key key) {
                     ++home.row;
                 else if (kit::look::floating && home.tabs.size() > 1) {
                     home.navigation = true;
-                    home.nav = home.tab;
+                    home.nav = flow_.goingTo(); // the pill stands where the page will be
                 }
             }
             if (key == Key::Left && home.column)

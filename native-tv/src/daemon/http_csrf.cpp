@@ -46,6 +46,8 @@ const GuardedRoute kGuardedRoutes[] = {
     {"/api/home/recents", ContentTypeRule::JsonPrefix},
     {"/api/home/beat", ContentTypeRule::JsonPrefix},
     {"/api/home/wallpapers/upload", ContentTypeRule::JpegExact},
+    {"/api/home/gallery", ContentTypeRule::JsonPrefix},
+    {"/api/home/gallery/upload", ContentTypeRule::JpegExact},
     {"/api/youtube/account/link", ContentTypeRule::JsonPrefix},
     {"/api/youtube/account/unlink", ContentTypeRule::JsonPrefix},
     {"/api/youtube/account/use", ContentTypeRule::JsonPrefix},

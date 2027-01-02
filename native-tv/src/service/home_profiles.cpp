@@ -1,4 +1,5 @@
 #include "service/home_profiles.hpp"
+#include "service/home_gallery.hpp"
 #include "service/app_kinds.hpp"
 #include "service/home_videos.hpp"
 #include <algorithm>
@@ -47,14 +48,11 @@ std::string oneOf(const Json &value, const char *const (&allowed)[N], const std:
         if (text == candidate) return text;
     return fallback;
 }
-// A gallery id ("g07"), "slots" for the time-of-day pictures, or "" for none chosen yet.
+// A gallery id ("g07", or one of a photograph sent from Aurelle), "slots" for the time-of-day pictures, or "" for none chosen yet.
 std::string wallpaperChoice(const Json &value, const std::string &fallback) {
     const std::string text = value.string();
     if (text == "slots" || text.empty()) return value.isString() ? text : fallback;
-    if (text.size() >= 2 && text.size() <= 4 && text[0] == 'g' &&
-        text.find_first_not_of("0123456789", 1) == std::string::npos)
-        return text;
-    return fallback;
+    return galleryPhotoId(text) ? text : fallback;
 }
 const char *kPromoApps[] = {"com.webos.app.lgchannels",
                             "com.webos.app.sportsteamsettings",

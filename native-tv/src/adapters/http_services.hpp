@@ -15,6 +15,7 @@ class HttpServices final : public Services {
         std::string channel, path, body;
         unsigned generation;
         bool post, readiness;
+        bool patient; // fork: asked again while the server is not up yet and has taken nothing of it
     };
     std::string origin_;
     std::mutex mutex_;

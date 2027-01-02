@@ -10,6 +10,7 @@
 #include "platform/client_launch.hpp"
 #include "platform/frame_stats.hpp"
 #include "platform/gl_window.hpp"
+#include "platform/home_memory.hpp"
 #include "platform/paths.hpp"
 #include "platform/probe.hpp"
 #include "platform/row_sweep.hpp"
@@ -373,11 +374,18 @@ int main(int argc, char **argv) {
             TextRuns runs(glyphAtlas);
             renderer.setTextRuns(&runs);
             kit::RunGlyphs glyphs(runs, glyphAtlas, iconAtlas);
+            // Fork: what Home showed last, so it opens with it before the server is up. Not in a bounded
+            // run, which shows what the server says and nothing else.
+            const bool remembers = !opts.duration && opts.time < 0;
+            HomeMemory memory(remembers ? homeMemoryFolder(clientServerConfigPath()) : std::string(),
+                              homeMemoryDataRoot(clientServerConfigPath()));
+            const HomeMemory::Ask askServer = [&http](const std::string &id) { return http.image(id) != 0; };
             ImageLoader loader(renderer,
-                               [&http](const std::string &id) { return http.image(id) != 0; });
+                               [&](const std::string &id) { return memory.want(id, askServer); });
             LoaderPictures pictures(loader);
             app.attach(glyphs, pictures);
             app.holdForSetupCheck();
+            app.remember(memory.catalogue());
             markStartup("atlasesMs");
             prewarm(renderer, glyphs, glyphAtlas, iconAtlas, runs);
             markStartup("prewarmMs");
@@ -412,15 +420,26 @@ int main(int argc, char **argv) {
             auto pumpNetwork = [&](Uint32 stamp) {
                 std::vector<Response> replies = http.drain();
                 for (Response &response : replies) {
-                    if (response.channel.compare(0, 6, "image:") != 0)
+                    if (response.ok())
+                        memory.answered(askServer);
+                    if (response.channel.compare(0, 6, "image:") != 0) {
                         app.response(response);
-                    else if (!response.ok()) {
+                        if (response.channel == "catalogue" && response.ok())
+                            memory.keepCatalogue(app.answeredCatalogue());
+                    } else if (!response.ok()) {
                         loader.fail(response.path, stamp);
                         app.imageFailed(response.path);
-                    } else
+                    } else if (memory.keepPicture(response.path, response.bytes))
+                        loader.replace(response.path, std::move(response.bytes), stamp);
+                    else
                         loader.provide(response.path, std::move(response.bytes), stamp);
                 }
-                return !replies.empty();
+                bool given = false;
+                memory.give([&](const std::string &id, std::string bytes) {
+                    loader.provide(id, std::move(bytes), stamp);
+                    given = true;
+                });
+                return given || !replies.empty();
             };
             Uint32 lastNow = 0;
             const char *benchEnv = std::getenv("NATIVETV_DEBUG_BENCH");
@@ -457,6 +476,7 @@ int main(int argc, char **argv) {
                 SDL_Event event;
                 bool pending = false;
                 if (idle) {
+                    memory.writeOne();
                     Uint32 wait = active ? kIdleWaitMs : kPausedWaitMs;
                     const Uint32 waited = clock.tick(SDL_GetTicks());
                     if (active && step < script.size()) {

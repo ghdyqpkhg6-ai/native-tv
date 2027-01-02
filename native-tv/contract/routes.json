@@ -747,6 +747,24 @@
       "notes": "The daemon requires Content-Length, exact image/jpeg, a supported JPEG of at most 5 MiB, and 5 MiB confirmed free-space reserve. Node keeps the standalone fallback."
     },
     {
+      "paths": ["/api/home/gallery"],
+      "methods": ["GET", "POST"],
+      "auth": "token",
+      "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present; POST requires allowControl unless from TV loopback",
+      "bodyLimit": {"max": 8192, "unit": "JS string code units"},
+      "owner": "native",
+      "notes": "Fork: the wallpaper gallery for Aurelle. GET answers revision, max, freeBytes and items (id, name, orientation, source \"aurelle\" or \"\", bytes of a sent photograph). POST {action: \"add\", id, name, orientation, tone} puts a photograph whose four pictures were uploaded into the gallery; {action: \"remove\", ids} removes sent photographs, and refuses the whole request when it names any other. Both answer as GET does. An error carries code: request, picture, metadata, incomplete, full, space, storage or busy (service/home_gallery.hpp)."
+    },
+    {
+      "paths": ["/api/home/gallery/upload"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "Exact image/jpeg content type and same-origin Origin/Host comparison when Origin is present; requires allowControl unless from TV loopback",
+      "bodyLimit": {"max": 5242880, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Fork: one of a photograph's four pictures, ?id= and ?part=fill|fit|blur|thumb. id is \"a\" and the first eight hex digits of the SHA-256 of the fill picture. Requires Content-Length, a supported JPEG of at most 5 MiB and of the part's size, without Exif, XMP, IPTC or a comment, and 20 MiB left free. One upload at a time (409, code busy)."
+    },
+    {
       "paths": ["/api/remotekeys"],
       "methods": ["POST"],
       "auth": "token",

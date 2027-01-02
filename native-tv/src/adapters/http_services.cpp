@@ -94,7 +94,7 @@ unsigned HttpServices::get(const std::string &channel, const std::string &path, 
         lock.unlock();
         return 0;
     }
-    queue.push_back({channel, path, "", generation, false, readiness});
+    queue.push_back({channel, path, "", generation, false, readiness, false});
     condition_.notify_all();
     lock.unlock();
     return generation;
@@ -115,7 +115,8 @@ unsigned HttpServices::write(const std::string &channel, Operation operation, co
         return 0;
     }
     unsigned generation = ++generations_[channel];
-    api_.push_back({channel, path, body.dump(), generation, true, false});
+    // Home opens with what it showed last, so OK may come before the server is there to open the app.
+    api_.push_back({channel, path, body.dump(), generation, true, false, operation == Operation::OpenHomeItem});
     condition_.notify_all();
     lock.unlock();
     return generation;
@@ -242,10 +243,10 @@ void HttpServices::run(bool image) {
                     code == CURLE_GOT_NOTHING || code == CURLE_OPERATION_TIMEDOUT;
                 auto elapsed = std::chrono::duration_cast<ReadinessRetry::Milliseconds>(
                     Clock::now() - readinessStarted);
-                if (!request.readiness ||
-                    !ReadinessRetry::shouldRetry(
-                        retries, ReadinessRetry::retryable(transportFailure, response.status),
-                        elapsed))
+                const bool again = request.readiness
+                                       ? ReadinessRetry::retryable(transportFailure, response.status)
+                                       : request.patient && code == CURLE_COULDNT_CONNECT;
+                if (!ReadinessRetry::shouldRetry(retries, again, elapsed))
                     break;
 
                 auto wait =

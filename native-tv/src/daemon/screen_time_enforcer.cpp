@@ -84,6 +84,7 @@ ScreenTimeEnforcer::ScreenTimeEnforcer(
     document.set("screenTime", settings);
     settings_ = service::screenTimeSettings(document, allowPower_, hasHomeApp_);
     saverVideo_ = settings_["saverVideo"].string();
+    saverSource_ = settings_["saverSource"].string();
     saverEnabled_ = saverMinutes() > 0;
 
     const JsonFileResult saved = switchedOffFile_.load();
@@ -152,6 +153,7 @@ void ScreenTimeEnforcer::applyOnLoop(const Json &settings) {
     {
         std::lock_guard<std::mutex> lock(saverMutex_);
         saverVideo_ = settings_["saverVideo"].string();
+        saverSource_ = settings_["saverSource"].string();
     }
     saverEnabled_ = saverMinutes() > 0;
     if (saverTimer_) loop_.cancelTimer(saverTimer_);
@@ -626,11 +628,13 @@ void ScreenTimeEnforcer::cancelIdle() {
     idleTimer_ = 0;
 }
 
-// ---- Fork: the live wallpaper screen saver ------------------------------------------------------
+// ---- Fork: Native Tv's own screen saver ----------------------------------------------------------
 
 int ScreenTimeEnforcer::saverMinutes() const {
     const Json minutes = settings_["saverMinutes"];
-    return timings_.saverAllowed && minutes.isNumber() ? static_cast<int>(minutes.number()) : 0;
+    // Photographs need no live wallpapers; the video does.
+    const bool allowed = timings_.saverAllowed || settings_["saverSource"].string() != "video";
+    return allowed && minutes.isNumber() ? static_cast<int>(minutes.number()) : 0;
 }
 
 bool ScreenTimeEnforcer::saverShowing() const {
@@ -644,6 +648,11 @@ bool ScreenTimeEnforcer::saverEnabled() const {
 std::string ScreenTimeEnforcer::saverVideo() const {
     std::lock_guard<std::mutex> lock(saverMutex_);
     return saverVideo_;
+}
+
+std::string ScreenTimeEnforcer::saverSource() const {
+    std::lock_guard<std::mutex> lock(saverMutex_);
+    return saverSource_;
 }
 
 // The saver is due `saverMinutes` after the last activity: one timer to that moment, moved by every
@@ -702,7 +711,7 @@ void ScreenTimeEnforcer::startSaver(const std::string &previousApp) {
     saverShowing_ = true;
     if (logger_)
         logger_->info("screentime: idle for " + minutesText(saverMinutes() * 60.0) +
-                      ", showing the live wallpaper screen saver over " + (previousApp.empty() ? "nothing" : previousApp));
+                      ", showing the screen saver over " + (previousApp.empty() ? "nothing" : previousApp));
     // Native Tv Home to the front (where it is already, nothing changes); its heartbeat shows the saver.
     launchApp("com.webos.app.home", "screentime.saver");
 }

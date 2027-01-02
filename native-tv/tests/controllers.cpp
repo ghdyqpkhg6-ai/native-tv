@@ -165,6 +165,40 @@ int main() {
         splash.active(true);
         check(splash.update(2000), "A resumed splash redraws its animation");
 
+        {   // Fork: Home opens with what it showed last, before the server is up.
+            FakeTransport waiting;
+            Application home(waiting);
+            home.holdForSetupCheck();
+            home.update(16);
+            check(!imageNode(home.scene(), "app:a"), "Without a memory the first frames wait for the server");
+            home.remember(Json::parse("{\"ok\":false}"));
+            check(!home.answeredCatalogue().valid(), "Something else than an answer is not shown");
+            home.remember(Json::parse(catalogue));
+            run(home, 32, 600);
+            check(imageNode(home.scene(), "app:a"), "The remembered apps are on the screen");
+            check(!home.answeredCatalogue().valid(), "They do not pass for the server's answer");
+            reply(home, "catalogue", "", 0);
+            run(home, 700, 5200);
+            reply(home, "catalogue", "", 0);
+            check(waiting.count("beat") == 0, "A server that is not up yet is not missed");
+            check(!home.snapshot()["silent"].boolean(), "Nor is it said to be silent within six seconds");
+            home.key(Key::Right);
+            reply(home, "catalogue",
+                  R"({"ok":true,"apps":[{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}],"devices":[],"channels":[],"order":{"app":["a","b"]},"layout":{"rows":["app"],"hidden":{}},"profiles":[]})");
+            run(home, 6000, 600);
+            check(imageNode(home.scene(), "app:b") && home.answeredCatalogue()["apps"].size() == 2,
+                  "The server's answer takes its place");
+            home.remember(Json::parse(catalogue));
+            check(home.answeredCatalogue()["apps"].size() == 2, "And is not replaced by the memory again");
+            run(home, 6700, 5200);
+            check(waiting.count("beat") > 0, "From then on the heartbeat runs");
+            FakeTransport fresh;
+            Application setup(fresh);
+            setup.remember(Json::parse(catalogue));
+            reply(setup, "caps", R"({"ok":true,"setupNeeded":true})");
+            check(setup.screenName() == "setup:welcome", "A server that needs its setup opens it all the same");
+        }
+
         FakeTransport transport;
         Application app(transport);
         app.update(1000);
@@ -1509,6 +1543,24 @@ int main() {
             calm.key(Key::Up);
             check(!calm.snapshot()["navigation"].boolean() && calm.snapshot()["focusCard"].string() == "a1",
                   "Up from the tabs returns to the apps");
+            // Keys faster than a page changes: the pill ends where the page does.
+            for (Key quick : {Key::Down, Key::Right, Key::Ok, Key::Down})
+                calm.key(quick);
+            calmMs = run(calm, calmMs + 16, 900);
+            check(calm.snapshot()["navigation"].boolean() && calm.snapshot()["tab"].string() == "apps" &&
+                      calm.snapshot()["nav"].number() == 1,
+                  "A page on its way takes the pill of the tabs with it");
+            calm.key(Key::Left);
+            calmMs = run(calm, calmMs + 16, 1200);
+            calm.key(Key::Right);
+            calm.key(Key::Ok);
+            calm.key(Key::Down);
+            calm.key(Key::Left);
+            calmMs = run(calm, calmMs + 16, 1200);
+            check(calm.snapshot()["navigation"].boolean() && calm.snapshot()["tab"].string() == "home" &&
+                      calm.snapshot()["nav"].number() == 0,
+                  "Left again while the page changes brings the first one back");
+            calm.key(Key::Up);
             calm.key(Key::Up);
             check(calm.snapshot()["navigation"].boolean() && calm.snapshot()["nav"].number() == 4,
                   "Up from the first row reaches the gear");

@@ -2107,6 +2107,18 @@ The server asks PicCap's service only where `/media/developer/apps/usr/palm/appl
 
 No Home wallpapers are packaged; the background is black until one is uploaded. The browser prepares personal JPEG/PNG/WebP images as JPEGs within 1920 × 1080 pixels, the `resolution` the Home app declares, which webOS web apps are drawn at. `/api/home/wallpapers/upload?slot=morning|afternoon|evening|night` accepts only `image/jpeg` with a declared size up to 5 MiB, under the usual authentication, control and Origin guards. One upload is buffered at a time, with a 30-second body deadline, frame/scan structure and dimension checks, a disk-space check and atomic replacement. The server does not decode JPEG pixels. The Apps tab hides a system app by setting `visible: false` in its appinfo, and the TV's launch points, which the Apps row is built from, have no tile for such an app (AirPlay's appinfo has it from LG), so it is hidden on both Homes. On a G3 no launch point carries a `visible` field; the Apps row skips any that says `false` all the same. `home-wallpaper-uploads/<slot>.jpg`, outside the deploy bundle, is that slot's image. File revisions invalidate the browser and TV image URLs after replacement. Uploads are excluded from layout backups.
 
+**Home opens with what it showed last** (fork, `platform/home_memory`). The client keeps the server's last answer and the
+icons of its apps beside its config, and draws them in its first frames; the wallpaper is read from the server's folder.
+Until the server has answered once, pictures come from there or wait, the heartbeat rests, and OK on an app is tried again
+for 2.5 s. Its first answer takes the place of all of it. Files are written only when they changed, and only while nothing
+is drawn. Runs with `--time` or `--duration` keep and remember nothing.
+
+**Photographs sent from Aurelle** (fork, `service/home_gallery`) join the wallpaper gallery through `/api/home/gallery`
+and `/api/home/gallery/upload`. They have a folder and an index of their own, `home-wallpaper-uploads/aurelle`, as
+`fork-tools/sync-wallpapers.ps1` swaps the gallery's folder whole. The app makes the four pictures; the server takes only
+JPEGs of each part's size without metadata, since a photograph taken at home says where home is, and lists one only when
+all four are there. The index is written first when one is removed. Pictures never listed are cleared away after an hour.
+
 A failed Home restore persists `restorePending` with the guard stopped; both dashboards keep a retry action until all settings and the Home key are restored. HBC uninstall uses the same owner before removing the app, and skips Home service writes on TVs that never used it. App absence requires the specific `Invalid appId` response, including raw replies accompanying a non-zero luna-send exit. A failed Home layout restore makes the backup result report partial failure.
 
 ## Home content views

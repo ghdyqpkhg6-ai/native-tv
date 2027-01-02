@@ -32,6 +32,9 @@ HomeWallpaperSaveResult saveHomeWallpaper(const std::string &slot,
                                           const std::string &dataRoot,
                                           const std::string &bytes,
                                           std::string *error = nullptr);
+// Writes `bytes` beside the file, to the storage, and puts it in its place in one step.
+bool writeWallpaperFile(int directory, const std::string &destination, const std::string &bytes,
+                        std::string *error);
 bool removeHomeWallpapers(const std::string &dataRoot,
                           std::string *error = nullptr);
 

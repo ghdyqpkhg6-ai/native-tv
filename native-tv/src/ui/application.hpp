@@ -182,6 +182,8 @@ class Application : private ScreenHost {
     // question is asked again every two seconds, and the client's own first frames stay behind the
     // ink cover for at most 2.5 s so the page that is about to be replaced is not seen.
     bool capsAnswered_ = false, holdForCaps_ = false;
+    // Fork: Home shows what it showed last time (remember()); the server has not answered yet.
+    bool remembered_ = false;
     // The address code is waiting for a caps answer: each refresh asks again until one comes.
     bool addressWaiting_ = false;
     // The one-time offer of OLED Care was opened this run; the server stops sending it once answered.
@@ -227,6 +229,8 @@ class Application : private ScreenHost {
         // Fork: when the first read of the catalogue was left without an answer (0: it was not).
         uint32_t unansweredAt = 0;
         std::string build, layoutVersion;
+        // The tab the page is on, or on its way to.
+        size_t goingTo() const { return pendingTab >= 0 ? static_cast<size_t>(pendingTab) : shown; }
     } flow_;
     // ScreenHost
     Services &services() override {
@@ -370,6 +374,13 @@ class Application : private ScreenHost {
         holdForCaps_ = initial_.compare(0, 4, "kit:") != 0 && initial_.compare(0, 6, "setup:") != 0 &&
                        initial_ != "splash";
         dirty_ = true;
+    }
+    // Fork: the server's last answer, kept by the client (platform/home_memory.hpp): Home opens with it
+    // at once, before the server is up, and its first answer takes its place. Before the first frame.
+    void remember(const Json &catalogue);
+    // The server's own answer is on show: invalid until there is one.
+    Json answeredCatalogue() const {
+        return remembered_ ? Json() : state_.catalogue;
     }
     void key(Key key);
     // OK held: on Home it opens the focused app's menu or lifts a kind's row; elsewhere it does nothing.
