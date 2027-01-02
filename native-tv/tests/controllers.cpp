@@ -1,5 +1,6 @@
 #include "ui/application.hpp"
 #include "ui/home_layout.hpp"
+#include <algorithm>
 #include <clocale>
 #include <cmath>
 #include <cstdio>
@@ -1730,12 +1731,74 @@ int main() {
             reply(app, "beat", R"({"ok":true,"build":"one","layoutVersion":"1","saver":true,"saverSource":"aurelle"})");
             at = run(app, at, 40000);
             check(shown(app) == wide, "A photo that never arrives is passed over");
+            pictures.ready[tall] = 5;
+            bool back = false;
+            for (int i = 0; i < 100 && !back; ++i) {
+                at = run(app, at, 1000);
+                back = shown(app) == tall;
+            }
+            check(back, "A photo that did not arrive is asked for again later");
+            // The gallery changes while the saver shows.
+            at = run(app, at, 3000);
+            reply(app, "catalogue",
+                  R"({"ok":true,"apps":[{"id":"a1","title":"A1"}],"saver":{"source":"aurelle","minutes":5,"seconds":10},"wallpapers":{"galleryRevision":"r2","gallery":[{"id":"a0000000c","name":"IMG_2044","orientation":"landscape"}]}})");
+            pictures.ready.clear();
+            pictures.ready["wallpaper:a0000000c@r2"] = 8;
+            at = run(app, at, 30000);
+            check(shown(app) == "wallpaper:a0000000c@r2" && app.snapshot()["photos"].number() == 1,
+                  "A photo taken off the TV gives way to those that are left");
+            const double turned = app.snapshot()["turn"].number();
+            at = run(app, at, 30000);
+            check(app.snapshot()["turn"].number() >= turned + 2 && shown(app) == "wallpaper:a0000000c@r2",
+                  "One photo alone follows itself, so the picture never stands still");
+            reply(app, "catalogue",
+                  R"({"ok":true,"apps":[{"id":"a1","title":"A1"}],"saver":{"source":"aurelle","minutes":5,"seconds":10},"wallpapers":{"galleryRevision":"r3","gallery":[]}})");
+            at = run(app, at, 5000);
+            check(app.screenName() == "saver:photos" && shown(app).empty(), "With the last photo gone only the time stays");
+            reply(app, "catalogue", photos);
+            pictures.ready[wide] = 6;
+            pictures.ready[tall] = 5;
+            at = run(app, at, 3000);
+            check(shown(app) == wide || shown(app) == tall, "Photos sent while only the time shows come onto the screen");
             app.active(false);
             check(app.screenName() == "home", "The photo saver ends when the app leaves the front");
             check(wallpaperSoft("wallpaper:a0000000b-fit@r1") == "wallpaper:a0000000b-blur@r1" &&
                       wallpaperSoft("wallpaper:g07@r1") == "wallpaper:g07-blur@r1" &&
                       wallpaperSoft("wallpaper:afternoon@r1").empty() && wallpaperSoft("wallpaper:night@r1").empty(),
                   "A sent picture has a softened copy as the gallery's have, a time of day has none");
+            {
+                // One broken photo among many: the others need a moment to load and must not go with it.
+                std::string many = R"({"ok":true,"apps":[{"id":"a1","title":"A1"}],"saver":{"source":"aurelle","minutes":5,"seconds":5},"wallpapers":{"galleryRevision":"r1","gallery":[)";
+                for (int i = 0; i < 8; ++i)
+                    many += std::string(i ? "," : "") + R"({"id":"a000000)" + std::to_string(10 + i) + R"(","orientation":"landscape"})";
+                FakeTransport manyTransport;
+                Application saver(manyTransport);
+                FakePictures slow;
+                saver.attach(pictureGlyphs, slow);
+                saver.update(0);
+                reply(saver, "catalogue", many + "]}}");
+                reply(saver, "discover", fullFeed);
+                uint32_t clock = run(saver, 16, 5600);
+                reply(saver, "beat", R"({"ok":true,"build":"one","layoutVersion":"1","saver":true,"saverSource":"aurelle"})");
+                std::set<std::string> seen;
+                size_t fewest = 8;
+                for (int i = 0; i < 250; ++i) {
+                    clock = run(saver, clock, 400);
+                    // Each one is there 400 ms after it was first asked for; a0000013 never is.
+                    for (int n = 0; n < 8; ++n) {
+                        const std::string asset = "wallpaper:a000000" + std::to_string(10 + n) + "@r1";
+                        const bool wanted = std::any_of(slow.asked.begin(), slow.asked.end(), [&](const std::string &request) {
+                            return request.compare(0, asset.size() + 1, asset + "@") == 0;
+                        });
+                        if (n != 3 && wanted)
+                            slow.ready[asset] = 20 + n;
+                    }
+                    seen.insert(shown(saver));
+                    fewest = std::min(fewest, static_cast<size_t>(saver.snapshot()["photos"].number()));
+                }
+                seen.erase("");
+                check(seen.size() == 7 && fewest == 7, "One broken photo is passed over alone");
+            }
             // Without a picture and without live wallpapers the time shows on black.
             FakeTransport clockTransport;
             Application clock(clockTransport);

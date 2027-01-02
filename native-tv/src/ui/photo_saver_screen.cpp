@@ -23,11 +23,20 @@ namespace {
 constexpr kit::TypeStyle kTime = {104, 112, 300, -0.02f};
 constexpr double kChangeMs = 1800, kAppearMs = 1200;
 constexpr double kMissingMs = 8000; // a picture that has not arrived by then is passed over
+constexpr double kAgainMs = 60000;  // and asked for again this much later: the server may have restarted
+constexpr double kNightMs = 8000;   // getting darker in the evening takes this long
 constexpr int kSeconds = 20;
 constexpr float kNight = .4f; // how much darker from ten in the evening to six
 
 struct Photo {
-    std::string asset, name;
+    std::string id, asset, name;
+};
+// A photo on the screen: when it came, how long it moves, and on which side the time stands over it.
+struct Showing {
+    Photo photo;
+    size_t turn = 0;
+    double bornAt = 0, lifeMs = 1;
+    int side = 0;
 };
 
 // A name somebody gave, or the day Aurelle wrote: both have a space. A file's name says nothing.
@@ -48,6 +57,7 @@ std::vector<Photo> photosOf(const Json &catalogue) {
         if (!all && !sentPicture(item["id"].string()))
             continue;
         Photo photo;
+        photo.id = item["id"].string();
         // A landscape fills the screen. The others stand whole on the canvas that was made for them, which
         // continues them to the screen's edges.
         photo.asset = "wallpaper:" + item["id"].string() +
@@ -94,7 +104,8 @@ class PhotoSaverScreen final : public ScreenView {
         load(host);
         host.motion().set("saver:in", 0);
         host.motion().set("saver:change", 0);
-        dueAt_ = host.nowMs();
+        host.motion().set("saver:night", night(host) ? 1 : 0);
+        night_ = night(host);
     }
     void leave(ScreenHost &host) override {
         host.motion().erasePrefix("saver:");
@@ -113,55 +124,51 @@ class PhotoSaverScreen final : public ScreenView {
     bool update(ScreenHost &host) override {
         const double now = host.nowMs();
         Motion &motion = host.motion();
-        if (revision(host) != revision_) {
-            // Pictures came or went while the saver shows: the one on screen stays until its change.
-            const Photo shown = photos_.empty() ? Photo() : photos_[at_];
-            load(host);
-            if (shownAny_ && !photos_.empty()) {
-                photos_.insert(photos_.begin(), shown);
-                changing_ = false;
-                motion.set("saver:change", 0);
-            }
-        }
-        if (photos_.empty())
-            return false;
-        if (!shownAny_) {
-            if (host.pictureReady(photos_[at_].asset)) {
-                shownAny_ = true;
-                bornAt_ = now;
-                dueAt_ = now + seconds(host) * 1000;
-                motion.tween("saver:in", 1, kAppearMs, kit::easing(kit::motion::ease::inOut));
-            } else if (now - dueAt_ > kMissingMs)
-                passOver(now);
-            return false;
+        if (night_ != night(host)) {
+            night_ = !night_;
+            motion.tween("saver:night", night_ ? 1 : 0, kNightMs, kit::easing(kit::motion::ease::inOut));
         }
         if (changing_ && !motion.moving("saver:change")) {
-            at_ = next_;
-            ++turn_;
-            bornAt_ = nextBornAt_;
-            side_ = nextSide_;
+            shown_ = coming_;
             changing_ = false;
             motion.set("saver:change", 0);
             dueAt_ = now + seconds(host) * 1000;
             host.invalidate();
         }
-        if (!changing_ && photos_.size() > 1) {
-            next_ = (at_ + 1) % photos_.size();
+        // Pictures came or went, or some did not arrive a while ago. Not in the middle of a change; the one
+        // on the screen stays until its own.
+        if (!changing_ && (revision(host) != revision_ || (missed_ && now >= againAt_)))
+            load(host);
+        if (!photos_.empty() && !changing_) {
             // Asked for well before its turn, so the change never waits.
-            const bool ready = host.pictureReady(photos_[next_].asset);
-            if (now >= dueAt_ && ready) {
-                changing_ = true;
-                nextBornAt_ = now;
-                nextSide_ = (host.view().minute / 10) % 2;
-                motion.tween("saver:change", 1, kChangeMs, kit::easing(kit::motion::ease::inOut));
-            } else if (now >= dueAt_ + kMissingMs) {
-                photos_.erase(photos_.begin() + static_cast<std::ptrdiff_t>(next_));
-                if (next_ < at_)
-                    --at_;
+            const Photo &next = photos_[at_];
+            const bool ready = host.pictureReady(next.asset);
+            if (ready && (!shownAny_ || now >= dueAt_)) {
+                Showing &to = shownAny_ ? coming_ : shown_;
+                to.photo = next;
+                to.turn = shownAny_ ? shown_.turn + 1 : 0;
+                to.bornAt = now;
+                to.lifeMs = seconds(host) * 1000 + 2 * kChangeMs;
+                to.side = (host.view().minute / 10) % 2;
+                changing_ = shownAny_;
+                motion.tween(shownAny_ ? "saver:change" : "saver:in", 1, shownAny_ ? kChangeMs : kAppearMs,
+                             kit::easing(kit::motion::ease::inOut));
+                if (!shownAny_)
+                    dueAt_ = now + seconds(host) * 1000;
+                shownAny_ = true;
+                at_ = (at_ + 1) % photos_.size(); // one photo alone follows itself, moving another way
+                askedAt_ = now;
+            } else if (now >= std::max(dueAt_, askedAt_) + kMissingMs) {
+                photos_.erase(photos_.begin() + static_cast<std::ptrdiff_t>(at_));
+                at_ = photos_.empty() ? 0 : at_ % photos_.size();
+                askedAt_ = now; // the next one gets its own time to arrive
+                if (!missed_)
+                    againAt_ = now + kAgainMs;
+                missed_ = true;
             }
         }
         // The movement follows the frame's clock: an ambient tween keeps frames coming at half the rate.
-        if (kit::motionLevel() != kit::MotionLevel::Off && !motion.moving("saver:move")) {
+        if (shownAny_ && kit::motionLevel() != kit::MotionLevel::Off && !motion.moving("saver:move")) {
             motion.ambient("saver:move");
             motion.play("saver:move", Tween(0, 1, 4000, Easing::linear()));
         }
@@ -175,32 +182,31 @@ class PhotoSaverScreen final : public ScreenView {
         scene.background = {0, 0, 0, 1};
         scene.hits.push_back({{0, 0, kit::canvas::width, kit::canvas::height}, "saver:close"});
         scene.pushClip({0, 0, kit::canvas::width, kit::canvas::height});
-        if (shownAny_ && !photos_.empty()) {
-            picture(host, scene, photos_[at_], turn_, bornAt_, in);
-            if (changing_)
-                picture(host, scene, photos_[next_], turn_ + 1, nextBornAt_, change);
-        }
+        if (shownAny_)
+            picture(host, scene, shown_, in);
+        if (changing_)
+            picture(host, scene, coming_, change);
         scene.popClip();
-        if (state.hour >= 22 || (state.hour >= 0 && state.hour < 6))
-            scene.shape({0, 0, kit::canvas::width, kit::canvas::height}, {0, 0, 0, kNight});
+        const float dark = static_cast<float>(host.motion().value("saver:night")) * kNight;
+        if (dark > 0)
+            scene.shape({0, 0, kit::canvas::width, kit::canvas::height}, {0, 0, 0, dark});
         // A soft shade along the foot, so the white reads over a bright photo.
         Node &shade = scene.shape({0, 680, kit::canvas::width, 400}, {0, 0, 0, 0});
         shade.gradient = Gradient::between(0, {0, 0, 0, .55f}, {0, 0, 0, 0});
-        const bool moves = changing_ && nextSide_ != side_;
-        words(paint, state, side_, moves ? 1 - change : 1);
+        const bool moves = changing_ && coming_.side != shown_.side;
+        words(paint, state, shown_.side, moves ? 1 - change : 1);
         if (moves)
-            words(paint, state, nextSide_, change);
-        if (photos_.empty())
-            return;
-        named(paint, state, photos_[at_].name, side_, in * (1 - change));
+            words(paint, state, coming_.side, change);
+        if (shownAny_)
+            named(paint, state, shown_.photo.name, shown_.side, in * (1 - change));
         if (changing_)
-            named(paint, state, photos_[next_].name, nextSide_, change);
+            named(paint, state, coming_.photo.name, coming_.side, change);
     }
     Json snapshot() const override {
         Json value = Json::object();
         value.set("photos", Json::numeric(static_cast<double>(photos_.size())));
-        value.set("shown", Json::text(shownAny_ && !photos_.empty() ? photos_[at_].asset : ""));
-        value.set("turn", Json::numeric(static_cast<double>(turn_)));
+        value.set("shown", Json::text(shownAny_ ? shown_.photo.asset : ""));
+        value.set("turn", Json::numeric(static_cast<double>(shown_.turn)));
         value.set("changing", Json::flag(changing_));
         return value;
     }
@@ -214,7 +220,12 @@ class PhotoSaverScreen final : public ScreenView {
         const double chosen = host.view().catalogue["saver"]["seconds"].number(kSeconds);
         return std::max(5.0, std::min(600.0, chosen));
     }
-    // The photos in an order of their own each time, every one before any comes again.
+    static bool night(const ScreenHost &host) {
+        const int hour = host.view().hour;
+        return hour >= 22 || (hour >= 0 && hour < 6);
+    }
+    // The photos in an order of their own each time, every one before any comes again; the one on the screen
+    // comes last. Without any left, only the time stays.
     void load(ScreenHost &host) {
         revision_ = revision(host);
         photos_ = photosOf(host.view().catalogue);
@@ -224,19 +235,25 @@ class PhotoSaverScreen final : public ScreenView {
             seed = seed * 1664525u + 1013904223u;
             std::swap(photos_[i - 1], photos_[(seed >> 8) % i]);
         }
-        at_ = next_ = 0;
+        for (size_t i = 0; shownAny_ && i + 1 < photos_.size(); ++i)
+            if (photos_[i].id == shown_.photo.id)
+                std::rotate(photos_.begin() + static_cast<std::ptrdiff_t>(i),
+                            photos_.begin() + static_cast<std::ptrdiff_t>(i) + 1, photos_.end());
+        at_ = 0;
+        missed_ = false;
+        askedAt_ = host.nowMs();
+        if (photos_.empty()) {
+            shownAny_ = false;
+            shown_ = Showing();
+            host.motion().set("saver:in", 0);
+        }
+        host.invalidate();
     }
-    void passOver(double now) {
-        photos_.erase(photos_.begin() + static_cast<std::ptrdiff_t>(at_));
-        at_ = photos_.empty() ? 0 : at_ % photos_.size();
-        dueAt_ = now;
-    }
-    void picture(const ScreenHost &host, Scene &scene, const Photo &photo, size_t turn, double born, float alpha) const {
-        const double life = seconds(host) * 1000 + 2 * kChangeMs;
-        const double progress = std::max(0.0, std::min(1.0, (host.nowMs() - born) / life));
-        scene.pushTransform(movement(turn, progress));
+    static void picture(const ScreenHost &host, Scene &scene, const Showing &one, float alpha) {
+        const double progress = std::max(0.0, std::min(1.0, (host.nowMs() - one.bornAt) / one.lifeMs));
+        scene.pushTransform(movement(one.turn, progress));
         // picture(), not image(): that one leaves out the movement pushed around it.
-        scene.picture({0, 0, kit::canvas::width, kit::canvas::height}, 0, 0, false, {1, 1, 1, alpha}).value = photo.asset;
+        scene.picture({0, 0, kit::canvas::width, kit::canvas::height}, 0, 0, false, {1, 1, 1, alpha}).value = one.photo.asset;
         scene.popTransform();
     }
     // Where the words stand this minute: nine places a few pixels apart.
@@ -276,10 +293,10 @@ class PhotoSaverScreen final : public ScreenView {
     bool trial_, closed_ = false;
     std::vector<Photo> photos_;
     std::string revision_;
-    size_t at_ = 0, next_ = 0, turn_ = 0;
-    bool shownAny_ = false, changing_ = false;
-    double bornAt_ = 0, nextBornAt_ = 0, dueAt_ = 0;
-    int side_ = 0, nextSide_ = 0;
+    size_t at_ = 0; // the next one
+    Showing shown_, coming_;
+    bool shownAny_ = false, changing_ = false, missed_ = false, night_ = false;
+    double dueAt_ = 0, askedAt_ = 0, againAt_ = 0;
 };
 } // namespace
 
