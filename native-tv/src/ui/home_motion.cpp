@@ -501,7 +501,7 @@ void Application::homeFocus(bool jump) {
 
 void Application::homeKeyMoved(Key key) {
     auto &home = state_.home;
-    if (home.navigation && home.nav < home.tabs.size() && home.nav != flow_.shown &&
+    if (home.navigation && home.nav < home.tabs.size() && home.nav != flow_.goingTo() &&
         (key == Key::Left || key == Key::Right)) {
         flow_.tabPending = true;
         flow_.commitAt = now_ + kTabSettleMs;

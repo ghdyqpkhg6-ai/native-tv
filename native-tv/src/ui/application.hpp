@@ -227,6 +227,8 @@ class Application : private ScreenHost {
         // Fork: when the first read of the catalogue was left without an answer (0: it was not).
         uint32_t unansweredAt = 0;
         std::string build, layoutVersion;
+        // The tab the page is on, or on its way to.
+        size_t goingTo() const { return pendingTab >= 0 ? static_cast<size_t>(pendingTab) : shown; }
     } flow_;
     // ScreenHost
     Services &services() override {

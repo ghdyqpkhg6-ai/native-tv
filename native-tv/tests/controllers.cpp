@@ -1509,6 +1509,24 @@ int main() {
             calm.key(Key::Up);
             check(!calm.snapshot()["navigation"].boolean() && calm.snapshot()["focusCard"].string() == "a1",
                   "Up from the tabs returns to the apps");
+            // Keys faster than a page changes: the pill ends where the page does.
+            for (Key quick : {Key::Down, Key::Right, Key::Ok, Key::Down})
+                calm.key(quick);
+            calmMs = run(calm, calmMs + 16, 900);
+            check(calm.snapshot()["navigation"].boolean() && calm.snapshot()["tab"].string() == "apps" &&
+                      calm.snapshot()["nav"].number() == 1,
+                  "A page on its way takes the pill of the tabs with it");
+            calm.key(Key::Left);
+            calmMs = run(calm, calmMs + 16, 1200);
+            calm.key(Key::Right);
+            calm.key(Key::Ok);
+            calm.key(Key::Down);
+            calm.key(Key::Left);
+            calmMs = run(calm, calmMs + 16, 1200);
+            check(calm.snapshot()["navigation"].boolean() && calm.snapshot()["tab"].string() == "home" &&
+                      calm.snapshot()["nav"].number() == 0,
+                  "Left again while the page changes brings the first one back");
+            calm.key(Key::Up);
             calm.key(Key::Up);
             check(calm.snapshot()["navigation"].boolean() && calm.snapshot()["nav"].number() == 4,
                   "Up from the first row reaches the gear");
