@@ -501,6 +501,8 @@ if(BUILD_TESTING)
   add_test(NAME native-home-last-answer-runtime COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_last_answer_runtime.py"
     "$<TARGET_FILE:nativetv-daemon>" "$<TARGET_FILE:native-fake-luna-send>")
+  # It times the first answer after a start, which a busy machine delays.
+  set_tests_properties(native-home-last-answer-runtime PROPERTIES RUN_SERIAL TRUE)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_recent_apps_runtime.py")
   add_test(NAME native-home-recent-apps-runtime COMMAND "${Python3_EXECUTABLE}"

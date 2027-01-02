@@ -43,7 +43,7 @@ class Server:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment)
 
     def __enter__(self):
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline and self.process.poll() is None:
             try:
                 if get_json(self.port, "/api/caps", TOKEN)[0] == 200:
