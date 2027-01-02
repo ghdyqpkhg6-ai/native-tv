@@ -313,6 +313,35 @@ void savedPictureChecks() {
     check(saved.screen() == "quick:picture", "Back returns to the picture list");
     saved.press(Key::Back);
     check(saved.screen() == "quick", "and then to the main one");
+    // While the list is open the server misses an answer, then one picture is taken away elsewhere.
+    Quick lost;
+    lost.press({Key::Down, Key::Ok});
+    lost.reply("quick:saved", two);
+    lost.settle(300);
+    lost.press({Key::Up, Key::Up, Key::Up, Key::Up, Key::Up, Key::Up});
+    lost.reply("quick:saved", "", 0);
+    lost.reply("quick:saved", R"({"ok":false})", 503);
+    lost.settle(300);
+    check(lost.snapshot()["rows"].number() == 8 && lost.snapshot()["focus"].string() == "Night",
+          "An answer that does not come takes no saved picture away");
+    lost.reply("quick:saved",
+               R"({"ok":true,"writable":true,"profiles":[{"id":"p2","called":"Film","detail":"Cinema","range":"SDR","on":false,"fits":true}],"undo":null})");
+    lost.settle(300);
+    check(lost.snapshot()["rows"].number() == 7 && lost.snapshot()["focus"].string() == "Film",
+          "With its picture gone the focus stands on the next one, never on a heading");
+    lost.reply("quick:saved", R"({"ok":true,"writable":true,"profiles":[],"undo":null})");
+    lost.settle(300);
+    check(lost.snapshot()["rows"].number() == 4, "Without any left the modes stand alone again");
+    // A second name while the first is still on its way is not dropped without a word.
+    Quick twice;
+    twice.press({Key::Down, Key::Ok});
+    twice.reply("quick:saved", R"({"ok":true,"writable":true,"profiles":[],"undo":null})");
+    twice.settle(300);
+    twice.press({Key::Down, Key::Down, Key::Ok, Key::Ok});
+    twice.press({Key::Ok, Key::Down, Key::Ok});
+    check(twice.on("w:quick.keep").size() == 1 &&
+              twice.toasted("The last picture is still being saved. Try again in a moment."),
+          "A second save during the first says so");
 }
 
 // ---- Choices and switches -----------------------------------------------------------------------

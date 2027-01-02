@@ -384,7 +384,10 @@ class QuickScreen final : public ScreenView {
                 needsRebuild_ = true;
             }
         } else if (channel == kSaved && response.generation >= savedGeneration_) {
-            // A server without saved pictures leaves the list of modes as it was.
+            // A server without saved pictures leaves the list of modes as it was; one that only did not
+            // answer this time takes nothing away.
+            if (!ok && response.status != 404)
+                return;
             saved_ = ok ? data : Json();
             host.memory()[kSavedMemory] = saved_;
             if (level_ == Level::Picture || level_ == Level::Keep)
@@ -517,7 +520,8 @@ class QuickScreen final : public ScreenView {
             if (ok)
                 page->toast(msg("tv.quick.kept", "The picture is saved as {name}", fields({{"name", Json::text(name)}})));
         };
-        host.optimistic().run("quick.keep", write);
+        if (!host.optimistic().run("quick.keep", write))
+            host.toast(msg("tv.quick.stillSaving", "The last picture is still being saved. Try again in a moment."));
     }
     void undoPicture(ScreenHost &host) {
         Write write = savedWrite("pictureUndo");
