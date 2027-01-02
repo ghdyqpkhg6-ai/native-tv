@@ -34,11 +34,47 @@ On TVs that support LG's Always Ready feature, the **Always Ready** switch makes
 
 It is close to being on: an OLED42C24LA draws 31 W showing the clock. The dashboard and Home Assistant report the TV as switched off while it is active. The setting takes effect the next time the TV is switched off. The first time, webOS requests OK on the remote. Home turns the TV back on from the clock; the power button switches it fully off.
 
+### USB power
+
+Experimental, and offered only on TVs with an LG C2's USB board and the C1 models OLED65C17LB and OLED65C1PUB, once turned on under **Server → Advanced → [Experimental features](../administration/experimental.md#usb-power)**. LG keeps the USB sockets powered while the TV is on, and while it is off with **Stay connected when off** on, so a light strip or a charger in one never goes out. **USB power** has three choices:
+
+* **On:** LG's own way, and the default.
+* **Off while the TV is off:** the sockets lose power as the TV switches off, and have it again as it switches on.
+* **Off:** no power at any time.
+
+Each socket has a tick. One without a tick always has power.
+
+![USB power set to Off: USB 1 is not ticked and always on, USB 2 has no power, and USB 3 is in use and stays on](../screenshots/usb-power.png)
+
+*USB power, on the emulator.*
+
+* A socket with something the TV is using, such as a drive, a keyboard or a network adapter, keeps its power even when ticked. It is looked at again when the TV next switches on or off, so eject a drive and take it out first.
+* A phone counts as charging and loses its power. A light is not seen by the TV at all.
+* What is plugged into a socket without power is not seen: with **Off**, a USB drive needs a socket without a tick.
+* The sockets have power again when the switch is turned back to **On**, when the server is stopped or keeps failing, and after a restart of the TV. After a start the server waits a minute before turning any off.
+
+It has not been tried on a TV with Native Tv; the method and the boards are Glasshouse's.
+
 ### On and Off Timers
 
 LG's On Timer and Off Timer switch the TV on or off at a scheduled time, once or on chosen days of the week. Both are configured under **Advanced &rarr; Power** in the web dashboard, with the time and days. The TV dashboard shows them under **System &rarr; Power** and switches them on and off; the specific time and days are configured from a browser.
 
 A TV switched on by the On Timer shuts back off after two hours without a button press, provided LG's automatic shutoff setting is enabled. On webOS 6 and later, an On Timer set to Live TV with no channel tuned turns the TV on to Home instead when triggered here.
+
+### Auto power off
+
+LG switches the TV off after a number of hours without the remote being used, even in the middle of a film. **Auto power off**, in **Advanced &rarr; Timers** and under **Timers** in the TV app's **System** section, sets how long: 2, 4, 6 or 8 hours, or **Off** so that it never does.
+
+![The Timers card: the On Timer and Off Timer, each with a time, a switch and days, and Auto power off with its list of hours](../screenshots/auto-power-off.png)
+
+*The Timers card, on the emulator.*
+
+* The TV shows a message five minutes before and an alert one minute before.
+* LG counts 4 hours as 3 hours 45 minutes. The other choices run in full.
+* It is LG's own setting, so it stays as set if Native Tv is removed. Only the hours the TV says it offers are listed, and a TV that has no such setting, or does not describe it, has no row.
+* It is separate from [Switch off when idle](#switch-off-when-idle), which is Native Tv's own. With both on, whichever comes first switches the TV off.
+
+This comes from Glasshouse, which measured it on a C2 (webOS 9.2.2) and a B8 (webOS 4.4.3). It has not been tried on a TV with Native Tv.
 
 ## Switch off when idle
 

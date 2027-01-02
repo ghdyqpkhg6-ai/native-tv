@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <dirent.h>
 #include <fstream>
 #include <sstream>
@@ -207,10 +208,60 @@ void clearStaged(const std::string &stage) {
     (void)rmdir((stage + "/qml").c_str());
 }
 
-bool stageFiles(const std::string &systemRoot, const std::string &assetsRoot,
-                const std::string &mode, const std::string &level,
-                unsigned short publicPort, const std::string &token,
-                bool stageManifest, std::string &error) {
+// The TV's menu language as Qt names a locale (sv_SE), or empty when the TV gives none.
+// LG's screen saver app runs its QML as en_US whatever the menu language. Waits on
+// Luna, so never on the event loop.
+std::string menuLocale(LunaClient &luna) {
+    struct Waiting {
+        std::mutex mutex;
+        std::condition_variable answered;
+        bool done = false;
+        std::string locale;
+    };
+    // A C6 (webOS 11.1) answers with category "option" but leaves localeInfo out.
+    for (const char *payload : {"{\"category\":\"option\",\"keys\":[\"localeInfo\"]}",
+                                "{\"keys\":[\"localeInfo\"]}"}) {
+        const auto waiting = std::make_shared<Waiting>();
+        const bool queued = luna.call(
+            "com.webos.settingsservice/getSystemSettings", Json::parse(payload),
+            [waiting](const LunaReply &reply) {
+                std::lock_guard<std::mutex> lock(waiting->mutex);
+                waiting->locale =
+                    reply.response["settings"]["localeInfo"]["locales"]["UI"].string();
+                waiting->done = true;
+                waiting->answered.notify_one();
+            }, "", false, std::chrono::milliseconds(3000));
+        if (!queued) return "";
+        std::unique_lock<std::mutex> lock(waiting->mutex);
+        if (!waiting->answered.wait_for(lock, std::chrono::milliseconds(5000),
+                                        [&waiting] { return waiting->done; }))
+            return "";
+        std::string locale = waiting->locale;
+        // It is written into the QML, so nothing but a language tag passes.
+        if (locale.empty() || locale.size() > 20 ||
+            !std::all_of(locale.begin(), locale.end(), [](unsigned char c) {
+                return std::isalnum(c) || c == '-'; }))
+            continue;
+        std::replace(locale.begin(), locale.end(), '-', '_');
+        return locale;
+    }
+    return "";
+}
+} // namespace
+
+ScreensaverManager::ClockStyle ScreensaverManager::clockStyle(const std::string &mode) {
+    ClockStyle style;
+    if (mode != "clock-date") return style;
+    style.twelveHour = clock12_ && clock12_();
+    style.locale = menuLocale(luna_);
+    return style;
+}
+
+bool ScreensaverManager::stageFiles(
+    const std::string &systemRoot, const std::string &assetsRoot,
+    const std::string &mode, const std::string &level,
+    unsigned short publicPort, const std::string &token,
+    const ClockStyle &clock, bool stageManifest, std::string &error) {
     const std::string app = rooted(systemRoot, "/usr/palm/applications/com.webos.app.screensaver");
     const std::string stage = rooted(systemRoot, "/var/lib/tvweb/screensaver");
     const std::string stockAppInfo = app + "/appinfo.json";
@@ -256,6 +307,8 @@ bool stageFiles(const std::string &systemRoot, const std::string &assetsRoot,
     }
     qml = replaceAll(qml, "__TVWEB_URL__", statsUrl(publicPort, token));
     qml = replaceAll(qml, "__TVWEB_LEVEL__", level == "bright" ? "1" : "0");
+    qml = replaceAll(qml, "__TVWEB_CLOCK12__", clock.twelveHour ? "true" : "false");
+    qml = replaceAll(qml, "__TVWEB_LOCALE__", clock.locale);
     if (!writeFile(qmlDir + "/main.qml", qml) ||
         !copyAssets(assetsRoot + "/screensavers", qmlDir)) {
         error = "could not stage screen saver assets";
@@ -268,7 +321,6 @@ bool stageFiles(const std::string &systemRoot, const std::string &assetsRoot,
     }
     return true;
 }
-} // namespace
 
 namespace {
 std::string trimmed(std::string value) {
@@ -578,7 +630,7 @@ Json ScreensaverManager::prepare(const std::string &mode, const std::string &lev
     std::string error;
     const std::string normalizedLevel = level == "bright" ? "bright" : "dim";
     if (!stageFiles(systemRoot_, assetsRoot_, mode, normalizedLevel,
-                    publicPort, token, true, error)) return failure(error);
+                    publicPort, token, clockStyle(mode), true, error)) return failure(error);
     const std::string mount = rooted(systemRoot_, "/bin/mount");
     const ChildResult result = runTool(children_, mount, {"--bind", stage, app});
     Json response = Json::object();
@@ -625,7 +677,7 @@ Json ScreensaverManager::restage(const std::string &mode, const std::string &lev
     error.clear();
     if (!stageFiles(systemRoot_, assetsRoot_, mode,
                     level == "bright" ? "bright" : "dim",
-                    publicPort, token, false, error)) return failure(error);
+                    publicPort, token, clockStyle(mode), false, error)) return failure(error);
     Json response = Json::object();
     response.set("ok", Json::flag(true));
     response.set("current", Json::text(mode));

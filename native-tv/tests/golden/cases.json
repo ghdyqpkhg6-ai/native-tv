@@ -592,6 +592,21 @@
       ]
     },
     {
+      "name": "pin-set",
+      "time": 2600,
+      "fixture": "setup-settled",
+      "args": [
+        "--screen",
+        "pin:set"
+      ],
+      "script": [
+        {
+          "at": 1500,
+          "text": "12"
+        }
+      ]
+    },
+    {
       "name": "live-rest",
       "timeout": 600,
       "time": 14000,
@@ -1338,7 +1353,7 @@
     },
     {
       "name": "apple-home-picks",
-      "time": 4200,
+      "time": 5600,
       "fixture": "home",
       "args": [
         "--screen",
@@ -1366,12 +1381,24 @@
         {
           "at": 2300,
           "key": "down"
+        },
+        {
+          "at": 2500,
+          "key": "down"
+        },
+        {
+          "at": 2700,
+          "key": "down"
+        },
+        {
+          "at": 2900,
+          "key": "down"
         }
       ]
     },
     {
-      "name": "apple-apps-kinds",
-      "time": 3200,
+      "name": "apple-home-kinds",
+      "time": 3600,
       "fixture": "home",
       "args": [
         "--screen",
@@ -1381,24 +1408,94 @@
       ],
       "script": [
         {
-          "at": 1450,
-          "key": "up"
+          "at": 1500,
+          "key": "down"
         },
+        {
+          "at": 1700,
+          "key": "down"
+        },
+        {
+          "at": 1900,
+          "key": "right"
+        }
+      ]
+    },
+    {
+      "name": "apple-home-arrange",
+      "time": 4200,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-apple-tv"
+      ],
+      "script": [
         {
           "at": 1500,
-          "key": "up"
+          "key": "down"
         },
         {
-          "at": 1510,
+          "at": 1700,
+          "key": "down"
+        },
+        {
+          "at": 1900,
           "key": "right"
         },
         {
-          "at": 1600,
-          "key": "ok"
+          "at": 2700,
+          "longPress": true
+        }
+      ]
+    },
+    {
+      "name": "apple-home-inputs",
+      "time": 5600,
+      "fixture": "home",
+      "args": [
+        "--screen",
+        "home",
+        "--theme",
+        "n-apple-tv"
+      ],
+      "script": [
+        {
+          "at": 1500,
+          "key": "down"
         },
         {
-          "at": 2260,
-          "key": "right"
+          "at": 1700,
+          "key": "down"
+        },
+        {
+          "at": 1900,
+          "key": "down"
+        },
+        {
+          "at": 2100,
+          "key": "down"
+        },
+        {
+          "at": 2300,
+          "key": "down"
+        },
+        {
+          "at": 2500,
+          "key": "down"
+        },
+        {
+          "at": 2700,
+          "key": "down"
+        },
+        {
+          "at": 2900,
+          "key": "down"
+        },
+        {
+          "at": 3100,
+          "key": "down"
         }
       ]
     },
@@ -1411,6 +1508,47 @@
         "dashboard",
         "--theme",
         "n-apple-tv"
+      ]
+    },
+    {
+      "name": "apple-settings-section",
+      "time": 4500,
+      "fixture": "dashboard",
+      "args": [
+        "--screen",
+        "dashboard",
+        "--theme",
+        "n-apple-tv"
+      ],
+      "script": [
+        {
+          "at": 2500,
+          "key": "right"
+        },
+        {
+          "at": 2700,
+          "key": "down"
+        },
+        {
+          "at": 2850,
+          "key": "down"
+        },
+        {
+          "at": 3000,
+          "key": "down"
+        },
+        {
+          "at": 3150,
+          "key": "down"
+        },
+        {
+          "at": 3300,
+          "key": "down"
+        },
+        {
+          "at": 3450,
+          "key": "down"
+        }
       ]
     },
     {
@@ -1478,7 +1616,7 @@
     },
     {
       "name": "apple-details",
-      "time": 4300,
+      "time": 5800,
       "fixture": "home",
       "args": [
         "--screen",
@@ -1488,19 +1626,11 @@
       ],
       "script": [
         {
-          "at": 1300,
+          "at": 1500,
           "key": "down"
         },
         {
-          "at": 1450,
-          "key": "down"
-        },
-        {
-          "at": 1600,
-          "key": "down"
-        },
-        {
-          "at": 1750,
+          "at": 1700,
           "key": "down"
         },
         {
@@ -1508,7 +1638,27 @@
           "key": "down"
         },
         {
-          "at": 2200,
+          "at": 2100,
+          "key": "down"
+        },
+        {
+          "at": 2300,
+          "key": "down"
+        },
+        {
+          "at": 2500,
+          "key": "down"
+        },
+        {
+          "at": 2700,
+          "key": "down"
+        },
+        {
+          "at": 2900,
+          "key": "down"
+        },
+        {
+          "at": 3700,
           "key": "ok"
         }
       ]

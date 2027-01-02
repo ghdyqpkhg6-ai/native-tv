@@ -35,6 +35,9 @@ class AppPackageFetcher {
                               const AppPackageDownloadSink &sink,
                               long &httpStatus, AppPackageDownloadFailure &failure,
                               const AppPackageDownloadCancelled &cancelled = {});
+    // Root certificates a download that fails its certificate check is tried once more
+    // with, for a TV whose own list is too old. Set once at start.
+    static void setFallbackRoots(const std::string &pemPath);
     static bool validUrl(const std::string &url, std::string &error);
 };
 

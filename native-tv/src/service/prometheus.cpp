@@ -442,11 +442,12 @@ std::string renderPrometheus(const Json &stats, const std::string &version,
     samples.clear();
     {
         const std::string codec = path(s, {"sound", "input", "codec_raw"}).string();
-        if (!codec.empty()) {
+        const Json named = names::audioCodec(Json::text(codec));
+        if (named.isObject()) {
             const Json immersive = names::audioImmersive(path(s, {"sound", "input", "immersive_raw"}));
             const std::string immersiveLabel = immersive.isObject()
                 ? immersive["label"].string() : "none";
-            samples = one(1, {{"codec", names::audioCodec(Json::text(codec))["label"]},
+            samples = one(1, {{"codec", named["label"]},
                               {"immersive", Json::text(immersiveLabel)}});
         }
     }

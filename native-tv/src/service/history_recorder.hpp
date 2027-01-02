@@ -40,7 +40,9 @@ class HistoryRecorder {
     // Watched hours today and this week, and the most watched today, for the
     // telemetry topic (legacy lib/history.js summary); invalid while not running
     // or before the clock is set.
-    Json summary(int64_t wallMs, int utcOffsetMinutes);
+    // titleOf(key, appId) names the most watched app; empty keeps the recorded title.
+    using TitleOf = std::function<std::string(const std::string &, const std::string &)>;
+    Json summary(int64_t wallMs, int utcOffsetMinutes, const TitleOf &titleOf = TitleOf());
     Json status() const;
 
   private:

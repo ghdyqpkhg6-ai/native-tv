@@ -199,6 +199,7 @@ Advanced settings can be adjusted in `config.json` or through the dashboard's Se
 | `allowTileHiding` | `false` | Experimental: allows hiding built-in LG system tiles and apps on the home screen. |
 | `allowExperimentalHome` | `true` | Experimental: offers [Native Tv Home](../dashboard/home.md) on webOS 11. `false` stops offering it there. |
 | `allowExperimentalScreensavers` | `false` | Experimental: allows custom QML screensavers on webOS 12 and newer, which are untried there. Named `allowOnWebos10` before 0.105; that name is still read, and renamed when the server starts. |
+| `allowUsbPower` | `false` | Experimental: allows [switching off the USB sockets](../dashboard/advanced.md#usb-power) on an LG C2 and two C1 models. The choice itself is `usbPower`: `mode` (`"on"`, `"standby"` or `"off"`) and `leftOut`, the numbers of the sockets that stay on. Both are read when the server starts. |
 | `allowNetworkDebugger` | `false` | Exposes the webOS app inspector on port `9998` over the local network for developers using `ares-inspect`. |
 | `iconServer` | `false` | Serves installed apps' icons, read-only and without a token, at `http://<tv-ip>:8082/icons/<appId>.png` (the dashboard's port plus two), for launchers on other devices. Home Assistant's Launch App select then lists each icon's address in `app_icons`. Also switched from the Home Assistant tab. |
 

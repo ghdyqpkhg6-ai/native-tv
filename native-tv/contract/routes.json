@@ -4,7 +4,7 @@
   "source": "native-tv/src/daemon/http_frontdoor.cpp",
   "authClasses": {
     "public": "No credential is required.",
-    "token": "For /api routes, Bearer or ?k is accepted when a token is configured; an unset token leaves the route open, and a request from the TV loopback address is accepted when its Host is localhost or a loopback address (a DNS-rebinding name from loopback is not). Route notes call out stronger per-action checks. Once an admin PIN is set, the routes that install, remove or restart things, and the reboot, power-off, port, network-debugger, release-install and TV-app add/remove actions of /api/control, also need an unlocked admin session (X-Admin-Session, from /api/admin/unlock), whatever the peer, the TV itself included.",
+    "token": "For /api routes, Bearer or ?k is accepted when a token is configured; an unset token leaves the route open, and a request from the TV loopback address is accepted when its Host is localhost or a loopback address (a DNS-rebinding name from loopback is not). While a dashboard password is set, a cookie from /api/password/login is accepted as well, and a request with none of the three is refused even where no token is set. Route notes call out stronger per-action checks. Once an admin PIN is set, the routes that install, remove or restart things, and the reboot, power-off, port, network-debugger, release-install and TV-app add/remove actions of /api/control, also need an unlocked admin session (X-Admin-Session, from /api/admin/unlock), whatever the peer, the TV itself included.",
     "loopback-TV": "The request must originate from 127.0.0.1 or ::1 and name localhost or a loopback address in Host, except the setup demo mode. The route also passes through the general /api token gate.",
     "handoff-code": "The phone must present the active one-time code generated on the TV; it expires after ten minutes or when setup ends."
   },
@@ -199,6 +199,24 @@
       "notes": "Methods other than GET and HEAD get a 405 JSON error. Node answered every method with the read-only body, and no client sends another."
     },
     {
+      "paths": ["/api/picture-profiles"],
+      "methods": ["GET", "HEAD"],
+      "auth": "token",
+      "csrf": "not applicable",
+      "bodyLimit": {"max": 0, "unit": "bytes"},
+      "owner": "native",
+      "notes": "The saved picture profiles: {ok, writable, profiles: [{id, called, detail, range, on, fits}], undo: {called, detail} or null}. Reads the picture settings on screen to say which is in use and which fits; saving, using, renaming and deleting are /api/control actions."
+    },
+    {
+      "paths": ["/api/picture-profiles"],
+      "methods": ["non-GET"],
+      "auth": "token",
+      "csrf": "not applicable",
+      "bodyLimit": {"max": 0, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Methods other than GET and HEAD get a 405 JSON error."
+    },
+    {
       "paths": ["/api/prometheus/metrics"],
       "methods": ["GET", "HEAD"],
       "auth": "token",
@@ -277,7 +295,7 @@
       "csrf": "application/json content type and loopback origin; no Origin/Host comparison",
       "bodyLimit": {"max": 1024, "unit": "JS string code units"},
       "owner": "native",
-      "notes": "The daemon dispatches the legacy browser actions for network, Always Ready, completion and phone handoff with the same loopback and demo behavior. Node retains its route when native front-door mode is disabled and for rollback."
+      "notes": "The daemon dispatches the legacy browser actions for network, Always Ready, completion and phone handoff with the same loopback and demo behavior. passwordOff removes the dashboard's password without asking for it, for an owner who has forgotten it, after the admin PIN where one is set. Node retains its route when native front-door mode is disabled and for rollback."
     },
     {
       "paths": ["/api/setup/network"],
@@ -735,7 +753,7 @@
       "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
       "bodyLimit": {"max": 8192, "unit": "JS string code units"},
       "owner": "native",
-      "notes": "Also requires allowControl. JavaScript-filter firmware uses the native compositor-map and filter-chain writer for every key, Alexa included (a filter key there, with no app block). webOS 11 uses native mapping_info, key-action and custom-button reconciliation; AI and Alexa service/block lifecycle actions keep the Node compatibility path. Unsupported firmware and standalone mode keep Node fallback."
+      "notes": "Also requires allowControl. `hold: true` sets what holding the key does instead of its press, on JavaScript-filter firmware only. JavaScript-filter firmware uses the native compositor-map and filter-chain writer for every key, Alexa included (a filter key there, with no app block). webOS 11 uses native mapping_info, key-action and custom-button reconciliation; AI and Alexa service/block lifecycle actions keep the Node compatibility path. Unsupported firmware and standalone mode keep Node fallback."
     },
     {
       "paths": ["/api/preload/toggle"],
@@ -837,7 +855,7 @@
       "csrf": "application/json and same-origin Origin/Host comparison when Origin is present",
       "bodyLimit": {"max": 4096, "unit": "JS string code units"},
       "owner": "native",
-      "notes": "Native handles volume, volumeStep, mute, screenOff, screenOn, powerOff, powerOn, input, supported rcu navigation keys and Home, playback/media keys, toast notifications, serviceMenuOpen, serviceMenuLock, oledProtection, refresherSchedule, refresherCancel, consent, acr, lgAds, limitAdTracking, clearAdCookies, resetAdId, adblock/setAdBlock/toggleAdBlock, blockTvUpdates, picture_mode/pictureMode, energySaving, backlight, standbyLight, logoLight, sound_output/soundOutput, launch_app/launchApp, launch_url/launchUrl, close_app/closeApp, and PicCap start/stop; screensaverMode remains Node-coordinated and bridges privileged staging and bind-mount changes to the secret-protected native endpoint; ad-block and update-block actions share the command-policy hosts-table lock and invalidate Node's privacy cache; consent uses the TV's agreement mapping, updates eulaStatus and eulaInfoNetwork together, preserves locked agreements, verifies the selected flag, and invalidates Node's privacy cache; acr writes Live Plus first when that setting exists, selects firmware ACR flags found in /usr/sbin/acr2 with acrAllowed fallback, applies shared-agreement rules, and invalidates Node's privacy cache; limitAdTracking writes the general lmt setting and verifies against the ad manager only when it is already running, so a stopped on-demand service is not started for verification; clearAdCookies refuses to query a stopped on-demand ad manager and runs inactivateCookies through command policy only while the service is active; resetAdId refuses to query a stopped on-demand ad manager, resets the identifier through command policy while active, reads it before and after, and invalidates Node's privacy cache; rcu Home launches com.webos.app.home and falls back to KEY_LEFTMETA input injection when unavailable, while unknown navigation values retain the Node fallback; playback/media preserve the legacy RCU input events and state-aware play/pause behavior; toast uses com.webos.app.home as both the notification source and Luna application id and caps its message at 120 UTF-16 units; serviceMenuOpen launches com.webos.app.factorywin with only ezAdjust or inStart, defaulting to ezAdjust; serviceMenuLock writes svcMenuFlag and verifies it with a read-back; oledProtection detects EPL or the system-property fallback, writes GSR/TPC and verifies the read-back; refresherSchedule/refresherCancel call requestClearPanelNoise with schedule/cancel_schedule, share the OLED panel command lock, and invalidate telemetry after the Luna result; power actions honor allowPower and preserve LG's state-check/retry behavior, PicCap is gated by installation and the webOS 3 minimum and refreshes status after the action, app-title lookup falls back to Node if unavailable, picture mode preserves LG's active settings dimension and Gallery refusal, and sound output retries LG's optical and TV-speaker aliases while waiting for audio routing. Malformed bodies, unsupported output scenarios, disabled power actions, and other actions are replayed to Node with the original body. setTvTheme saves a theme from the list (an unknown one is refused) and dismissTvThemeSuggestion ends the one-time offer of OLED Care; both mark the offer as made. checkRelease asks GitHub for the newest release, and installRelease (an admin action: the PIN session when one is set; an MQTT command for it is refused, as is starting it while an app install works) installs the version named in its value, only while it is the latest the last check found and the server came from the app package, downloading it, checking its SHA-256 against the release manifest's, installing it with the TV's app installer and running the app's install.sh, which restarts the server; its progress is the `release.update` object of `/api/update`."
+      "notes": "Native handles volume, volumeStep, mute, screenOff, screenOn, powerOff, powerOn, input, supported rcu navigation keys and Home, playback/media keys, toast notifications, serviceMenuOpen, serviceMenuLock, oledProtection, refresherSchedule, refresherCancel, consent, acr, lgAds, limitAdTracking, clearAdCookies, resetAdId, adblock/setAdBlock/toggleAdBlock, blockTvUpdates, picture_mode/pictureMode, energySaving, backlight, standbyLight, logoLight, sound_output/soundOutput, launch_app/launchApp, launch_url/launchUrl, close_app/closeApp, and PicCap start/stop; screensaverMode remains Node-coordinated and bridges privileged staging and bind-mount changes to the secret-protected native endpoint; ad-block and update-block actions share the command-policy hosts-table lock and invalidate Node's privacy cache; consent uses the TV's agreement mapping, updates eulaStatus and eulaInfoNetwork together, preserves locked agreements, verifies the selected flag, and invalidates Node's privacy cache; acr writes Live Plus first when that setting exists, selects firmware ACR flags found in /usr/sbin/acr2 with acrAllowed fallback, applies shared-agreement rules, and invalidates Node's privacy cache; limitAdTracking writes the general lmt setting and verifies against the ad manager only when it is already running, so a stopped on-demand service is not started for verification; clearAdCookies refuses to query a stopped on-demand ad manager and runs inactivateCookies through command policy only while the service is active; resetAdId refuses to query a stopped on-demand ad manager, resets the identifier through command policy while active, reads it before and after, and invalidates Node's privacy cache; rcu Home launches com.webos.app.home and falls back to KEY_LEFTMETA input injection when unavailable, while unknown navigation values retain the Node fallback; playback/media preserve the legacy RCU input events and state-aware play/pause behavior; toast uses com.webos.app.home as both the notification source and Luna application id and caps its message at 120 UTF-16 units; serviceMenuOpen launches com.webos.app.factorywin with only ezAdjust or inStart, defaulting to ezAdjust; serviceMenuLock writes svcMenuFlag and verifies it with a read-back; oledProtection detects EPL or the system-property fallback, writes GSR/TPC and verifies the read-back; refresherSchedule/refresherCancel call requestClearPanelNoise with schedule/cancel_schedule, share the OLED panel command lock, and invalidate telemetry after the Luna result; power actions honor allowPower and preserve LG's state-check/retry behavior, PicCap is gated by installation and the webOS 3 minimum and refreshes status after the action, app-title lookup falls back to Node if unavailable, picture mode preserves LG's active settings dimension and Gallery refusal, and sound output retries LG's optical and TV-speaker aliases while waiting for audio routing. Malformed bodies, unsupported output scenarios, disabled power actions, and other actions are replayed to Node with the original body. setTvTheme saves a theme from the list (an unknown one is refused) and dismissTvThemeSuggestion ends the one-time offer of OLED Care; both mark the offer as made. pictureSave (a name), pictureApply (an id), pictureRename ({id, name}), pictureForget (an id), pictureUndo and picture_profile (Home Assistant's select: an id or a name) work the picture profiles; what cannot be read, kept for undo or matched to the input and dynamic range on screen is refused with nothing written. checkRelease asks GitHub for the newest release, and installRelease (an admin action: the PIN session when one is set; an MQTT command for it is refused, as is starting it while an app install works) installs the version named in its value, only while it is the latest the last check found and the server came from the app package, downloading it, checking its SHA-256 against the release manifest's, installing it with the TV's app installer and running the app's install.sh, which restarts the server; its progress is the `release.update` object of `/api/update`."
     },
     {
       "paths": ["/api/adblock/custom"],
@@ -864,7 +882,7 @@
       "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
       "bodyLimit": {"max": 256, "unit": "bytes"},
       "owner": "native",
-      "notes": "The way in for a browser that has no token: the four-digit admin PIN, checked like unlock and under the same lock-out, answers the configured token (when there is one) and an admin session. Refused while the PIN is still the default 0000, which anyone on the network could try. The token gate lets this one route through without a credential."
+      "notes": "The way in for a browser that has no token: the four-digit admin PIN, checked like unlock and under the same lock-out, answers the configured token (when there is one) and an admin session. Refused while the PIN is still the default 0000, which anyone on the network could try. The token gate lets this one route through without a credential. Shut while the dashboard has a password."
     },
     {
       "paths": ["/api/admin/unlock", "/api/admin/lock", "/api/admin/pin"],
@@ -910,9 +928,37 @@
       "bodyLimit": {"max": 4096, "unit": "bytes"},
       "owner": "native",
       "notes": "Fork: signing a YouTube account in (a device code shown on the TV, typed at google.com/device), out (`id`) and choosing the active one (`id`) for the active Home profile (daemon/youtube_account.hpp). Nothing secret is returned."
+    },
+    {
+      "paths": ["/api/password"],
+      "methods": ["GET", "POST"],
+      "auth": "token",
+      "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 4096, "unit": "bytes"},
+      "owner": "native",
+      "notes": "The dashboard's password. GET answers whether one is set, how many browsers are signed in, whether this one is, and whether controls are on; never the password, its hash or a key. POST sets or changes it (password, 8 to 200 characters, with current once one is set) or removes it (remove: true, with current), and needs an unlocked admin session once an admin PIN is set. A change signs every browser out and answers a new cookie to the one that asked. A wrong password is 403, too many are 429."
+    },
+    {
+      "paths": ["/api/password/login"],
+      "methods": ["POST"],
+      "auth": "public",
+      "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 4096, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Signs a browser in: the right password answers a random key in an HttpOnly, SameSite=Strict cookie, good for 90 days. Five wrong tries a minute from one address and 30 in all, then 429. The one route the password gate lets through; 409 when no password is set. Without a password the token gate applies to it as to the rest."
+    },
+    {
+      "paths": ["/api/password/logout"],
+      "methods": ["POST"],
+      "auth": "token",
+      "csrf": "JSON body guard and same-origin Origin/Host comparison when Origin is present",
+      "bodyLimit": {"max": 256, "unit": "bytes"},
+      "owner": "native",
+      "notes": "Signs out the browser asking, or every one (everywhere: true), and takes the cookie back."
     }
   ],
   "routeGuards": [
+    {"pathPrefix": "/", "policy": "While a dashboard password is set, a request that is not from the TV, has no token and carries no signed-in cookie gets the page, /assets/ and /api/password/login; every other path and method is 401 with password: true, before any route is looked at."},
     {"pathPrefix": "/api/", "policy": "General API token gate; TV loopback with a loopback Host is accepted by authed()."},
     {"pathPrefix": "/api/home/", "policy": "Delegates to the Home dispatcher; only its enumerated methods/paths are served; others return 404."},
     {"pathPrefix": "/api/apps/install/", "policy": "Install host and control gate; only enumerated actions are served; others return 404."},

@@ -1,5 +1,6 @@
 #include "domain/models.hpp"
 #include "ui/keyboard.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 
@@ -113,6 +114,16 @@ int main() {
         auto inputs = homeRows("inputs", catalogue, Json(), Json());
         check(inputs[0].cards[0].command.body["kind"].string() == "dev",
               "Input launch uses the existing API contract");
+        {
+            Json withTuner = Json::parse(catalogue.dump());
+            withTuner["devices"].add(Json::parse(R"({"id":"livetv","name":"Live TV","input":"livetv"})"));
+            withTuner["order"]["dev"].add(Json::text("livetv"));
+            auto tuner = homeRows("inputs", withTuner, Json(), Json())[0].cards;
+            check(tuner.size() == 2 && tuner[0].subtitle == "HDMI 1" && tuner[1].id == "livetv" &&
+                      tuner[1].title == "Live TV" && tuner[1].subtitle.empty() &&
+                      tuner[1].command.body["id"].string() == "livetv",
+                  "The tuner is an input card named Live TV, with no port under its name");
+        }
         Json byKind = Json::parse(
             R"({"apps":[{"id":"a","title":"Alpha","kind":"video"},{"id":"b","title":"Beta","kind":"tools"},{"id":"c","title":"Gamma","kind":"video"}],"devices":[],"channels":[],"order":{"app":["a","b","c"],"dev":[],"ch":[]},"kinds":[{"key":"tools","label":"Tools"},{"key":"video","label":"Movies & TV"}],"layout":{"rows":["app"],"hidden":{"app":[]},"sort":{"app":"kind"},"showLgHome":false},"sources":{"channels":0}})");
         auto kinds = homeRows("apps", byKind, Json(), Json());
@@ -127,28 +138,43 @@ int main() {
         // run six to a row.
         Json nine = Json::parse(
             R"({"apps":[{"id":"a1","title":"A1"},{"id":"a2","title":"A2"},{"id":"a3","title":"A3"},{"id":"a4","title":"A4"},{"id":"a5","title":"A5"},{"id":"a6","title":"A6"},{"id":"a7","title":"A7"},{"id":"a8","title":"A8"},{"id":"a9","title":"A9"}],"devices":[{"id":"hdmi1","name":"Console","port":1}],"channels":[],"order":{"app":["a1","a2","a3","a4","a5","a6","a7","a8","a9"],"dev":["hdmi1"],"ch":[]},"layout":{"rows":["app","dev"],"hidden":{"app":[]},"showLgHome":false},"sources":{"channels":0}})");
-        auto docked = dockRows(homeRows("home", nine, Json(), Json()), true);
-        check(docked.size() == 2 && docked[0].key == "app" && docked[0].title == "Your apps" &&
-                  docked[0].cards.size() == 6 && docked[0].cards[3].id == "a4" &&
+        auto docked = dockRows(nine, Json(), Json(), true);
+        check(docked.size() == 3 && docked[0].key == "app" && docked[0].cards.size() == 6 &&
+                  !docked[0].appsPage && docked[0].cards[3].id == "a4" &&
                   docked[0].cards[4].id == "tool:search" && docked[0].cards[5].id == "tool:settings" &&
-                  docked[1].key == "app" && docked[1].title.empty() && docked[1].cards.size() == 5 &&
-                  docked[1].cards[0].id == "a5" && docked[1].cards[4].id == "a9",
-              "A dock holds the first four apps, Search and Settings, and the apps run six to a row");
+                  docked[1].appsPage && docked[1].cards.size() == 9 && docked[1].cards[0].id == "a1" &&
+                  docked[2].key == "dev" && docked[2].title == "Inputs",
+              "One scroll is a dock of four apps, Search and Settings, then every app, then the inputs");
         check(docked[0].cards[4].kind == "app" && docked[0].cards[4].command.route == "search" &&
                   docked[0].cards[5].command.route == "quick",
               "Search and Settings open what the bar's buttons open, and are focused like apps");
-        auto noSearch = dockRows(homeRows("home", nine, Json(), Json()), false);
+        auto noSearch = dockRows(nine, Json(), Json(), false);
         check(noSearch[0].cards.size() == 6 && noSearch[0].cards[4].id == "a5" &&
-                  noSearch[0].cards[5].id == "tool:settings" && noSearch[1].cards[0].id == "a6",
+                  noSearch[0].cards[5].id == "tool:settings",
               "Without title search the dock holds five apps and Settings");
-        auto fewApps = dockRows(homeRows("home", catalogue, Json(), Json()), true);
-        check(fewApps.size() == 1 && fewApps[0].cards.size() == 3 && fewApps[0].cards[0].id == "a" &&
+        auto fewApps = dockRows(catalogue, Json(), Json(), true);
+        check(fewApps[0].cards.size() == 3 && fewApps[0].cards[0].id == "a" &&
                   fewApps[0].cards[1].id == "tool:search",
               "With fewer apps than the dock holds, Search and Settings follow them");
-        std::vector<CardRow> noApps = {CardRow()};
-        noApps[0].key = "trending";
-        check(dockRows(noApps, true).size() == 1 && dockRows(noApps, true)[0].key == "trending",
-              "A Home with no apps row is left as it is");
+        check(dockRows(Json(), Json(), Json(), true).empty(), "Without a catalogue there is no dock of tools alone");
+        // a2 and a9 are hidden from the Apps page only: a2 is on the dock, a9 would be nowhere.
+        Json onlyHome = Json::parse(
+            R"({"apps":[{"id":"a1","kind":"video"},{"id":"a2","kind":"video"},{"id":"a3","kind":"tools"},{"id":"a4","kind":"video"},{"id":"a5","kind":"video"},{"id":"a9","kind":"video"}],"kinds":[{"key":"tools","label":"Tools"},{"key":"video","label":"Movies & TV"}],"devices":[{"id":"hdmi1","name":"Console","port":1}],"channels":[],"order":{"app":["a1","a2","a3","a4","a5","a9"],"dev":["hdmi1"],"ch":[]},"layout":{"hidden":{"app":["a1"],"appsTab":["a2","a9"]},"showInputs":false,"showLgHome":false}})");
+        Json picks = Json::parse(
+            R"({"rows":[{"key":"trending","items":[{"id":1,"title":"One"}]},{"key":"movies","items":[{"id":2,"title":"Two"}]}]})");
+        auto split = dockRows(onlyHome, picks, Json(), true);
+        check(split.size() == 6 && split[0].cards.size() == 6 && split[0].cards[0].id == "a3" &&
+                  split[1].title == "Also on Home" && split[1].cards.size() == 1 && split[1].cards[0].id == "a9" &&
+                  !split[1].appsPage && split[2].group == "tools" && split[3].group == "video" &&
+                  split[3].cards[0].id == "a1" && split[4].key == "trending" && split[5].key == "movies",
+              "Each list hides its own apps, one only Home shows keeps a row, and hidden inputs stay out");
+        onlyHome.set("layout", Json::object());
+        auto withInputs = dockRows(onlyHome, picks, Json(), true);
+        check(withInputs[withInputs.size() - 3].key == "trending" && withInputs[withInputs.size() - 2].key == "dev" &&
+                  withInputs.back().key == "movies",
+              "The inputs follow the top picks, before the rest of the feed");
+        check(homeTabs(onlyHome).size() == 3 && homeTabs(onlyHome, true).size() == 1,
+              "One scroll has no Apps or Inputs tab");
         // The Apps page and Home's row have their own hidden apps (`hidden.appsTab` and `hidden.app`):
         // a kind whose apps are all hidden on the page loses its row there, and nothing carries over.
         Json hiddenByKind = Json::parse(
@@ -170,10 +196,13 @@ int main() {
             kinds[0].key = kinds[1].key = "app";
             kinds[0].group = "tools", kinds[0].title = "Tools";
             kinds[1].group = "video", kinds[1].title = "Movies & TV";
+            kinds[0].appsPage = kinds[1].appsPage = true;
             auto wrapped = wrapKindRows(kinds, 3);
             check(wrapped.size() == 4 && wrapped[0].title == "Tools" && wrapped[1].title.empty() &&
                       wrapped[2].cards.size() == 2 && wrapped[2].group == "tools" && wrapped[3].title == "Movies & TV",
                   "A kind of eight wraps into rows of three, the first with its name");
+            check(std::all_of(wrapped.begin(), wrapped.end(), [](const CardRow &row) { return row.appsPage; }),
+                  "Every part of a wrapped kind is still the Apps page's own, which keeps its own hidden list");
             size_t focused = 3;
             joinKindRows(wrapped, focused);
             check(wrapped.size() == 2 && focused == 1 && wrapped[0].cards.size() == 8 && wrapped[0].cards[7].id == "7",

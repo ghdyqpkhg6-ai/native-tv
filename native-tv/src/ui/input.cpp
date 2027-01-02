@@ -248,6 +248,16 @@ void Application::click(float x, float y) {
             } else if (type == "card") {
                 if (state_.home.appMenu)
                     homeAppMenuClose(); // a click beside the menu closes it, then acts as ever
+                // A click on another row puts down what is being moved: the edit is the row's it began on.
+                if ((state_.home.editing || state_.home.arranging) && index != state_.home.row) {
+                    if (state_.home.editing)
+                        homeEditDone();
+                    else
+                        homeArrangeDone();
+                    homeFocus();
+                    dirty_ = true;
+                    return;
+                }
                 state_.home.navigation = false;
                 state_.home.row = index;
                 state_.home.column =
@@ -306,11 +316,12 @@ void Application::longPress() {
         homeEditDone(); // a hold while an app is moved puts it down
         return;
     }
-    // On the Apps tab with the apps sorted by kind, holding OK lifts the focused row as a card whose
+    // On the Apps page's rows, one for each kind, holding OK lifts the focused row as a card whose
     // apps are edited and which can be moved among the kinds; on any other app it opens the app's
     // menu; anywhere else it does nothing (the recent apps are Back held).
-    if (!home.navigation && !home.tabs.empty() &&
-        home.tabs[home.tab].key == "apps" && home.rows.size() > 1) {
+    if (!home.navigation && home.row < home.rows.size() && home.rows[home.row].appsPage &&
+        std::count_if(home.rows.begin(), home.rows.end(),
+                      [](const CardRow &row) { return row.appsPage; }) > 1) {
         homeKindEditStart();
         return;
     }
@@ -330,9 +341,10 @@ void Application::longBack() {
 
 // ---- Editing the apps ---------------------------------------------------------------------------
 
-// The hidden list that editing works on: the Apps page's own, or Home's for the row on Home.
+// The hidden list that editing works on: the focused row's, the Apps page's own or Home's.
 std::string Application::editedList() const {
-    return state_.home.tabs[state_.home.tab].key == "apps" ? "appsTab" : "app";
+    const auto &home = state_.home;
+    return home.row < home.rows.size() && home.rows[home.row].appsPage ? "appsTab" : "app";
 }
 // Opens the focused app's menu: Move, Hide (not for LG Home, which has its own switch) and, while
 // this list hides any app, Hidden apps, which opens the settings where they are shown again.
@@ -445,17 +457,12 @@ void Application::homeEditStart() {
         return;
     home.editing = true;
     const std::string focused = home.rows[home.row].cards[home.column].id;
-    if (home::onDock(home.tabs[home.tab].key)) {
-        // The dock's rows of six are edited as the one row they came from; Search and Settings are
-        // not apps, so they leave it until the save.
-        size_t first = home.row, last = home.row;
-        while (first > 0 && home::isApps(home.rows[first - 1]))
-            --first;
-        while (last + 1 < home.rows.size() && home::isApps(home.rows[last + 1]))
-            ++last;
-        home.rows.erase(home.rows.begin() + static_cast<std::ptrdiff_t>(first) + 1,
-                        home.rows.begin() + static_cast<std::ptrdiff_t>(last) + 1);
-        home.row = first;
+    if (home::onDock(home.tabs[home.tab].key) && !home.rows[home.row].appsPage) {
+        // All of Home's apps are edited as one row, on the dock; Search and Settings are not apps, so
+        // they leave it until the save.
+        if (home.rows.size() > 1 && home::isApps(home.rows[1]) && !home.rows[1].appsPage)
+            home.rows.erase(home.rows.begin() + 1);
+        home.row = 0;
     }
     CardRow &row = home.rows[home.row];
     row.cards = appsRow(state_.catalogue, state_.guide, false, editedList()).cards;
@@ -517,6 +524,11 @@ void Application::homeEditDone() {
 // replaces it on the next read.
 void Application::saveApps(const std::string &list, const std::vector<std::string> &shown, bool moved,
                            bool hiddenChanged, const Json &hiddenNow, const Json &kinds) {
+    if (state_.busy) { // execute would drop it: the change would show and then come back
+        toast("Still saving the last change. Try again in a moment.");
+        rebuildHome();
+        return;
+    }
     Json order = Json::array();
     for (const auto &id : orderAfterMove(state_.catalogue["order"]["app"], shown))
         order.add(Json::text(id));
@@ -628,14 +640,15 @@ void Application::homeArrangeDone() {
     // The server keeps every kind: one with no app has no row here and holds its place, the rows on
     // screen take the order they were left in.
     Json kinds = Json::array();
+    std::vector<std::string> groups;
+    for (const CardRow &row : home.rows)
+        if (row.appsPage)
+            groups.push_back(row.group);
     size_t nextRow = 0;
     bool kindsMoved = false;
     for (const Json &kind : state_.catalogue["kinds"].items()) {
-        bool onScreen = false;
-        for (const CardRow &other : home.rows)
-            onScreen = onScreen || other.group == kind["key"].string();
         const std::string key =
-            onScreen && nextRow < home.rows.size() ? home.rows[nextRow++].group : kind["key"].string();
+            contains(groups, kind["key"].string()) ? groups[nextRow++] : kind["key"].string();
         kindsMoved = kindsMoved || key != kind["key"].string();
         kinds.add(Json::text(key));
     }

@@ -12,7 +12,7 @@ Every entity the TV publishes, by category. Which categories are published is se
 | Domain | Entity ID | Name | Description |
 | :--- | :--- | :--- | :--- |
 | `switch` | `switch.lg_tv_display_panel` | OLED Display Panel | Blanks/turns off OLED panel while audio plays |
-| `switch` | `switch.lg_tv_mute` | Mute | Toggle audio mute. Unavailable over optical |
+| `switch` | `switch.lg_tv_mute` | Mute | Toggle audio mute. Unavailable over optical. Over Bluetooth it presses the remote's mute key, which silences the speaker |
 | `switch` | `switch.lg_tv_pixel_refresher_schedule` | Schedule Pixel Refresher | Schedule/cancel 1-hour calibration for next standby; OLED TVs only |
 | `switch` | `switch.lg_tv_ad_blocker` | Ad & Telemetry Blocker | On-TV `/etc/hosts` blackhole for LG ad/tracking domains. On is the Ads & telemetry tier; Everything is chosen on the dashboard, and shows as on |
 | `switch` | `switch.lg_tv_piccap` | PicCap Capture | PicCap's screen capture for an ambient light, where PicCap is installed and answering |
@@ -22,6 +22,7 @@ Every entity the TV publishes, by category. Which categories are published is se
 | `select` | `select.lg_tv_input_source` | Input Source | HDMI 1–4, Live TV |
 | `select` | `select.lg_tv_app` | Launch App | Installed apps and LG Settings; `app_ids` attribute maps option labels to stable app IDs. `app_colors` gives each app's `iconColor` from its `appinfo.json` as `#rrggbb`, where it has one, and with **Share app icons** on in the Home Assistant tab, `app_icons` gives each app's icon as `http://<tv-ip>:8082/icons/<appId>.png` |
 | `select` | `select.lg_tv_picture_mode` | Picture Mode | Switch profiles (ISF Dark/Bright, Cinema, Game, Standard) |
+| `select` | `select.lg_tv_picture_profile` | Picture Profile | The [picture profiles](../dashboard/control.md#picture-profiles) saved on the dashboard, by name; choosing one uses it. Published only while there are any, and unknown while the settings on screen match none of them. One the TV cannot use, such as an SDR profile over HDR, changes nothing |
 | `select` | `select.lg_tv_energy_saving` | Energy Saving Step | `auto`, `off`, `min`, `med`, `max`, `screen_off` |
 | `select` | `select.lg_tv_sound_output` | Sound Output | Switch outputs (TV Speaker, HDMI ARC, Optical, Headphone) |
 | `select` | `select.lg_tv_sleep_timer` | Sleep Timer | Off, 10, 30, 60, 90, 120 minutes |
@@ -46,11 +47,13 @@ Every entity the TV publishes, by category. Which categories are published is se
 | `switch` | `switch.lg_tv_oled_screen_shift` | OLED Screen Shift | Pixel orbiting, on OLED TVs |
 | `select` | `select.lg_tv_oled_logo_dimming` | OLED Logo Dimming | Local logo dimming: Off, Light, High; OLED TVs only |
 | `select` | `select.lg_tv_screensaver_mode` | Screen Saver | Which screen saver the TV runs: LG default, Clock, Clock with date, Black screen, Starfield, Fireworks, Bokeh, Harmonograph, Filament, Currents, Veils, Incense, Murmuration, Vortex, Neo, Tesseract or Panel vitals. Brightness is set on the dashboard's Screensaver tab |
+| `select` | `select.lg_tv_tv_theme` | TV Theme | How Native Tv's screens on the TV look: Google TV, Calm, OLED Care or Apple TV, as [TV theme](../dashboard/server.md) on the dashboard. A theme chosen on the TV or the dashboard shows here at the next telemetry update |
 | `button` | `button.lg_tv_screensaver` | Start Screensaver | Starts the webOS screensaver, or dismisses one that is showing. Where the TV refuses the request, it opens the screen saver itself, except while something is playing full screen or playback cannot be checked ([Screen savers](../dashboard/screen-savers.md)) |
 | `text` | `text.lg_tv_screen_notification` | Screen Notification | Send custom toast messages to TV screen |
 | `button` | `button.lg_tv_restart` | Restart TV | Reboots the TV (not published when `allowPower` is false) |
-| `button` | `button.lg_tv_power_off` | Power Off TV | Powers off the TV (not published when `allowPower` is false) |
-| `button` | `button.lg_tv_power_on` | Power On TV | Turns the TV back on from Active Standby, while it is still finishing panel compensation; in plain standby the bridge is offline (not published when `allowPower` is false) |
+| `switch` | `switch.lg_tv_power_switch` | TV Power | On while the TV is on, as `binary_sensor.lg_tv_power`. Off powers the TV off; on turns it back on from Active Standby, while it is still finishing panel compensation. In plain standby the bridge is offline, and Wake on LAN wakes the TV ([setup](home-assistant.md)). Not published when `allowPower` is false |
+| `button` | `button.lg_tv_power_off` | Power Off TV | Deprecated: use `switch.lg_tv_power_switch`. Powers off the TV; to be removed in a later release (not published when `allowPower` is false) |
+| `button` | `button.lg_tv_power_on` | Power On TV | Deprecated: use `switch.lg_tv_power_switch`. Turns the TV back on from Active Standby; to be removed in a later release (not published when `allowPower` is false) |
 | `binary_sensor` | `binary_sensor.lg_tv_screen_saver_active` | Screen Saver | Whether a screen saver is on screen now |
 | `binary_sensor` | `binary_sensor.lg_tv_power` | Power | On while the TV is on, off while it is switched off or in standby |
 
@@ -68,6 +71,7 @@ Playback reaches an HDMI source over CEC, where the TV has only one key for both
 | `sensor` | `sensor.lg_tv_oled_refresher_status` | Pixel Refresher Status | `Idle`, `Scheduled`, or `Running` (2,000h deep cycle) |
 | `sensor` | `sensor.lg_tv_oled_short_cycles` | OLED Short Cycles Completed | Lifetime completed Off-RS short compensation cycles |
 | `sensor` | `sensor.lg_tv_oled_refresher_cycles` | OLED Refresher Cycles Completed | Lifetime completed JB 2,000-hour deep refresher cycles |
+| `sensor` | `sensor.lg_tv_oled_gsr_stress_count` | OLED GSR Stress Events | Lifetime static-image stress events Global Stress Reduction has counted; unknown on TVs whose panel service does not report it |
 | `sensor` | `sensor.lg_tv_oled_failure_alerts` | OLED Compensation Failures | Total compensation failure alerts recorded on TV |
 | `binary_sensor` | `binary_sensor.lg_tv_oled_asbl_dimmer` | OLED ASBL Protection | State of Auto Static Brightness Limiter / GSR dimmer |
 
@@ -108,7 +112,7 @@ of Unknowns.
 | `sensor` | `sensor.lg_tv_memory_usage` | Memory Usage | System RAM usage (`%`) |
 | `sensor` | `sensor.lg_tv_swap_usage` | Swap Usage | Swap usage (`%`), backed by zram or a flash partition depending on the TV |
 | `sensor` | `sensor.lg_tv_app_storage_free` | App Storage Free | Available storage on `/media/developer` (`GB`) |
-| `sensor` | `sensor.lg_tv_ambient_light` | Ambient Light | Ambient room illuminance (`lux`, if sensor present) |
+| `sensor` | `sensor.lg_tv_ambient_light` | Ambient Light | Ambient room illuminance (`lx`, if sensor present). Published once the TV has given a reading, and kept from then on |
 | `sensor` | `sensor.lg_tv_wifi_signal` | Wi-Fi Signal | Wi-Fi signal strength (`dBm`) |
 | `sensor` | `sensor.lg_tv_download_rate` | Download Rate | Live network throughput (`kB/s`) |
 | `sensor` | `sensor.lg_tv_upload_rate` | Upload Rate | Live network upload throughput (`kB/s`) |
@@ -118,7 +122,7 @@ of Unknowns.
 | `sensor` | `sensor.lg_tv_uptime` | Uptime | When the TV's processor last booted; standby does not reset it, but on a TV that suspends in standby, such as a B8 with Quick Start, it comes out later than the real boot (diagnostic) |
 | `sensor` | `sensor.lg_tv_watch_time_today` | Watch Time Today | Hours the screen has been on since the TV's local midnight, not counting time with the panel off or LG's screen saver showing (`h`). Published only while **Watch time** is on in the Server tab |
 | `sensor` | `sensor.lg_tv_watch_time_week` | Watch Time, Last 7 Days | The same over today and the six days before it (`h`) |
-| `sensor` | `sensor.lg_tv_watch_top_app_today` | Most Watched Today | The app or input on screen longest today |
+| `sensor` | `sensor.lg_tv_watch_top_app_today` | Most Watched Today | The app or input on screen longest today, an input by the name of what is plugged into it |
 | `sensor` | `sensor.lg_tv_tvweb_version` | Server Version | Version of this server, not TV firmware (diagnostic) |
 
 ## LG settings

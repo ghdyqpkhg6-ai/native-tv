@@ -583,7 +583,7 @@ void options(Rows &rows, const Json &data, const Json &caps) {
                            "network connection responsive while off. LG calls this Mobile TV On."));
     }
     if (data.has("sleepTimer") || timers["on"].valid() || timers["off"].valid() ||
-        data["idlePowerOff"].valid()) {
+        data["idlePowerOff"].valid() || anyLg(lg, "timers")) {
         page(rows, say::msg("adv.timers", "Timers"));
         head(rows, say::msg("adv.timers", "Timers"));
         if (data.has("sleepTimer")) {
@@ -693,6 +693,7 @@ void options(Rows &rows, const Json &data, const Json &caps) {
                         "The time and days are set from Native Tv in a browser, under Advanced."),
                 "", enabled ? 1 : 0);
         }
+        lgRows(rows, lg, true, "timers");
     }
     if (anyLg(lg, "sound")) {
         page(rows, say::msg("tv.settings.page.sound", "Sound and HDMI"));
@@ -1098,14 +1099,19 @@ void privacy(Rows &rows, const Json &data, const std::string &sub) {
                 names += (names.empty() ? "" : ", ") + item["label"].string();
             Json n = vars({{"n", std::to_string(area["items"].size())}});
             Json listed = vars({{"names", names}});
+            // Each area switches off on its own, for whoever wants only, say, ad tracking off.
+            const bool stillOn = area["items"].size() && consentWritable;
             row(rows, area["name"].string(),
                 area["items"].size() ? say::msg("tv.privacy.area.stillOn", "{n} still on", n)
                                      : say::msg("tv.privacy.area.nothingOn", "Nothing on"),
-                Command(),
+                stillOn ? control("privacyAreaOff", area["id"]) : Command(),
                 area["detail"].string() + (names.empty()
                                                ? ""
                                                : " " + say::msg("tv.privacy.area.stillOnNames",
-                                                                "Still on: {names}.", listed)));
+                                                                "Still on: {names}.", listed)),
+                stillOn ? pressAction(say::msg("tv.privacy.area.press",
+                                               "Press OK to switch these off"))
+                        : "");
         }
         if (simple["kept"].size()) {
             std::string names;
@@ -1588,7 +1594,11 @@ void settings(Rows &rows, const Json &data) {
                    fields({{"action", Json::text("network")}, {"open", Json::flag(!network)}}))
             : Command(),
         web + (network
-                   ? (data["token"].boolean()
+                   ? (data["password"].boolean()
+                          ? say::msg("tv.settings.web.password",
+                                     "It is on for your home network, and asks for the "
+                                     "dashboard’s password.")
+                      : data["token"].boolean()
                           ? say::msg("tv.settings.web.token",
                                      "It is on for your home network, and needs the dashboard’s "
                                      "access token, which the code under Address includes.")
@@ -1626,6 +1636,37 @@ void settings(Rows &rows, const Json &data) {
                        "Assistant’s Mosquitto add-on, so it can join your automations. The "
                        "broker’s details are entered on your phone."),
         say::msg("tv.settings.open", "Open"));
+    // Set on the web dashboard, and removed there with the password itself: this row is for an
+    // owner who has forgotten it.
+    if (data["password"].boolean())
+        row(rows, say::msg("tv.settings.password", "Dashboard password"), on(true),
+            data["writable"].boolean()
+                ? post(Operation::Setup, fields({{"action", Json::text("passwordOff")}}), true)
+                : Command(),
+            say::msg("tv.settings.password.hint",
+                     "Phones and computers are asked for it before the web dashboard opens. If it "
+                     "is forgotten, turn it off here and set a new one on the web dashboard's "
+                     "Server tab."),
+            "", 1);
+    // The wizard asks for the PIN only on a first run, and the dashboard may not set a first PIN
+    // without the access token: once removed, this row is where the TV sets it again. Changing or
+    // removing a PIN stays on the dashboard, behind the PIN.
+    if (data["adminPin"].isBoolean()) {
+        const bool pinSet = data["adminPin"].boolean();
+        row(rows, say::msg("tv.settings.adminPin", "Admin PIN"),
+            pinSet ? say::msg("tv.settings.adminPin.set", "Set")
+                   : say::msg("tv.settings.adminPin.none", "Not set"),
+            !pinSet && data["writable"].boolean() ? navigate("pin:set") : Command(),
+            pinSet ? say::msg("tv.settings.adminPin.setHint",
+                              "Asked before installing apps, restarting the TV and the other "
+                              "actions that open it up. It is changed or removed on the web "
+                              "dashboard's Server tab.")
+                   : say::msg("tv.settings.adminPin.noneHint",
+                              "No PIN is set, so anyone who can reach the TV or its dashboard can "
+                              "install apps, restart the TV and change its access. Set four "
+                              "digits to guard those actions."),
+            say::msg("tv.settings.adminPin.choose", "Set a PIN"));
+    }
     const ThemeChoice *tvTheme = findTheme(data["tvTheme"].string());
     row(rows, say::msg("tv.settings.tvTheme", "TV theme"),
         (tvTheme ? tvTheme : findTheme(kDefaultTheme))->name, navigate("tvtheme"),

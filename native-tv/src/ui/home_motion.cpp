@@ -243,8 +243,14 @@ void Application::homeData() {
         // A feed of six or fewer stays whole: the carousel cannot be focused, so its titles are
         // only reachable as cards.
         if (cards.size() > home.spotlight.size()) {
+<<<<<<< HEAD
             const bool onPicks = home.row == trending && home.column < cards.size();
             const std::string focused = onPicks ? cards[home.column].id : "";
+||||||| 2d47fb8
+=======
+            const bool focused = home.row == trending && home.column < cards.size();
+            const std::string focusedId = focused ? cards[home.column].id : std::string();
+>>>>>>> v0.129.0
             cards.erase(std::remove_if(cards.begin(), cards.end(),
                                        [&home](const Card &card) {
                                            for (const Card &shown : home.spotlight)
@@ -253,11 +259,26 @@ void Application::homeData() {
                                            return false;
                                        }),
                         cards.end());
+<<<<<<< HEAD
             // The focus was placed on the whole row: it follows its card into the shorter one.
             if (onPicks) {
                 const auto same = std::find_if(cards.begin(), cards.end(), [&](const Card &card) { return card.id == focused; });
                 home.column = same != cards.end() ? static_cast<size_t>(same - cards.begin()) : clampIndex(home.column, cards.size());
             }
+||||||| 2d47fb8
+            // The focus was placed on the whole row; the shorter one may not reach it.
+            if (home.row == trending && home.column >= cards.size())
+                home.column = cards.empty() ? 0 : cards.size() - 1;
+=======
+            // The focus was placed on the whole row: it follows its card to its place in the shorter
+            // one, which may not reach the old place at all.
+            if (home.row == trending) {
+                home.column = cards.empty() ? 0 : std::min(home.column, cards.size() - 1);
+                for (size_t i = 0; focused && i < cards.size(); ++i)
+                    if (cards[i].id == focusedId)
+                        home.column = i;
+            }
+>>>>>>> v0.129.0
         }
     }
     home.picksTaken = true;
@@ -297,7 +318,7 @@ void Application::homeData() {
             // The apps lead Home and the feed's rows follow them: they enter without the feed,
             // and the focus will not be on them, so their name is already dim.
             size_t end = 1;
-            while (end < home.rows.size() && home::isApps(home.rows[end])) // a dock's rows of six
+            while (end < home.rows.size() && home::isApps(home.rows[end])) // one scroll's rows of apps
                 ++end;
             homePlayEntrance(0, end);
             for (size_t r = 0; r < end; ++r)
@@ -480,7 +501,35 @@ void Application::homeFocus(bool jump) {
         else
             motion_.spring(name, target, springParams(rowSpring));
     }
+<<<<<<< HEAD
     const double stack = homeStackTarget();
+||||||| 2d47fb8
+    // The apps row and the top picks share the hero's screen; the stack rises from the picks on.
+    const bool kindRows = home.tabs[home.tab].key == "apps";
+    const bool dock = home::onDock(home.tabs[home.tab].key);
+    // A Home with no feed has three rows that all fit, so its stack stays put.
+    double stack = home.navigation ? 0
+                   : kindRows ? home::kindStackTarget(home.row, home.rows.size())
+                   // Editing the dock's apps lifts the row clear of the hint keys under it.
+                   : dock && home.editing ? -kit::look::dockEditLift
+                   : dock     ? kit::geometry::dockStackTarget(static_cast<int>(home.row))
+                   : !kit::look::discover ? 0
+                              : kit::geometry::stackTarget(static_cast<int>(home.row) -
+                                                           static_cast<int>(anchorRow(home)));
+=======
+    // The apps row and the top picks share the hero's screen; the stack rises from the picks on.
+    const bool kindRows = home.tabs[home.tab].key == "apps";
+    const bool dock = home::onDock(home.tabs[home.tab].key);
+    // A Home with no feed has three rows that all fit, so its stack stays put.
+    double stack = home.navigation ? 0
+                   : kindRows ? home::kindStackTarget(home.row, home.rows.size())
+                   // Editing the dock's apps lifts the row clear of the hint keys under it.
+                   : dock && home.editing && !home.row ? -kit::look::dockEditLift
+                   : dock     ? kit::geometry::dockStackTarget(static_cast<int>(home.row))
+                   : !kit::look::discover ? 0
+                              : kit::geometry::stackTarget(static_cast<int>(home.row) -
+                                                           static_cast<int>(anchorRow(home)));
+>>>>>>> v0.129.0
     if (jump)
         motion_.set("sy", stack);
     else
@@ -593,6 +642,8 @@ void Application::homeArrangeMoveKind(Key key) {
     if ((key == Key::Up && home.row == 0) || (key == Key::Down && home.row + 1 >= home.rows.size()))
         return;
     size_t to = key == Key::Up ? home.row - 1 : home.row + 1;
+    if (!home.rows[to].appsPage)
+        return; // on one scroll the kinds move among themselves, not past the dock or the picks
     std::swap(home.rows[home.row], home.rows[to]);
     double fromScroll = motion_.value(home::id("rx", home.row)),
            toScroll = motion_.value(home::id("rx", to));

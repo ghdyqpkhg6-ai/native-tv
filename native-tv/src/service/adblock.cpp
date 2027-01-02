@@ -26,6 +26,11 @@ const std::vector<std::string> kAdHosts = {
     "api.alphonso.tv", "tvads.alphonso.tv", "sync.alphonso.tv",
     "tr.alphonso.tv", "tn.alphonso.tv", "insights.alphonso.tv",
     "bwlkup.alphonso.tv", "eu-acr86.alphonso.tv",
+    // Contacted by a B8 (webOS 4.4.3) in the UK, the last two when LG's Content Store
+    // opened (upstream Glasshouse #2603). No file on the TV names them.
+    "eu-acr21.alphonso.tv", "eu-acr111.alphonso.tv", "eu-bl-server.alphonso.tv",
+    "eu-clockskew.alphonso.tv", "cdn-aas-campaigns.alphonso.tv",
+    "eu-ssp-pix.adstk.io", "media.bidr.io",
     "ad.doubleclick.net", "googleads.g.doubleclick.net",
     "stats.g.doubleclick.net", "securepubads.g.doubleclick.net",
     "pubads.g.doubleclick.net", "cm.g.doubleclick.net",
@@ -86,13 +91,19 @@ const std::vector<std::string> kRegionalNames = {
     // <first label of its API host>.elastic.lgwebostv.com.
     "elastic.lgwebostv.com", "ibs.lgappstv.com", "ibsstat.lgappstv.com",
     "cdpbeacon.lgtvcommon.com", "cdpbeacon2.lgtvcommon.com",
-    "cdpsvc.lgtvcommon.com", "wau.lgtvcommon.com",
+    "wau.lgtvcommon.com",
     // adlogservice, a script LG updates over the air, posts app and channel
     // use with the TV's MAC address to aic.api.adts.lgtvcommon.com, gated on
     // the general terms alone (OLED77C5PUA, webOS 11.2.0).
     "api.adts.lgtvcommon.com"
 };
 const std::vector<std::string> kRegionPrefixes = {"aic", "eic", "kic", "eu"};
+// The macro-regions LG's SDP names use, which its ad servers take too: a C1 (webOS
+// 6.5) looked up eu7.info.lgsmartad.com (upstream Glasshouse #1687). On those
+// servers only: every regional name with them would take the Everything tier's
+// table past what a B8 reads quickly.
+const std::vector<std::string> kAdMacroRegions = {"eu7", "af", "as", "la", "me", "na"};
+const std::vector<std::string> kAdMacroRegionNames = {"ad.lgsmartad.com", "info.lgsmartad.com"};
 const std::vector<std::string> kFallbackCountries = {
     "us", "gb", "au", "br", "ca", "de", "fr"
 };
@@ -129,7 +140,10 @@ const std::vector<std::string> kPlatformHosts = {
 const std::vector<std::string> kPlatformRegional = {
     "lgtviot.com", "api.lgtviot.com", "ocp.lgtviot.com",
     "commonpush.lgtviot.com", "push.lgtviot.com", "sports.lgtviot.com",
-    "buddy.lgtviot.com", "lgeapi.com"
+    "buddy.lgtviot.com", "lgeapi.com",
+    // LG Channels' content API: blocked, its /dashboard and /gnb calls fail and
+    // the app shows NH501 (upstream Glasshouse #1682).
+    "cdpsvc.lgtvcommon.com"
 };
 // Blocking the Content Store's interface and recommendations breaks the
 // store. Their documented variants are the country alone, in front.
@@ -414,6 +428,7 @@ bool adBlockBlocksClockServer(const std::vector<std::string> &blocked,
 std::vector<std::string> adBlockAds(const std::string &country) {
     std::vector<std::string> result = kAdHosts;
     appendWithPrefixes(result, kRegionalNames, regionPrefixes(country));
+    appendWithPrefixes(result, kAdMacroRegionNames, kAdMacroRegions);
     return result;
 }
 

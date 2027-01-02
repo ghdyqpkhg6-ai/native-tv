@@ -295,7 +295,7 @@ void rows(kit::Paint paint, const Frame &frame, float top) {
             continue;
         float labelY = (dock ? kit::geometry::dockLabelY(static_cast<int>(ri))
                              : kit::geometry::rowLabelY(static_cast<int>(ri))) + stack;
-        const bool dockRow = dock && ri == 0 && home::isApps(row) && !home.editing;
+        const bool dockRow = dock && ri == 0 && home::isApps(row) && !(home.editing && !home.row);
         // Rows well above the bar or below the screen are not drawn at all.
         if (labelY > kit::canvas::height + 40 || labelY + 260 < 100)
             continue;
@@ -363,11 +363,21 @@ void rows(kit::Paint paint, const Frame &frame, float top) {
         label.enter = enterOf(motion, home::id("ER", ri));
         // The next row's name is not shown cut by the screen's edge: it fades in as it rises.
         label.enter.alpha *=
+<<<<<<< HEAD
             kit::focus::clamp01((kit::canvas::height - 40 - labelY) / 48) * fade;
         // A floating page names its rows only when it has more than one.
         const bool alone = kit::look::floating && home.rows.size() < 2 && !home.editing && !home.arranging;
         // The dock's rows of apps carry no title; the feed's rows keep theirs.
         if (!(dock && home::isApps(row) && !home.editing) && !alone && !label.label.empty()) {
+||||||| 2d47fb8
+            kit::focus::clamp01((kit::canvas::height - 40 - labelY) / 48);
+        // The dock's rows of apps carry no title; the feed's rows keep theirs.
+        if (!(dock && home::isApps(row) && !home.editing)) {
+=======
+            kit::focus::clamp01((kit::canvas::height - 40 - labelY) / 48);
+        // The dock carries no title; every row under it does.
+        if (!dockRow) {
+>>>>>>> v0.129.0
             // The label sits where the row's own pitch puts it, not where a Google TV row's would.
             const float dockShift = dock ? kit::geometry::dockLabelY(static_cast<int>(ri)) -
                                                kit::geometry::rowLabelY(static_cast<int>(ri))
@@ -449,7 +459,8 @@ void rows(kit::Paint paint, const Frame &frame, float top) {
                 tile.sub = device ? (unused ? "Not connected" : card.title) : card.subtitle;
                 if (tile.sub == tile.name)
                     tile.sub.clear();
-                tile.icon = device ? "hdmi" : "tv";
+                // The tuner (Live TV) is the one device without a port.
+                tile.icon = device && !card.data["port"].string("").empty() ? "hdmi" : "tv";
                 tile.unused = unused;
                 tile.focus = focus;
                 tile.framed = framed;
@@ -526,7 +537,7 @@ void appMenu(kit::Paint paint, const Frame &frame) {
     if (!home.appMenu || home.row >= home.rows.size() ||
         home.column >= home.rows[home.row].cards.size())
         return;
-    const bool onApps = home.tabs[home.tab].key == "apps";
+    const bool onApps = home.rows[home.row].appsPage;
     std::vector<kit::MenuItem> items;
     for (size_t i = 0; i < home.appMenuItems.size(); ++i) {
         const std::string &key = home.appMenuItems[i];
@@ -561,10 +572,31 @@ void appMenu(kit::Paint paint, const Frame &frame) {
     kit::popupMenu(paint, menu);
 }
 
+// The keys while a kind's card is lifted.
+void arrangeHints(kit::Paint paint, const HomeState &home) {
+    const bool hidden = home.row < home.rows.size() && home.column < home.rows[home.row].cards.size() &&
+                        home.rows[home.row].cards[home.column].hidden;
+    if (home.carryingKind)
+        hintBand(paint, {{"Up/Down", "Move kind"}, {"OK", "Put down"}});
+    else if (home.carrying)
+        hintBand(paint, {{"Left/Right", "Move app"}, {"OK", "Put down"}});
+    else if (home.arrangeFocus)
+        hintBand(paint, {{"Left/Right", "Choose"},
+                         {"OK", home.arrangeFocus == 1   ? (hidden ? "Show app" : "Hide app")
+                                : home.arrangeFocus == 2 ? "Move kind"
+                                                         : "Done"},
+                         {"Down", "Back to the apps"},
+                         {"Back", "Done"}});
+    else
+        hintBand(paint, {{"Left/Right", "Select"},
+                         {"OK", "Pick up"},
+                         {"Up", "Hide, move kind, done"},
+                         {"Back", "Done"}});
+}
+
 // The Apps page with its apps grouped by kind: rows as on Home from under the bar, which pass
 // under it once they scroll.
 void appRows(kit::Paint paint, const Frame &frame) {
-    const HomeState &home = frame.state.home;
     const Motion &motion = frame.motion;
     bool clipped = motion.value("sy") < -.5 && !kit::look::floating; // whose rows fade instead
     if (clipped)
@@ -572,6 +604,7 @@ void appRows(kit::Paint paint, const Frame &frame) {
     rows(paint, frame, pageTopOf(home));
     if (clipped)
         paint.scene.popClip();
+<<<<<<< HEAD
     if (home.arranging) {
         const bool hidden = home.row < home.rows.size() && home.column < home.rows[home.row].cards.size() &&
                             home.rows[home.row].cards[home.column].hidden;
@@ -592,6 +625,29 @@ void appRows(kit::Paint paint, const Frame &frame) {
                              {"Up", "Hide, move kind, done"},
                              {"Back", "Done"}});
     }
+||||||| 2d47fb8
+    if (home.arranging) {
+        const bool hidden = home.row < home.rows.size() && home.column < home.rows[home.row].cards.size() &&
+                            home.rows[home.row].cards[home.column].hidden;
+        if (home.carryingKind)
+            hintBand(paint, {{"Up/Down", "Move kind"}, {"OK", "Put down"}});
+        else if (home.carrying)
+            hintBand(paint, {{"Left/Right", "Move app"}, {"OK", "Put down"}});
+        else if (home.arrangeFocus)
+            hintBand(paint, {{"Left/Right", "Choose"},
+                             {"OK", home.arrangeFocus == 1   ? (hidden ? "Show app" : "Hide app")
+                                    : home.arrangeFocus == 2 ? "Move kind"
+                                                             : "Done"},
+                             {"Down", "Back to the apps"},
+                             {"Back", "Done"}});
+        else
+            hintBand(paint, {{"Left/Right", "Select"},
+                             {"OK", "Pick up"},
+                             {"Up", "Hide, move kind, done"},
+                             {"Back", "Done"}});
+    }
+=======
+>>>>>>> v0.129.0
 }
 
 // The card of an app on its way to the front (HomeOpening).
@@ -791,7 +847,15 @@ void drawHomeContent(kit::Paint paint, const Frame &frame) {
     if (home.appMenu)
         hintBand(paint, frame, {{"Up/Down", "Choose"}, {"OK", "Select"}, {"Back", "Close"}});
     else if (home.editing)
+<<<<<<< HEAD
         hintBand(paint, frame, {{"Left/Right", "Move"}, {"OK", "Done"}});
+||||||| 2d47fb8
+        hintBand(paint, {{"Left/Right", "Move"}, {"OK", "Done"}});
+=======
+        hintBand(paint, {{"Left/Right", "Move"}, {"OK", "Done"}});
+    else if (home.arranging)
+        arrangeHints(paint, home);
+>>>>>>> v0.129.0
     drawTopBar(paint, frame, static_cast<int>(home.tab));
     appMenu(paint, frame);
     // The video's credit, which its artist's terms ask for, under the clock.

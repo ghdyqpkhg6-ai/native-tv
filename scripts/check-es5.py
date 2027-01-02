@@ -251,5 +251,7 @@ else:
     targets = sorted((assets / 'google-tv').glob('**/*.html'))
     targets += sorted((assets / 'google-tv').glob('**/*.js'))
     targets += sorted((assets / 'google-tv').glob('**/*.css'))
+    # Runs in the TV's compositor, whose engine is no newer.
+    targets.append(assets / 'remotekeys-filter.js')
 
 sys.exit(1 if sum(check(t) for t in targets) else 0)

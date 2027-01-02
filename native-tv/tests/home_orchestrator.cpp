@@ -781,6 +781,28 @@ void aGivenBackHomeIsNotHeld() {
 }
 } // namespace
 
+// An input picked from Home just after a wake is the owner's, not bootd's: Home is
+// not opened over it.
+void anOpenFromHomeEndsTheWake() {
+    for (const bool picked : {false, true}) {
+        World w;
+        w.raw.set("enabled", Json::flag(true));
+        w.raw.set("openOnPowerOn", Json::flag(true));
+        w.mounted = true;
+        HomeOrchestrator orchestrator(depsFor(w));
+        orchestrator.onForeground(kLgHome);
+        orchestrator.onPowerState("Active");
+        orchestrator.onPowerState("Active Standby");
+        orchestrator.onPowerState("Active");
+        if (picked) orchestrator.cancelWake();
+        orchestrator.onForeground("com.webos.app.hdmi1");
+        w.clock.advance(5000);
+        check(happened(w, "launch:com.webos.app.home") == !picked,
+              picked ? "an input opened from Home stays in front"
+                     : "bootd's input after a wake gets Home over it: " + joined(w.events));
+    }
+}
+
 int main(int argc, char **argv) {
     try {
         check(argc > 1, "the fixture path is expected");
@@ -790,6 +812,7 @@ int main(int argc, char **argv) {
         syncsAreCoalesced();
         stopCancelsTheWake();
         aLateTimerIsIgnored();
+        anOpenFromHomeEndsTheWake();
         threeCrashesGiveLgHomeBack();
         crashesBeyondTheWindowDoNotAdd();
         leavingOnPurposeIsNotACrash();

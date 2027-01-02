@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -95,6 +96,7 @@ int main() {
     std::vector<unsigned char> records;
     append(records, event(16, 1, 773, 1));
     append(records, event(16, 1, 773, 0));
+    append(records, event(16, 1, 1199, 1)); // the pointer timing out: no key was pressed
     append(records, event(16, 1, 28, 1));
     append(records, event(16, 1, 399, 2));
     const std::vector<RemoteButtonEvent> keys = parser32.feed(records.data(), records.size());
@@ -186,8 +188,21 @@ int main() {
                      static_cast<std::streamsize>(presses.size()));
         assert(device.good());
     }
+    // event2 has a node but no device in sysfs: never opened, so its red is not heard.
+    const std::string emptyNodePath = inputDirectory + "/event2";
+    {
+        const std::vector<unsigned char> red =
+            event(RemoteButtonsParser::platformEventSize(), 1, 398, 1);
+        std::ofstream node(emptyNodePath, std::ios::binary);
+        node.write(reinterpret_cast<const char *>(red.data()),
+                   static_cast<std::streamsize>(red.size()));
+    }
+    const std::string sysDirectory = std::string(root) + "/sys";
+    assert(mkdir(sysDirectory.c_str(), 0700) == 0);
+    assert(mkdir((sysDirectory + "/event1").c_str(), 0700) == 0);
     RemoteButtonsReaderOptions options;
     options.inputDirectory = inputDirectory;
+    options.sysInputDirectory = sysDirectory;
     options.inputDevicesPath = std::string(root) + "/devices";
     options.inputLogPath.clear();
     options.scanIntervalMilliseconds = 10;
@@ -210,9 +225,17 @@ int main() {
         }));
         assert(observedButtons[0] == "green" && observedButtons[1] == "netflix");
     }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        assert(observedButtons.size() == 2);
+    }
     reader.stop();
     assert(!reader.running());
     unlink(devicePath.c_str());
+    unlink(emptyNodePath.c_str());
+    rmdir((sysDirectory + "/event1").c_str());
+    rmdir(sysDirectory.c_str());
     rmdir(inputDirectory.c_str());
     rmdir(root);
     return 0;

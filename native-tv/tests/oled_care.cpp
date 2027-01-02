@@ -218,6 +218,22 @@ void testOledStatsProtections() {
         removeTree(root);
     }
     {
+        // jobScope can stay at 1 with no cycle running: it counts only without a state file.
+        const std::string root = makeRoot();
+        OledCareSources sources;
+        sources.systemRoot = root;
+        const auto status = [&sources]() { return oledStatsObject(sources)["comp_status"].dump(); };
+        write(root, pnwash + "state", "0");
+        const std::string idle = status();
+        write(root, pnwash + "jobScope", "1");
+        check(status() == idle, "a state file of 0 is not a running cycle, whatever jobScope says");
+        write(root, pnwash + "state", "2");
+        check(status() != idle, "a state file of 2 is");
+        check(std::remove((root + pnwash + "state").c_str()) == 0, "the state file is removed");
+        check(status() != idle, "jobScope decides where there is no state file");
+        removeTree(root);
+    }
+    {
         // The wear figures: the TV's 10-minute units, and the hours they round to.
         const std::string root = makeRoot();
         write(root, pnwash + "autoOffRsIntervalHomeMode", "24");

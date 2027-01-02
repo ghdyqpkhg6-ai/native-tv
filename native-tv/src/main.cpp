@@ -500,9 +500,15 @@ int main(int argc, char **argv) {
                 }
                 for (bool more = pending || SDL_PollEvent(&event); more;
                      more = SDL_PollEvent(&event)) {
-                    if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
-                        event.type == SDL_TEXTINPUT || event.type == SDL_MOUSEBUTTONUP ||
-                        event.type == SDL_MOUSEWHEEL)
+                    const bool input = event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
+                                       event.type == SDL_TEXTINPUT ||
+                                       event.type == SDL_MOUSEBUTTONUP ||
+                                       event.type == SDL_MOUSEWHEEL;
+                    // A fixed-clock run takes its keys from the script alone: on a computer in
+                    // use, a scroll over its window moved the focus in the capture.
+                    if (fixed && input)
+                        continue;
+                    if (input)
                         noteInput(event.common.timestamp);
                     if (event.type == SDL_QUIT)
                         quit = true;

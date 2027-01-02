@@ -34,6 +34,7 @@
   }
  ],
  "catalogue": {
+    "kinds": [{"key": "video", "label": "Movies & TV"}, {"key": "music", "label": "Music & audio"}, {"key": "games", "label": "Games"}],
   "apps": [
    {
     "id": "streamline",

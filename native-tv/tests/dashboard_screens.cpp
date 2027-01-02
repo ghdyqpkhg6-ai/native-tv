@@ -225,6 +225,18 @@ void models() {
                   group.key == "apps" || group.key == "options",
               "A loaded section tells a few words of itself");
     }
+    // LG's Auto power off is a stepper under Timers, also on a TV that has none of the others.
+    {
+        const Json stats = Json::parse(
+            R"({"ok":true,"lgSettings":[{"id":"autoPowerOff","section":"timers","type":"choice",)"
+            R"("title":"Auto power off","desc":"","value":"8","choices":[{"value":"0","label":"Off"},)"
+            R"({"value":"8","label":"8 hours"}]}]})");
+        const std::string text = describe(settingPages("options", dashboardRows("options", stats, caps)));
+        check(text.find("Timers") != std::string::npos &&
+                  text.find("Auto power off") != std::string::npos &&
+                  text.find("8 hours") != std::string::npos,
+              "Auto power off reads 8 hours under Timers");
+    }
     snapshot("rows-privacy-consents",
              describe(settingPages("privacy",
                                    dashboardRows("privacy", data["privacy"], caps, "consents"))));
@@ -671,6 +683,118 @@ void settings() {
     check(hidden.screenName() == "dashboard:home" && zone(hidden) == "rows" &&
               hidden.snapshot()["page"].string() == "Apps",
           "A route that names a page opens the section on it, with the focus in its rows");
+}
+
+// Back in the list closes Settings, also after a page Settings itself opened: that page is not where
+// Settings came from.
+void leaving() {
+    for (const char *opened : {"setup:handoff", "tvtheme", "catalog", "live"}) {
+        FakeTransport transport;
+        Application app(transport, "dashboard:settings");
+        uint32_t t = run(app, 16, 300);
+        app.open(opened);
+        t = run(app, t, 300);
+        app.open("dashboard:settings"); // where each of them returns to
+        t = run(app, t, 300);
+        app.key(Key::Back);
+        check(app.screenName() == "dashboard", "Back returns to the sections");
+        app.key(Key::Back);
+        check(app.screenName() == "home", (std::string("Back closes Settings after ") + opened).c_str());
+    }
+}
+
+// Settings in two halves (look::settingsSplit): one list at a time, a section's pages as headings in
+// it, and every word of the strip on the left half.
+void split() {
+    kit::useTheme("n-apple-tv");
+    FakeTransport transport;
+    Application app(transport, "dashboard");
+    reply(app, "caps", R"({"ok":true,"allowPower":true})");
+    reply(app, "settings:data:system", fixture("stats-c4-webos9.json"));
+    uint32_t t = run(app, 16, 700);
+    check(zone(app) == "sections" && hitOf(app.frame(), "sec:row:0") &&
+              !hitOf(app.frame(), "set:row:1"),
+          "Only the sections are listed at first");
+    const Hit *first = hitOf(app.frame(), "sec:row:0");
+    check(first && first->rect.x >= 960, "The list is on the right half");
+    check(app.shows("Readings from the TV"), "The left half says what the section is");
+    app.key(Key::Right);
+    t = run(app, t, 700);
+    check(zone(app) == "rows" && app.snapshot()["focus"].string() == "Live" &&
+              !hitOf(app.frame(), "sec:row:0") && hitOf(app.frame(), "set:row:1"),
+          "Right opens the section: its rows take the list's place, under the first heading");
+    check(app.shows("Memory and storage") && app.snapshot()["pages"].number() == 1,
+          "The section's pages are headings of one list");
+    app.key(Key::Up);
+    check(zone(app) == "rows" && app.snapshot()["focus"].string() == "Live",
+          "There are no tabs above the first row");
+    app.key(Key::Left);
+    t = run(app, t, 700);
+    check(zone(app) == "sections" && hitOf(app.frame(), "sec:row:0") && app.screenName() == "dashboard",
+          "Left returns to the sections");
+    app.key(Key::Ok);
+    t = run(app, t, 700);
+    const Hit *way = hitOf(app.frame(), "set:sections");
+    check(zone(app) == "rows" && way, "The left half can be clicked while a section is open");
+    app.click(way->rect.x + 20, way->rect.y + 20);
+    check(zone(app) == "sections", "A click on the left half returns to them too");
+
+    // A refresh keeps the row, also one far down the joined list.
+    FakeTransport longer;
+    Application home(longer, "dashboard:home");
+    reply(home, "settings:data:home", section("home"));
+    t = run(home, 16, 700);
+    for (int i = 0; i < 60; ++i)
+        home.key(Key::Down);
+    t = run(home, t, 1200);
+    const std::string last = home.snapshot()["focusId"].string();
+    const double scrolled = home.animation().value("set:sy");
+    check(home.snapshot()["focusLast"].boolean() && scrolled < -500, "Down reaches the last row");
+    reply(home, "settings:data:home", section("home"));
+    t = run(home, t, 600);
+    check(home.snapshot()["focusId"].string() == last &&
+              std::fabs(home.animation().value("set:sy") - scrolled) < .5,
+          "A refresh keeps the focus and the scroll");
+
+    // A route that names a page opens on the first row under its heading.
+    FakeTransport named;
+    Application apps(named, "dashboard:home/Apps");
+    reply(apps, "settings:data:home", section("home"));
+    t = run(apps, 16, 700);
+    check(zone(apps) == "rows" && apps.snapshot()["focus"].string() == "Kinds",
+          "The Apps page's first row has the focus");
+
+    // A change that asks twice says so on the left half, and Back cancels it.
+    FakeTransport risky;
+    Application oled(risky, "dashboard:oled");
+    reply(oled, "settings:data:oled", section("oled"));
+    t = run(oled, 16, 700);
+    for (int i = 0; i < 40 && oled.snapshot()["focus"].string() != "Temporal peak control"; ++i)
+        oled.key(Key::Down);
+    t = run(oled, t, 700);
+    check(oled.shows("Turn off"), "The left half says what OK does");
+    oled.key(Key::Ok);
+    check(oled.snapshot()["confirming"].boolean() && risky.writes().empty() &&
+              oled.shows("Press OK again to confirm") && oled.shows("Back cancels"),
+          "The first OK asks, on the left half");
+    oled.key(Key::Back);
+    check(!oled.snapshot()["confirming"].boolean() && zone(oled) == "rows" && risky.writes().empty(),
+          "Back cancels it and stays on the row");
+
+    // The theme can change under the page, from the web dashboard: the layout follows and the focused
+    // row keeps the focus.
+    const std::string row = oled.snapshot()["focusId"].string();
+    kit::useTheme("n-google-tv");
+    t = run(oled, t, 700);
+    check(oled.snapshot()["pages"].number() > 1 && hitOf(oled.frame(), "sec:row:0"),
+          "Google TV shows both lists, and the pages as tabs");
+    check(oled.snapshot()["focusId"].string() == row, "The row keeps the focus on the way to tabs");
+    kit::useTheme("n-apple-tv");
+    t = run(oled, t, 700);
+    check(oled.snapshot()["pages"].number() == 1 && !hitOf(oled.frame(), "sec:row:0") &&
+              oled.snapshot()["focusId"].string() == row,
+          "…and on the way back");
+    kit::useTheme("n-google-tv");
 }
 
 // Every change shows at once, goes through the layer, and is taken back with a message when the
@@ -1193,6 +1317,95 @@ void catalog() {
                   tried.shows("Unlocked. Do that again."),
               "An unlock returns to the catalog, keeps the session and does not install by itself");
     }
+    {
+        // With no PIN set, Settings offers one: the wizard's keypad, posting its adminPin action.
+        auto findPinRow = [](const Json &data) {
+            for (const auto &row : dashboardRows("settings", data, Json::object()))
+                if (row.label == "Admin PIN")
+                    return row;
+            return MenuRow();
+        };
+        auto pinRow = [&](bool set, bool writable) {
+            return findPinRow(
+                fields({{"adminPin", Json::flag(set)}, {"writable", Json::flag(writable)}}));
+        };
+        check(pinRow(false, true).value == "Not set" && pinRow(false, true).command.route == "pin:set",
+              "With no PIN, the Admin PIN row opens the keypad that sets one");
+        check(pinRow(true, true).value == "Set" && pinRow(true, true).command.route.empty() &&
+                  pinRow(false, false).command.route.empty(),
+              "A PIN that is set, or controls switched off, leave the row to read only");
+        check(findPinRow(fields({{"writable", Json::flag(true)}})).label.empty(),
+              "A server that does not say whether a PIN is set shows no row");
+        auto passwordRow = [](bool set, bool writable) {
+            for (const auto &row :
+                 dashboardRows("settings",
+                               fields({{"password", Json::flag(set)}, {"writable", Json::flag(writable)}}),
+                               Json::object()))
+                if (row.label == "Dashboard password")
+                    return row;
+            return MenuRow();
+        };
+        const Command passwordOff = passwordRow(true, true).command;
+        check(passwordOff.operation == Operation::Setup && passwordOff.confirm &&
+                  passwordOff.body["action"].string() == "passwordOff",
+              "A dashboard password can be turned off on the TV, after a second OK");
+        check(passwordRow(false, true).label.empty() &&
+                  passwordRow(true, false).command.operation == Operation::None,
+              "The password row is there only while one is set, and read-only with controls off");
+
+        FakeTransport setting;
+        Application app(setting, "home");
+        uint32_t at = run(app, 16, 300);
+        app.open("dashboard:settings");
+        Json noPin = section("setup");
+        noPin.set("adminPin", Json::flag(false));
+        reply(app, "settings:data:settings", noPin);
+        at = run(app, at, 700);
+        for (int i = 0; i < 8 && app.snapshot()["focus"].string() != "Admin PIN"; ++i)
+            app.key(Key::Down);
+        check(app.snapshot()["focus"].string() == "Admin PIN" &&
+                  app.snapshot()["focusValue"].string() == "Not set",
+              "Settings shows Admin PIN as not set");
+        app.key(Key::Ok);
+        at = run(app, at, 700);
+        check(app.screenName() == "pin:set" && app.shows("Set an admin PIN"),
+              "OK opens the keypad to set a PIN");
+        app.input("4821");
+        for (Key key : {Key::Down, Key::Right, Key::Ok}) {
+            app.key(key);
+            at = run(app, at, 40);
+        }
+        at = run(app, at, 300);
+        const FakeTransport::Request *sent = setting.last("w:pin:set");
+        check(sent && sent->operation == Operation::Setup &&
+                  sent->body["action"].string() == "adminPin" && sent->body["pin"].string() == "4821",
+              "Done posts the four digits as setup's adminPin action");
+        answerWrite(app, setting, true, "", 0, R"({"ok":true,"session":"7a1b7a1b7a1b7a1b7a1b7a1b7a1b7a1b"})");
+        at = run(app, at, 700);
+        check(app.screenName() == "dashboard:settings" &&
+                  setting.session == "7a1b7a1b7a1b7a1b7a1b7a1b7a1b7a1b" && app.shows("Admin PIN set"),
+              "A PIN that is set returns to Settings, unlocked");
+        // Settings still leaves for where it was opened from, not for the keypad.
+        app.key(Key::Back);
+        app.key(Key::Back);
+        run(app, at, 700);
+        check(app.screenName().compare(0, 4, "home") == 0, "Back from Settings goes Home");
+
+        // A PIN set elsewhere meanwhile: the server wants it, and the keypad says one is set.
+        FakeTransport raced;
+        Application late(raced, "pin:set");
+        at = run(late, 16, 300);
+        late.input("1111");
+        for (Key key : {Key::Down, Key::Right, Key::Ok}) {
+            late.key(key);
+            at = run(late, at, 40);
+        }
+        at = run(late, at, 300);
+        answerWrite(late, raced, false, "", 0, R"({"ok":false,"error":"admin PIN required","pin":true})");
+        run(late, at, 700);
+        check(late.screenName() != "pin" && late.shows("An admin PIN is already set"),
+              "A PIN set meanwhile is said so, and the unlock prompt does not open");
+    }
 }
 // ---- Idle dimming: every screen, not only Home -------------------------------------------------
 
@@ -1330,6 +1543,8 @@ int main() {
         panel();
         live();
         settings();
+        leaving();
+        split();
         writes();
         catalog();
         idle();

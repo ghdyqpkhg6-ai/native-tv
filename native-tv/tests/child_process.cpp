@@ -1,8 +1,10 @@
 #include "daemon/child_process.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -93,12 +95,16 @@ long contextSwitches() {
 // times in this 2 s run (50 ms: more than 40); blocked on the cancel's pipe it switches a few.
 void testResidentChildWakesRarely() {
     ChildProcessRunner runner;
-    ChildOptions resident = shell("sleep 2", std::chrono::milliseconds(0));
-    resident.cancellation = std::make_shared<ChildCancellation>();
-    const long before = contextSwitches();
-    ChildResult result = runner.run(resident);
-    const long switches = contextSwitches() - before;
-    check(result.succeeded() && !result.cancelled, "a child without a deadline should run to its exit");
+    // A busy machine preempts the test, which counts too but only ever adds: the best of three.
+    long switches = std::numeric_limits<long>::max();
+    for (int run = 0; run < 3 && switches >= 6; ++run) {
+        ChildOptions resident = shell("sleep 2", std::chrono::milliseconds(0));
+        resident.cancellation = std::make_shared<ChildCancellation>();
+        const long before = contextSwitches();
+        ChildResult result = runner.run(resident);
+        switches = std::min(switches, contextSwitches() - before);
+        check(result.succeeded() && !result.cancelled, "a child without a deadline should run to its exit");
+    }
     check(switches < 6, "a resident child woke " + std::to_string(switches) + " times in 2 s");
 }
 

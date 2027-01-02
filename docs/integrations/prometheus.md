@@ -28,7 +28,7 @@ The same setting can be configured in `/var/lib/tvweb/config.json` on the TV, fo
 
 ## Scraping
 
-The endpoint is under `/api/`, so a [token](../administration/security.md), where one is set, is needed as for the rest of the API. Prometheus sends it as an `Authorization: Bearer` header, which keeps it out of URLs and logs:
+The endpoint is under `/api/`, so a [token](../administration/security.md), where one is set, is needed as for the rest of the API. While the dashboard has a [password](../administration/security.md#the-dashboards-password), a scraper needs a token too, as it cannot sign in. Prometheus sends it as an `Authorization: Bearer` header, which keeps it out of URLs and logs:
 
 ```yaml
 scrape_configs:

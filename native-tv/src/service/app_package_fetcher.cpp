@@ -14,6 +14,7 @@ namespace {
 
 const size_t kMaximumUrlCodeUnits = 2048;
 const uint64_t kMaximumDownloadBytes = 512ULL * 1024 * 1024;
+std::string fallbackRoots;
 
 bool startsWithScheme(const std::string &url, const char *scheme) {
     const size_t size = std::char_traits<char>::length(scheme);
@@ -106,6 +107,10 @@ size_t receive(char *bytes, size_t size, size_t count, void *opaque) {
 
 } // namespace
 
+void AppPackageFetcher::setFallbackRoots(const std::string &pemPath) {
+    fallbackRoots = pemPath;
+}
+
 bool AppPackageFetcher::validUrl(const std::string &url, std::string &error) {
     error.clear();
     if (!startsWithScheme(url, "http://") && !startsWithScheme(url, "https://")) {
@@ -183,6 +188,7 @@ bool fetchUrl(bool httpsOnly, const std::string &url, const std::string &userAge
 
     CURLcode result = CURLE_FAILED_INIT;
     DownloadContext context;
+    bool withFallbackRoots = false;
     for (size_t attempt = 0; attempt < addressFamilies.size(); ++attempt) {
         CURL *curl = curl_easy_init();
         if (!curl) {
@@ -219,9 +225,19 @@ bool fetchUrl(bool httpsOnly, const std::string &url, const std::string &userAge
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, checkCancellation);
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &context);
 
+        if (withFallbackRoots) curl_easy_setopt(curl, CURLOPT_CAINFO, fallbackRoots.c_str());
+
         result = curl_easy_perform(curl);
         (void)curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpStatus);
         curl_easy_cleanup(curl);
+
+        // Still verified, against the roots Native Tv brings; nothing has reached the sink.
+        if (result == CURLE_PEER_FAILED_VERIFICATION && !withFallbackRoots &&
+            !fallbackRoots.empty() && context.receivedBytes == 0) {
+            withFallbackRoots = true;
+            --attempt;
+            continue;
+        }
 
         const bool canRetry = (result == CURLE_COULDNT_RESOLVE_HOST ||
                                result == CURLE_COULDNT_CONNECT ||

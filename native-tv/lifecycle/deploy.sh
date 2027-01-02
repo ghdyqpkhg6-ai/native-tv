@@ -80,7 +80,7 @@ FILES="tvwebctl assets/ui.html assets/favicon.svg \
 assets/pwa/manifest.webmanifest assets/pwa/sw.js assets/pwa/icon-192.png assets/pwa/icon-512.png assets/pwa/icon-maskable-512.png \
 assets/ui/theme.css assets/ui/ui.css assets/ui/i18n.js assets/ui/core.js assets/ui/theme.js assets/ui/format.js assets/ui/readouts.js \
 assets/ui/server.js assets/ui/controls.js assets/ui/privacy.js assets/ui/lgsettings.js assets/ui/game.js \
-assets/ui/system.js assets/ui/history.js assets/ui/ssh.js assets/ui/screentime.js assets/ui/volumelimit.js assets/ui/keyboard.js assets/ui/report.js assets/ui/apps.js assets/ui/install.js assets/ui/home.js assets/ui/tabs.js assets/ui/servicemenu.js \
+assets/ui/system.js assets/ui/history.js assets/ui/ssh.js assets/ui/screentime.js assets/ui/volumelimit.js assets/ui/pictureprofiles.js assets/ui/keyboard.js assets/ui/report.js assets/ui/apps.js assets/ui/install.js assets/ui/home.js assets/ui/tabs.js assets/ui/servicemenu.js \
 assets/ui/oled.js assets/ui/screensavers.js assets/ui/mqtt.js assets/ui/tools.js assets/ui/search-aliases.js assets/ui/search.js assets/ui/main.js \
 assets/dashboard-app/appinfo.json assets/dashboard-app/packageinfo.json \
 assets/dashboard-app/install-app.sh \
@@ -105,7 +105,8 @@ assets/screensavers/clock-date.qml assets/screensavers/filament.qml \
 assets/screensavers/currents.qml assets/screensavers/veils.qml \
 assets/screensavers/incense.qml assets/screensavers/murmuration.qml \
 assets/screensavers/vortex.qml assets/screensavers/neo.qml \
-assets/screensavers/tesseract.qml assets/screensavers/tesseract.js"
+assets/screensavers/tesseract.qml assets/screensavers/tesseract.js \
+assets/ca-roots.pem"
 
 for t in tar base64 fold; do
   command -v "$t" >/dev/null 2>&1 && continue

@@ -85,8 +85,9 @@ def check_deploy():
         for f in (ASSETS / d).rglob('*'):
             if f.is_file() and '__pycache__' not in f.parts:
                 on_disk.add('assets/' + f.relative_to(ASSETS).as_posix())
-    if (ASSETS / 'favicon.svg').exists():
-        on_disk.add('assets/favicon.svg')
+    for name in ('favicon.svg', 'ca-roots.pem'):
+        if (ASSETS / name).exists():
+            on_disk.add('assets/' + name)
     # The dashboard is installed from native-tv/web (deploy.sh maps assets/ui*).
     web = root / 'native-tv' / 'web'
     if web.exists():

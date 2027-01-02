@@ -52,6 +52,7 @@ class AdBlockStore {
     AdBlockCustomList customHosts() const;
     Json customSummary(const AdBlockCustomList *custom,
                        bool sdpGraceActive) const;
+    void discardUpdateDetails() const;
     bool writeHostsTable(const std::string &mode, bool sdpGraceActive,
                          const std::vector<std::string> &foreign,
                          std::string *error) const;

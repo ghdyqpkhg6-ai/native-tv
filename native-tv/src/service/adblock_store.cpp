@@ -32,6 +32,12 @@ const char *const kTableFilename = "adblock_hosts";
 // The switch of "Answer device scans on the TV", which 0.124.0 and earlier had.
 const char *const kLegacyLocalLookupsFilename = "local_lookups";
 const char *const kUpdatesFlagPath = "/var/luna/preferences/webosbrew_block_updates";
+// LG's details of an update it has found. Found before the block, they kept LG's update
+// message coming up at every start (a 55NANO796PC, webOS 5); the Homebrew Channel discards
+// them at each boot too.
+const char *const kUpdateDetailPaths[] = {
+    "/mnt/lg/cmn_data/swupdate/Image_Update_Info.xml",
+    "/mnt/lg/cmn_data/swupdate/Package_Update_Info.xml"};
 const char *const kHostsPath = "/etc/hosts";
 const char *const kAirplayKeyFlagPath = "/tmp/mfi_key_requested";
 // The folder of ours inside it: what tells our own hold apart from the TV's.
@@ -553,8 +559,15 @@ bool AdBlockStore::applyHostsTable(bool sdpGraceActive, std::string *error) cons
     return true;
 }
 
+void AdBlockStore::discardUpdateDetails() const {
+    for (const char *path : kUpdateDetailPaths)
+        (void)::unlink(rootedSystemPath(path).c_str());
+}
+
 bool AdBlockStore::restoreAtBoot(bool sdpGraceActive, std::string *error) const {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (tvUpdatesBlocked())
+        discardUpdateDetails();
     // An earlier release's "Answer device scans on the TV" may have left its file, and a
     // table with its lines in it that is still mounted when the daemon is updated without a
     // reboot: the file goes, and the table is rebuilt, or taken down if nothing else wants it.
@@ -616,6 +629,7 @@ Json AdBlockStore::setTvUpdatesBlocked(bool blocked, bool sdpGraceActive) const 
     if (blocked) {
         if (!writeInPlace(flagPath, std::string(), &error))
             return failure("could not save the update setting: " + error);
+        discardUpdateDetails();
     } else if (::unlink(flagPath.c_str()) != 0 && errno != ENOENT) {
         return failure("could not save the update setting: " +
                        std::string(std::strerror(errno)));

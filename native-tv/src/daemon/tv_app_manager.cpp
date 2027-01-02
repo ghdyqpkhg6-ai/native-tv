@@ -49,6 +49,8 @@ Json TvAppManager::run(const std::string &action, const std::string &appDir) {
         options.arguments.push_back(manifest.substr(0, manifest.find_last_of('/')));
     }
     options.timeout = std::chrono::milliseconds(90000);
+    std::unique_lock<std::mutex> change(changeMutex_, std::defer_lock);
+    if (action != "status") change.lock();
     const ChildResult result = children_.run(options);
 
     const std::string output = trimmed(result.standardOutput);
@@ -78,10 +80,18 @@ Json TvAppManager::run(const std::string &action, const std::string &appDir) {
 Json TvAppManager::refreshInstalled() {
     Json tile = run("refresh");
     // The splash is the same client in a folder of its own, so it goes stale with the tile.
-    const Json splash = run("refresh", "splash-app");
+    const Json splash = refreshSplash();
     if (splash["ok"].boolean() && splash["refreshed"].boolean())
         tile.set("refreshed", Json::flag(true));
     return tile;
+}
+
+Json TvAppManager::refreshSplash() { return run("refresh", "splash-app"); }
+
+bool TvAppManager::installSplashIfMissing() {
+    const Json status = run("status", "splash-app");
+    if (!status["supported"].boolean() || status["installed"].boolean()) return false;
+    return run("install", "splash-app")["ok"].boolean();
 }
 
 } // namespace daemon

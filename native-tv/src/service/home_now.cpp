@@ -42,7 +42,7 @@ Json homeNowInput(const std::string &appId, int64_t since,
     unsigned port = 0;
     if (!homeNowInputPort(appId, port)) return homeNowEmpty();
     Json response = sourceResponse("input", appId, since);
-    response.set("port", Json::numeric(port));
+    response.set("port", Json::integer(port));
     std::string title;
     Json ids = Json::array();
     if (devices.isArray()) {

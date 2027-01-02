@@ -94,7 +94,7 @@ std::string iconOf(const std::string &group, const std::string &title) {
         return "ha";
     if (mentions(label, {"address", "web dashboard"}))
         return "globe";
-    if (mentions(label, {"lock"}))
+    if (mentions(label, {"lock", "admin pin", "dashboard password"}))
         return "lock";
     if (mentions(label, {"profile"}))
         return "access";

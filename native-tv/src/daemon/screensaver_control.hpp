@@ -30,6 +30,9 @@ struct ScreensaverControlDeps {
     // The launched-marker the native remote input watches to close a saver.
     std::function<void(bool)> writeLaunchedMarker;
     std::function<bool()> launchedMarkerExists;
+    // sam answers a launch before it lists the app: a G3 (webOS 10.3) did not have it
+    // 14 ms later. For this long after a launch, "not running" is not believed.
+    unsigned launchSettleMs = 5000;
 };
 
 // Switching the screen saver and starting or closing it: the Server tab's
@@ -51,6 +54,7 @@ class ScreensaverControl {
     void restartApp();
     bool ensureKnown();
     bool running(bool &known);
+    bool launchedGone();
     bool readMedia(Json &media);
     bool launchApp(std::string &error);
     bool refusedAfterRequest();
@@ -59,6 +63,7 @@ class ScreensaverControl {
 
     ScreensaverControlDeps deps_;
     std::atomic<bool> launched_{false};
+    std::atomic<long long> launchedAt_{0}; // steady clock, ms; 0 before a launch
     bool acbAbsent_ = false;
     std::mutex mutex_;
 };

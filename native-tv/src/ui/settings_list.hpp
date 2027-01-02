@@ -20,7 +20,14 @@ struct ListStyle {
     // The section list: the row that has the focus keeps a tint while the focus is elsewhere, so
     // the page next to it still says which section it shows.
     bool marksSelected = false;
+    // A heading that is the first thing in the list is drawn whole until the list scrolls, instead
+    // of already fading at the top edge.
+    bool wholeFirstHeading = false;
 };
+
+// The lines `text` takes in `width`, up to `limit`.
+int wrappedLineCount(const kit::Glyphs &glyphs, const std::string &text,
+                     const kit::TypeStyle &style, float width, int limit);
 
 class SettingsList {
   public:
@@ -35,8 +42,8 @@ class SettingsList {
     // Replaces the rows. A refresh keeps the focus on the row of the same id (and the scroll where
     // it was); a toggle that changed slides.
     void set(ScreenHost &host, std::vector<SettingItem> items, Reset reset);
-    // Moves the region, for a page that gains a row of tabs above it.
-    void moveViewport(ScreenHost &host, Rect viewport);
+    // Moves the list, for a page that gains a row of tabs above it or a theme that lays it out anew.
+    void place(ScreenHost &host, const ListStyle &style);
     const std::vector<SettingItem> &items() const {
         return items_;
     }
@@ -75,6 +82,10 @@ class SettingsList {
     }
     // Says the detail should be read again (the focus came back from elsewhere).
     void refreshDetail(ScreenHost &host);
+    // How much of the shown() row's detail is hidden while its words are swapped, 0 to 1.
+    float detailDip(ScreenHost &host) const {
+        return static_cast<float>(host.motion().value(prefix_ + ":pd"));
+    }
     void update(ScreenHost &host);
     // The rows. `pending` rows are drawn a little faded: their change is on its way.
     void build(ScreenHost &host, kit::Paint paint);

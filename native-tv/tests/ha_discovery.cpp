@@ -1,9 +1,11 @@
 #include "daemon/ha_discovery.hpp"
 #include "daemon/ha_entity_catalogue.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -68,12 +70,49 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    check(haDiscoveryTemplates().size() == 114,
+    check(haDiscoveryTemplates().size() == 118,
           "discovery templates do not cover all current entities");
-    check(baseline.publish.size() == 114,
+    check(baseline.publish.size() == 118,
           "baseline discovery batch changed the published entity count");
     check(baseline.clear.size() == 6,
           "baseline discovery batch did not clear every retired entity");
+    // The deprecated Power On and Power Off buttons stay beside the power switch
+    // until a later release, so automations that press them keep working.
+    std::set<std::string> publishedTopics;
+    for (const auto &message : baseline.publish)
+        publishedTopics.insert(message.topic);
+    check(publishedTopics.count("homeassistant/button/lg_tv/power_on/config") &&
+              publishedTopics.count("homeassistant/button/lg_tv/power_off/config") &&
+              publishedTopics.count("homeassistant/switch/lg_tv/power_switch/config"),
+          "the power switch and the deprecated Power On and Power Off buttons are not all published");
+    for (const auto &message : baseline.publish) {
+        if (message.topic != "homeassistant/select/lg_tv/tv_theme/config")
+            continue;
+        const Json theme = Json::parse(message.payload);
+        check(theme["options"].dump(false) == "[\"Google TV\",\"Calm\",\"OLED Care\",\"Apple TV\"]" &&
+                  theme["command_template"].string().find("\"Apple TV\":\"n-apple-tv\"") !=
+                      std::string::npos,
+              "the theme select does not offer the client's themes by name");
+    }
+    const auto profileSelect = [](const HaDiscoveryBatch &batch) {
+        for (const auto &message : batch.publish)
+            if (message.topic == "homeassistant/select/lg_tv/picture_profile/config")
+                return Json::parse(message.payload);
+        return Json();
+    };
+    HaDiscoveryOptions withProfiles;
+    withProfiles.pictureProfiles = Json::parse(
+        "[{\"id\":\"p1\",\"called\":\"Day\"},{\"id\":\"p3\",\"called\":\"Late \\\"film\\\"\"}]");
+    const Json profiles = profileSelect(buildHaDiscoveryBatch(withProfiles));
+    check(profiles["options"].dump(false) == "[\"Day\",\"Late \\\"film\\\"\"]" &&
+              profiles["command_template"].string().find("\"Day\":\"p1\"") != std::string::npos,
+          "the picture profile select does not offer the saved profiles by name");
+    withProfiles.pictureProfiles = Json::array();
+    const HaDiscoveryBatch noProfiles = buildHaDiscoveryBatch(withProfiles);
+    check(!profileSelect(noProfiles).valid() &&
+              std::count(noProfiles.clear.begin(), noProfiles.clear.end(),
+                         "homeassistant/select/lg_tv/picture_profile/config") == 1,
+          "the picture profile select is not withdrawn with the last profile");
     check(baseline.publish.front().topic ==
               "homeassistant/sensor/lg_tv/soc_temperature/config",
           "baseline discovery topic changed");
@@ -110,7 +149,7 @@ int main(int argc, char **argv) {
         "{\"name\":\"Living Room\",\"model\":\"OLED C2\","
         "\"manufacturer\":\"LG\",\"sw_version\":\"webOS 9\"}");
     const HaDiscoveryBatch filtered = buildHaDiscoveryBatch(custom);
-    check(filtered.publish.size() == 109,
+    check(filtered.publish.size() == 112,
           "capability and user configuration filters changed the entity set");
     check(filtered.publish.front().topic == "ha/sensor/living_room/soc_temperature/config",
           "custom discovery prefix or device id was not applied");
@@ -119,7 +158,7 @@ int main(int argc, char **argv) {
           "custom state topic prefix was not applied");
     check(filtered.publish.front().payload.find("OLED C2") != std::string::npos,
           "custom device metadata was not applied");
-    check(filtered.clear.size() == 11,
+    check(filtered.clear.size() == 12,
           "withheld and retired discovery topics were not scheduled for cleanup");
     check(haDefaultEntityId("sensor", " Living Room!TV ", "cpu_load") ==
               "sensor.living_room_tv_cpu_load",

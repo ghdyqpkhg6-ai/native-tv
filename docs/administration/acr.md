@@ -73,6 +73,11 @@ with nothing accepted. That shows the connection, not whether recognition
 was running
 ([Huttunen, Fabricati Diem](https://fabricati-diem.inform.social/post/deshittification-as-a-service-part4-the-factory-reset-privacy-trap/)).
 
+On a B8 (webOS 4.4.3) in the UK, Glasshouse saw five more recognition servers
+contacted: `eu-acr21`, `eu-acr111`, `eu-bl-server`, `eu-clockskew` and
+`cdn-aas-campaigns`, all under `alphonso.tv`. The ad blocker takes them on both
+tiers.
+
 Several agreement flags decide whether ACR runs and what its data may be used
 for; the Privacy tab lists each under a descriptive name:
 

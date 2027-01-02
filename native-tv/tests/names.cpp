@@ -23,6 +23,7 @@ void named(const Json &value, const std::string &display, const std::string &lab
 int main() {
     using namespace nativetv::names;
     try {
+        check(soundOutputs()["ext_speaker_bt"].string() == "Bluetooth", "a C9's Bluetooth output");
         check(snakeCase("HdrTypeNew") == "hdr_type_new", "Camel case labels");
         check(mapped(Json::parse("{\"knownMode\":\"mapped\"}"), "knownMode") == "mapped" &&
                   mapped(Json::object(), "Hdr10Plus") == "hdr10_plus",
@@ -122,6 +123,10 @@ int main() {
         named(soundOutput("usb_speaker"), "Usb Speaker", "usb_speaker", "Unknown sound output");
         named(audioCodec(Json::text("EAC3")), "Dolby Digital Plus", "eac3", "Audio codec map");
         named(audioCodec(Json::text("alac")), "ALAC", "alac", "Unknown audio codec");
+        named(audioCodec(Json::text("LX_AUD_CODEC_EAC3ATMOS")), "Dolby Digital Plus", "eac3atmos",
+              "Driver prefix and an alias");
+        for (const char *nothing : {"none", "NONE", "(null)", " unknown ", "NO_AUDIO", "--", ""})
+            check(!audioCodec(Json::text(nothing)).isObject(), "No codec for audiod's placeholders");
         check(!audioImmersive(Json::text("none")).valid() &&
                   audioImmersive(Json::text("DOLBY_ATMOS"))["display"].string() == "Dolby Atmos" &&
                   audioImmersive(Json::text("dtsx"))["label"].string() == "dts_x",

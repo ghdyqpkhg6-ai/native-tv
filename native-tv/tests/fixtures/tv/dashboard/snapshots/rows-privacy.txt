@@ -1,8 +1,8 @@
 ## Overview
 == Tracking and ads overview
 action  3 things are still on = Switch it all off -> Switch it all off <shield>
-info    Advertising = 1 still on <shield>
-info    Tracking = 2 still on <shield>
+action  Advertising = 1 still on -> Switch these off <shield>
+action  Tracking = 2 still on -> Switch these off <shield>
 ## Blocking
 == Ad and tracker blocking
 choice  Blocking = Ads & telemetry -> Change (confirms) {3 values} <shield>

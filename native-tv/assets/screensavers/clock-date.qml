@@ -75,10 +75,13 @@ WebOSWindow {
     property color inkDim:    level > 0 ? "#c2c8d0" : "#5c6066"
 
     /*
-     * 12-hour or 24-hour, written in when the screen saver is staged, as for
-     * Clock. With nothing at all in 24-hour, so the block keeps its width.
+     * 12-hour or 24-hour, written in when the screen saver is staged, from
+     * Native Tv Home's Clock format. With nothing at all in 24-hour, so the block keeps its width.
      */
     property bool hour12: __TVWEB_CLOCK12__
+    // The TV's menu language, such as sv_SE, or empty. LG's screen saver app
+    // runs QML as en_US whatever the menu language.
+    property string tvLocale: "__TVWEB_LOCALE__"
 
     function two(n) { return n < 10 ? "0" + n : "" + n }
 
@@ -303,9 +306,12 @@ WebOSWindow {
         var day = now.getFullYear() * 1000 + now.getMonth() * 40 + now.getDate();
         if (day !== win.shownDay) {
             win.shownDay = day;
-            // "dddd d MMMM" keeps one order everywhere and translates the
-            // names into the TV's language.
-            dateLine.text = Qt.formatDate(now, "dddd d MMMM");
+            // "dddd d MMMM" keeps one order everywhere, with the names in the
+            // TV's language and a capital first, as the day starts the line.
+            var date = win.tvLocale
+                ? now.toLocaleDateString(Qt.locale(win.tvLocale), "dddd d MMMM")
+                : Qt.formatDate(now, "dddd d MMMM");
+            dateLine.text = date.charAt(0).toUpperCase() + date.slice(1);
         }
     }
 

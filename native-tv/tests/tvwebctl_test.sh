@@ -69,7 +69,7 @@ chmod 755 "$DAEMON"
 export TVWEB_DAEMON=$DAEMON TVWEB_SERVICE=$DIR/no-service TVWEB_LOG=$DIR/tvweb.log
 export TVWEB_PIDFILE=$DIR/tvweb.pid TVWEB_WATCHPID=$DIR/tvwebwatch.pid TVWEB_BEAT=$DIR/tvweb.beat
 export TVWEB_RESTARTS=$DIR/tvweb.restarts TVWEB_CONFIG=$DIR/config.json TVWEB_ASSETS=$DIR/assets
-export TVWEB_NATIVE_ENV=$DIR/native.env
+export TVWEB_NATIVE_ENV=$DIR/native.env TVWEB_USB_OFF=$DIR/usb-off TVWEB_GPIO=$DIR/gpio
 export TVWEB_CHECK=2 TVWEB_STALE=4 TVWEB_STARTUP=0 TVWEB_STARTUP_STALE=4
 export MODEFILE=$DIR/mode CALLS=$DIR/calls
 PIDFILE=$TVWEB_PIDFILE
@@ -181,9 +181,11 @@ ok "a dead daemon's leftover copy is cleared before a new one starts"
 # --- a third restart inside ten minutes gives LG's Home its place back
 third=$(pid)
 rm -f "$CALLS"
+mkdir -p "$TVWEB_GPIO/gpio22"; echo 0 > "$TVWEB_GPIO/gpio22/value"; echo 22 > "$TVWEB_USB_OFF"
 kill -9 "$third"
 wait_for "LG's Home given back" 'grep -q "3 restarts in 600s - LG.s Home given back" "$RESTARTS" 2>/dev/null && [ "$(pid)" != "$third" ] && alive "$(pid)"' 30
 grep -q -- '--release-home' "$CALLS" || fail "LG's Home was not released through the daemon"
+[ "$(cat "$TVWEB_GPIO/gpio22/value")" = 1 ] && [ ! -e "$TVWEB_USB_OFF" ] || fail "the USB socket turned off was not given power back"
 ok "a third restart in ten minutes gives LG's Home its place back, and the daemon still starts"
 
 # --- one watchdog: a restart clears an extra one, a start adds none

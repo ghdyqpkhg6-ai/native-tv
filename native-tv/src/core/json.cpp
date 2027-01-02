@@ -241,6 +241,9 @@ Json Json::text(const std::string &value) {
 Json Json::numeric(double value) {
     return Json(json_object_new_double(value), false);
 }
+Json Json::integer(long long value) {
+    return Json(json_object_new_int64(static_cast<int64_t>(value)), false);
+}
 Json Json::flag(bool value) {
     return Json(json_object_new_boolean(value), false);
 }

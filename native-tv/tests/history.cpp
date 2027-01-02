@@ -221,6 +221,13 @@ int main() {
                       summary["top_today"].string() == "YouTube",
                   "The watch summary counts today and the week from the TV's own midnight");
         }
+        const auto named = [](const std::string &key, const std::string &appId) {
+            return key + "/" + appId;
+        };
+        const auto unnamed = [](const std::string &, const std::string &) { return std::string(); };
+        check(summaryRecorder.summary(summaryWall, 0, named)["top_today"].string().find("youtube/") == 0 &&
+                  summaryRecorder.summary(summaryWall, 0, unnamed)["top_today"].string() == "YouTube",
+              "The most watched app takes the name given for it, or keeps its recorded title");
         check(!summaryRecorder.summary(1000, 0).valid(),
               "No watch summary while the clock is unset");
 

@@ -250,6 +250,8 @@ mkdir -p "$D" || fail "could not create $D"
 S="$D/.hbc-stage"
 rm -rf "$S"
 cp -r "$SRC" "$S" || fail "could not copy the server files"
+# Settings an older app left in the package's folder must not replace the owner's.
+rm -f "$S/config.json" || fail "could not leave out the package's settings"
 if [ -n "$have" ] && ! keep_previous; then
   rm -rf "$S" "$PREV"
   fail "there is not enough room to keep the version being replaced"

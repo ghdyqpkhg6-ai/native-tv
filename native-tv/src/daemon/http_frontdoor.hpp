@@ -8,6 +8,7 @@
 #include "daemon/http_proxy.hpp"
 #include "daemon/http_static_assets.hpp"
 #include "service/admin_pin.hpp"
+#include "service/dashboard_password.hpp"
 #include "service/app_catalog.hpp"
 #include "service/app_package_inspector.hpp"
 #include "service/app_package_fetcher.hpp"
@@ -58,6 +59,7 @@ class HomeScreenManager;
 class HomeTakeoverLifecycleManager;
 class ScreensaverManager;
 class TvAppManager;
+class UsbPower;
 class ScreensaverControl;
 class StatsCollector;
 class HomeOrchestrator;
@@ -86,6 +88,8 @@ struct HomeRecentHistoryState {
     std::string path;
 };
 
+class PictureProfiles;
+
 class HttpFrontDoor {
   public:
     HttpFrontDoor(ServerConfig config, std::string version, std::string dataRoot,
@@ -110,6 +114,9 @@ class HttpFrontDoor {
                   EventLoop *eventLoop = nullptr,
                   VolumeCeilingEnforcer *volumeCeilingEnforcer = nullptr);
     ~HttpFrontDoor();
+    // Ends the video subscription Native Tv Home keeps, for good: the event loop finishes only
+    // once its child has.
+    void stopSubscriptions();
     void handle(HttpExchange &exchange) const;
     // A live state event: the next stats read is made afresh, and the cached
     // reads the event's group makes stale are dropped.
@@ -129,6 +136,8 @@ class HttpFrontDoor {
     // The device record, picture modes and sound outputs of the last stats read, for
     // Home Assistant's discovery; invalid before a read has run.
     Json mqttDiscoveryInputs() const;
+    // [{id, called}] of the saved picture profiles, the options of Home Assistant's select.
+    Json pictureProfileNames() const;
     // HDMI tile titles on webOS 9's Home follow the CEC names of what is
     // connected. EIM cannot be subscribed to, so this is called at start, when
     // Home opens and when the TV switches on, never in standby.
@@ -154,6 +163,8 @@ class HttpFrontDoor {
     // After an install or uninstall: has sam read the apps again (restarting it if it
     // will not), when the home ribbon would otherwise miss the change.
     void refreshLauncher() const;
+    // Writes the custom screen saver in use again; with clockOnly, only if it shows the time.
+    void restageScreensaver(bool clockOnly) const;
     // On an OLED48C5PUA (webOS 10.3) the preload manager has every app enabled
     // again at each switch-on while configd still holds isEnabled false, so the
     // owner's apps are told off again at every switch-on and after boot.
@@ -170,6 +181,8 @@ class HttpFrontDoor {
     // daemon's main scope, so it hands the front door their accessors.
     void setStatusProviders(std::function<Json()> ntp, std::function<Json()> syslog);
     void setTvAppManager(TvAppManager *manager) { tvAppManager_ = manager; }
+    // Without one the USB sockets' power is not offered.
+    void setUsbPower(UsbPower *power) { usbPower_ = power; }
     // Whether GitHub has a newer release: the Server tab's Check button, and
     // the opt-in daily check (checkReleaseIfDue, run hourly).
     void setReleaseChecker(service::ReleaseChecker *checker) { releaseChecker_ = checker; }
@@ -249,6 +262,16 @@ class HttpFrontDoor {
     void handleAdminLock(HttpExchange &exchange) const;
     void handleAdminPin(HttpExchange &exchange) const;
     void setupAdminPin(HttpExchange &exchange, const Json &payload) const;
+    // The dashboard's password (service/dashboard_password.hpp) and its routes.
+    bool browserSignedIn(const HttpRequest &request) const;
+    void answerSignedOut(HttpExchange &exchange) const;
+    void sendPasswordResult(HttpExchange &exchange, service::DashboardPassword::Result result,
+                            const std::string &cookie) const;
+    void sendPasswordStatus(HttpExchange &exchange) const;
+    void handlePasswordLogin(HttpExchange &exchange) const;
+    void handlePasswordLogout(HttpExchange &exchange) const;
+    void handlePasswordChange(HttpExchange &exchange) const;
+    void setupPasswordOff(HttpExchange &exchange, const Json &payload) const;
     std::string activeHandoffUrl() const;
     std::string collectCpuMetrics() const;
     Json withStatsWindows(const Json &system, const std::string &reader) const;
@@ -379,13 +402,20 @@ class HttpFrontDoor {
     // A write the TV accepted, from the dashboard or MQTT: the next stats read is made afresh.
     void invalidateStatsAfterWrite() const;
     void sendGameSettings(HttpExchange &exchange) const;
+    PictureProfiles *pictureProfiles() const;
+    // The picture profile actions of /api/control; false for any other action.
+    bool pictureProfileControl(const std::string &action, const Json &value, Json &answer) const;
+    void sendPictureProfiles(HttpExchange &exchange) const;
     void sendGameFrameRate(HttpExchange &exchange) const;
     void sendLgSettings(HttpExchange &exchange) const;
     void handleSavedPage(HttpExchange &exchange) const;
     Json collectLgSettingsData(const std::vector<std::string> &sections) const;
     Json lgSettingsInputNames() const;
+    Json watchTitles(const Json &ids) const;
     void invalidateLgSettingsCache() const;
-    void setControl(HttpExchange &exchange) const;
+    // fromMqtt: the command came from the broker, which has no admin session to send, so
+    // the admin PIN does not apply (executeMqttControl).
+    void setControl(HttpExchange &exchange, bool fromMqtt) const;
     void setConsentControl(HttpExchange &exchange, const Json &value) const;
     void setAcrControl(HttpExchange &exchange, const Json &value) const;
     void setLgAdsControl(HttpExchange &exchange, const Json &value) const;
@@ -433,6 +463,7 @@ class HttpFrontDoor {
     mutable std::mutex homePictureMutex_;
     mutable std::shared_ptr<HomePictureTrackingState> homePictureState_;
     mutable std::shared_ptr<LunaSubscription> homePictureVideoSubscription_;
+    bool homePictureStopped_ = false;
     mutable std::shared_ptr<HomeNowTrackingState> homeNowState_;
     mutable std::shared_ptr<HomeRecentHistoryState> homeRecentHistoryState_;
     mutable std::shared_ptr<std::atomic<bool>> homeEscapeActive_;
@@ -448,6 +479,7 @@ class HttpFrontDoor {
     service::AppPackageDownload appPackageFetcher_;
     std::string dataRoot_;
     mutable service::AdminPin adminPin_;
+    mutable service::DashboardPassword dashboardPassword_;
     mutable service::HomeContent homeContent_;
     mutable service::HomeDiscover homeDiscover_;
     mutable service::YouTubeAccount youtubeAccount_; // fork: subscriptions row
@@ -506,9 +538,12 @@ class HttpFrontDoor {
     EventLoop *eventLoop_;
     VolumeCeilingEnforcer *volumeCeilingEnforcer_;
     TvAppManager *tvAppManager_ = nullptr;
+    UsbPower *usbPower_ = nullptr;
     mutable std::unique_ptr<ScreensaverControl> screensaverControl_;
     mutable std::once_flag screensaverControlOnce_;
     mutable std::unique_ptr<StatsCollector> statsCollector_;
+    mutable std::once_flag pictureProfilesOnce_;
+    mutable std::unique_ptr<PictureProfiles> pictureProfiles_;
     // Counts the writes invalidateStatsAfterWrite saw, so the OLED readings kept beside the
     // collector know to read again.
     mutable std::atomic<unsigned long long> statsWrites_{0};

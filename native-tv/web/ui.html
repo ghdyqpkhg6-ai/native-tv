@@ -415,6 +415,13 @@
                 </button>
               </div>
             </div>
+
+            <!-- LG's picture settings kept under a name (ui/pictureprofiles.js). -->
+            <div class="set" id="pic-profiles-set">
+              <div class="lbl"><span data-t="pic.prof">Picture profiles</span></div>
+              <div class="sub" data-t="pic.prof.desc">Save the picture settings as a profile, such as Day or Night, and switch between them.</div>
+              <div id="pic-profiles"></div>
+            </div>
           </details>
           <details class="disc card" id="disc-sound" style="--p:2;--t:4;--d:6">
             <summary><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-volume_up"/></svg></span>
@@ -665,6 +672,12 @@
 <div class="lbl" data-t="metrics.roomLight">Room light</div>
             <div class="v num" id="lux">&mdash;</div>
             <div class="sub" data-t="metrics.ambientSensor">Ambient sensor</div>
+</article>
+<article class="card" id="refreshblock" hidden style="--p:1;--t:2;--d:3">
+<div class="card-h"><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></span><h2 data-t="metrics.refresh">Refresh rate</h2></div>
+<div class="lbl" data-t="metrics.refresh.now">Panel, now</div>
+            <p class="figure num"><span id="refresh-hz">&mdash;</span><small translate="no">Hz</small></p>
+            <div class="sub" data-t="metrics.refresh.sub">Follows what plays: a 50 Hz channel shows as 100 on a 120 Hz TV</div>
 </article>
 <article class="card" id="watchblock" hidden style="--p:2;--t:4;--d:6">
 <div class="card-h"><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg></span><h2 data-t="metrics.watch">Watch time</h2></div>
@@ -2761,6 +2774,96 @@
                 </button>
               </div>
             </div>
+            <div class="prot-row" id="password-row">
+              <div class="prot-main">
+                <div class="prot-title" data-t="server.password.title">
+                  Dashboard password
+                </div>
+                <div class="prot-desc" data-t="server.password.desc">
+                  Asked when a phone or computer opens this dashboard. The TV
+                  itself and Home Assistant are not asked. It crosses the
+                  network unencrypted, so use one that is used nowhere else.
+                </div>
+                <div class="prot-desc" id="password-state"></div>
+              </div>
+              <div>
+                <form
+                  class="toast-form"
+                  id="password-form"
+                  onsubmit="
+                    event.preventDefault();
+                    changePassword(false);
+                  "
+                >
+                  <input
+                    type="text"
+                    name="username"
+                    autocomplete="username"
+                    value="Native Tv"
+                    translate="no"
+                    readonly
+                    hidden
+                  />
+                  <input
+                    type="password"
+                    id="password-current"
+                    autocomplete="current-password"
+                    maxlength="200"
+                    hidden
+                    placeholder="Current password"
+                    data-t-placeholder="server.password.current"
+                    aria-label="Current password"
+                    data-t-aria-label="server.password.current"
+                  />
+                  <input
+                    type="password"
+                    id="password-new"
+                    autocomplete="new-password"
+                    minlength="8"
+                    maxlength="200"
+                    required
+                    placeholder="New password"
+                    data-t-placeholder="server.password.new"
+                    aria-label="New password"
+                    data-t-aria-label="server.password.new"
+                  />
+                  <button type="submit" id="password-save">&mdash;</button>
+                </form>
+                <div class="btns acts">
+                  <button
+                    type="button"
+                    class="link-btn"
+                    id="password-remove"
+                    hidden
+                    onclick="removePassword()"
+                    data-t="server.password.remove"
+                  >
+                    Remove the password
+                  </button>
+                  <button
+                    type="button"
+                    class="link-btn"
+                    id="password-out"
+                    hidden
+                    onclick="signOut(false)"
+                    data-t="server.password.out"
+                  >
+                    Sign out
+                  </button>
+                  <button
+                    type="button"
+                    class="link-btn"
+                    id="password-out-all"
+                    hidden
+                    onclick="signOut(true)"
+                    data-t="server.password.outAll"
+                  >
+                    Sign out everywhere
+                  </button>
+                </div>
+                <div class="sub" id="password-msg" role="status" hidden></div>
+              </div>
+            </div>
             <div class="prot-row">
               <div class="prot-main">
                 <div class="prot-title" data-t="server.backup.title">
@@ -3255,6 +3358,36 @@
                   </button>
                 </div>
               </div>
+              <div class="prot-row" id="exp-usbpower-row" hidden>
+                <div class="prot-main">
+                  <div class="prot-title" data-t="adv.usbPower">USB power</div>
+                  <div
+                    class="prot-desc"
+                    data-t="server.experimental.usbPower.short"
+                  >
+                    Allows switching off the TV&rsquo;s USB sockets, on the
+                    Advanced tab.
+                  </div>
+                  <div
+                    class="prot-desc"
+                    data-t="server.experimental.usbPower.warn"
+                  >
+                    Measured by Glasshouse on this model&rsquo;s board, and not
+                    tried on a TV with Native Tv. It writes to the switch of
+                    each socket&rsquo;s power, which LG has no setting for.
+                  </div>
+                </div>
+                <div class="prot-status">
+                  <button
+                    type="button"
+                    class="pill sw idle"
+                    id="exp-usbpower"
+                    onclick="setUsbPower('setUsbPowerAllowed', !this.dataset.on)"
+                  >
+                    &mdash;
+                  </button>
+                </div>
+              </div>
               <div class="prot-row" id="exp-screensaver-row" hidden>
                 <div class="prot-main">
                   <div
@@ -3695,6 +3828,39 @@
               </button>
             </div>
           </div>
+          <div class="prot-row" id="row-usbpower" hidden>
+            <div class="prot-main">
+              <div class="prot-title" data-t="adv.usbPower">USB power</div>
+              <div class="prot-desc" data-t="adv.usbPower.desc">
+                Experimental. Switches off the TV&rsquo;s USB sockets, for a
+                light or a charger plugged into one. A socket with a drive, a
+                keyboard or anything else the TV is using stays on; one plugged
+                into a socket that is off is not seen.
+              </div>
+            </div>
+            <div class="prot-status">
+              <select
+                class="pill-sel"
+                id="sel_usbpower"
+                aria-label="USB power"
+                data-t-aria-label="adv.usbPower"
+                onchange="setUsbPower('setUsbPowerMode', this.value)"
+              >
+                <option value="on" data-t="common.on">On</option>
+                <option value="standby" data-t="adv.usbPower.standby">
+                  Off while the TV is off
+                </option>
+                <option value="off" data-t="common.off">Off</option>
+              </select>
+            </div>
+            <div
+              class="usb-sockets"
+              id="usb-sockets"
+              role="group"
+              aria-label="Sockets to switch"
+              data-t-aria-label="adv.usbPower.sockets"
+            ></div>
+          </div>
         </div>
 </article>
 <article class="card" id="adv-timers" hidden style="--p:2;--t:4;--d:6">
@@ -3764,6 +3930,7 @@
             </div>
             <div class="timer-days" id="days_offtimer"></div>
           </div>
+          <div id="adv-lgs-timers" data-reload="loadAdvSettings"></div>
         </div>
 </article>
 <article class="card" id="adv-idleoff" style="--p:2;--t:4;--d:11">
@@ -4351,6 +4518,7 @@
     <script src="/assets/ui/ssh.js"></script>
     <script src="/assets/ui/screentime.js"></script>
 <script src="/assets/ui/volumelimit.js"></script>
+<script src="/assets/ui/pictureprofiles.js"></script>
 <script src="/assets/ui/keyboard.js"></script>
 <script src="/assets/ui/report.js"></script>
     <script src="/assets/ui/apps.js"></script>

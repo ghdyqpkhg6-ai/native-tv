@@ -75,6 +75,7 @@
   "liftFocus": true,
   "dock": true,
   "heroTop": 150,
-  "dotsTop": 686
+  "dotsTop": 666,
+  "settingsSplit": true
  }
 }

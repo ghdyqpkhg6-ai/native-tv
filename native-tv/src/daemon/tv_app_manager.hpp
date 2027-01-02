@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/json.hpp"
+#include <mutex>
 #include <string>
 
 namespace nativetv {
@@ -23,12 +24,21 @@ class TvAppManager {
     // dashboard tile, whose answer is returned (refreshed is also set when only
     // the splash was), then the splash. An app that is not installed stays out.
     Json refreshInstalled();
+    // The splash alone, for a Homebrew Channel install, whose tile is the package's.
+    Json refreshSplash();
+    // Puts the splash on a TV that has none; true when it did. deploy.sh installs it
+    // beside the tile, and a Homebrew Channel install has only this. Takes up to
+    // half a minute.
+    bool installSplashIfMissing();
 
   private:
     bool assetPath(const std::string &relative, std::string &path) const;
 
     ChildProcessRunner &children_;
     std::string assetsRoot_;
+    // One change at a time: a refresh beside an install would find the app half there
+    // and install it again.
+    std::mutex changeMutex_;
 };
 } // namespace daemon
 } // namespace nativetv

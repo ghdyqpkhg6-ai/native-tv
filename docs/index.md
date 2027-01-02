@@ -46,12 +46,14 @@ Native Tv grew out of [Glasshouse](https://github.com/rorygallagher2024/glasshou
 
 ## What it does
 
-* **[Control the TV without the cloud](dashboard/control.md).** D-pad, typing into the TV's text fields, volume, playback keys, app launcher, picture presets, sound output, power and reboot.
+* **[Control the TV without the cloud](dashboard/control.md).** D-pad, typing into the TV's text fields, volume, playback keys, app launcher, picture presets and saved picture profiles, sound output, power and reboot.
 * **[See what the TV collects, and switch it off](dashboard/privacy.md).** LG's content recognition (ACR, Live Plus), the advertising identifier, data agreements, and an on-TV blocker for LG's ad and telemetry servers, whose list can be downloaded for a router, Pi-hole or AdGuard Home. [What LG's ACR does](administration/acr.md).
 * **[Debloat and clean up](dashboard/apps.md).** Install Homebrew Channel apps, uninstall LG apps, stop background services, hide system apps from the launcher.
+* **[Ask for a password on the dashboard](administration/security.md#the-dashboards-password).** Optional: each phone or computer signs in once, while the TV itself and Home Assistant are not asked.
 * **[Guard risky actions with an admin PIN](administration/security.md).** A four-digit PIN, asked in the TV's first-run setup, is needed to install and remove apps, change SSH keys, restore a backup and use the power actions, on the TV and in the dashboard.
-* **[Control power and standby](dashboard/advanced.md#power-and-standby).** Stay on the network while off, Quick Boot, Wake-on-LAN, Always Ready, the On and Off timers, and a switch that [blocks LG's firmware updates](dashboard/advanced.md#system-updates), which can take root access away.
-* **[Remap the remote's buttons](dashboard/apps.md#remote-keys).** Point Netflix, Prime Video, Guide and the colour keys at any app, HDMI input or Live TV, or have a button only tell Home Assistant.
+* **[Control power and standby](dashboard/advanced.md#power-and-standby).** Stay on the network while off, Quick Boot, Wake-on-LAN, Always Ready, the On and Off timers, [LG's Auto power off](dashboard/advanced.md#auto-power-off), and a switch that [blocks LG's firmware updates](dashboard/advanced.md#system-updates), which can take root access away.
+* **[Remap the remote's buttons](dashboard/apps.md#remote-keys).** Point Netflix, Prime Video, Guide and the colour keys at any app, HDMI input or Live TV, give a button something else to do when held (webOS 4 to 10), or have a button only tell Home Assistant.
+* **[Switch the USB sockets off](dashboard/advanced.md#usb-power).** Experimental, on the boards of an LG C2 and two C1 models: always or while the TV is off, for a light or a charger.
 * **[Install the dashboard as an app](dashboard/index.md#install-as-an-app).** A web app manifest and icons put it on a phone's home screen or a computer's app list.
 * **[Replace the screen saver](dashboard/screen-savers.md)** with a clock, starfield, fireworks or the TV's own readings. On supported TVs it can start after one or two idle minutes.
 * **[TV report](dashboard/server.md).** The versions, model and which readings the TV answered, with nothing private in them, to paste into an issue.

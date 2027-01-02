@@ -4,7 +4,8 @@
  * Runs the fetch wrapper from ui/core.js against a stand-in network: the admin
  * session goes out with API requests, a 403 that says pin:true raises the
  * unlock prompt and retries, and a 401 (the TV does not know this browser's
- * token) raises the passcode screen. Skipped on a node that cannot run the page.
+ * token) raises the passcode screen, or the sign-in where the TV has a
+ * password. Skipped on a node that cannot run the page.
  */
 var assert = require('assert');
 var fs = require('fs');
@@ -51,6 +52,7 @@ function page(answers) {
     t: function (key, english) { return english; },
     askAdminPin: function () { prompts.push('admin'); return Promise.resolve(ctx.unlockAnswer); },
     askPin: function (login) { prompts.push(login ? 'login' : 'admin'); return Promise.resolve(false); },
+    askPassword: function () { prompts.push('password'); return Promise.resolve(false); },
     unlockAnswer: true
   };
   vm.runInNewContext(code + '\nthis.setAdminSession = setAdminSession;', ctx);
@@ -111,11 +113,20 @@ function reply(status, body) {
   assert.strictEqual(p.calls.length, 1);
   console.log('  ✓ a 401 raises the passcode screen');
 
+  // 6b. A 401 with password:true wants the dashboard's password, not the PIN
+  p = page([reply(401, { ok: false, password: true })]);
+  r = await p.fetch('/api/stats');
+  assert.strictEqual(r.status, 401);
+  assert.deepStrictEqual(p.prompts, ['password']);
+  console.log('  ✓ a 401 asking for the password raises the sign-in');
+
   // 7. The sign-in and unlock calls answer for themselves
-  p = page([reply(401, {}), reply(403, { pin: true }), reply(403, { ok: false, error: 'wrong PIN' })]);
+  p = page([reply(401, {}), reply(403, { pin: true }), reply(403, { ok: false, error: 'wrong PIN' }),
+            reply(401, { password: true })]);
   await p.fetch('/api/admin/login', { method: 'POST' });
   await p.fetch('/api/admin/unlock', { method: 'POST' });
   await p.fetch('/api/admin/lock', { method: 'POST' });
+  await p.fetch('/api/password/login', { method: 'POST' });
   assert.deepStrictEqual(p.prompts, []);
   console.log('  ✓ the sign-in, unlock and lock calls never raise a prompt');
 

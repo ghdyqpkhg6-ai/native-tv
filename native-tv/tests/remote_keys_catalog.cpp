@@ -119,6 +119,7 @@ int main() {
     assert(appleTv["title"].string() == "Apple TV" && appleTv["kind"].string() == "input");
     assert(findChoice(result["choices"], "com.webos.app.hdmi2")["title"].string() == "HDMI 2");
     assert(findChoice(result["choices"], "media:fastForward")["title"].string() == "Fast forward");
+    assert(findChoice(result["choices"], "media:playPause")["title"].string() == "Play / Pause");
     // OK is a button press the filter sends as the remote's own OK would.
     assert(findChoice(result["choices"], "media:ok")["title"].string() == "OK");
     assert(findChoice(result["choices"], "media:ok")["kind"].string() == "media");
@@ -144,6 +145,64 @@ int main() {
     assert(!findChoice(result["choices"], "com.webos.app.container.demo").valid());
     assert(findChoice(result["choices"], "org.example.alpha").valid());
     assert(findChoice(result["choices"], "org.example.zulu").valid());
+
+    // What holding a key does. Only a code the network input service takes can go back to LG.
+    writeFile(systemRoot + "/usr/share/X11/xkb/keycodes/lg",
+              "<IR_KEY_NETFLIX> = 1045; // Qt::Key_webOS_Netflix=0x01200028\n"
+              "<IR_KEY_REDDISH> = 500; // Qt::Key_webOS_RedButton=0x1\n"
+              "// <IR_KEY_RED> = 9; // Qt::Key_webOS_Red=0x01200011\n"
+              "<IR_KEY_RED>     =  406; // Qt::Key_webOS_Red=0x01200011\n"
+              "<RF_KEY_VOICE>   =  436; // Qt::Key_webOS_Voice=0x01200034\n"
+              "<IR_KEY_GUIDE>   =  370; // Qt::Key_webOS_TVGuide=0x01200039\n");
+    {
+        const Json none = Json::object();
+        assert(service::remoteKeyCanHold(systemRoot, none, "red"));
+        assert(!service::remoteKeyCanHold(systemRoot, none, "netflix"));
+        assert(!service::remoteKeyCanHold(systemRoot, none, "voice"));
+        assert(!service::remoteKeyCanHold(systemRoot, none, "search"));
+        assert(!service::remoteKeyCanHold(systemRoot + "/nowhere", none, "red"));
+        const Json set = Json::parse("{\"netflix\":\"org.example.alpha\",\"voice\":\"\","
+            "\"red\":\"media:volumeUp\",\"guide\":\"action:homeAssistant\",\"search\":\"media:mute\"}");
+        assert(service::remoteKeyCanHold(systemRoot, set, "netflix"));
+        assert(service::remoteKeyCanHold(systemRoot, set, "voice"));
+        assert(service::remoteKeyCanHold(systemRoot, set, "search"));
+        assert(!service::remoteKeyCanHold(systemRoot, set, "red"));
+        assert(!service::remoteKeyCanHold(systemRoot, set, "guide"));
+
+        const Json document = Json::parse("{\"keys\":{\"netflix\":\"org.example.alpha\"},"
+            "\"home\":\"com.webos.app.home\",\"splash\":true,\"updated\":\"now\"}");
+        const Json holds = Json::parse("{\"guide\":\"org.example.zulu\",\"netflix\":\"media:ok\"}");
+        const Json held = service::withRemoteKeyHolds(document, holds, systemRoot);
+        assert(service::remoteKeysFilterValue(held).dump() == Json::parse(
+            "{\"keys\":{\"netflix\":\"org.example.alpha\"},"
+            "\"holds\":{\"guide\":\"org.example.zulu\",\"netflix\":\"media:ok\"},"
+            "\"holdCodes\":{\"guide\":362},\"home\":\"com.webos.app.home\"}").dump());
+        // An MR21N sends press and hold the other way round.
+        writeFile(systemRoot + "/mnt/lg/cmn_data/mrcu/mrcu1.info", "Name = LGE MR22N\n");
+        assert(!service::withRemoteKeyHolds(document, holds, systemRoot).has("swapped"));
+        writeFile(systemRoot + "/mnt/lg/cmn_data/mrcu/mrcu1.info", "Name = LGE MR21N\n");
+        assert(service::withRemoteKeyHolds(document, holds, systemRoot)["swapped"][0].string() == "guide");
+        assert(!service::withRemoteKeyHolds(document, Json::parse("{\"red\":\"media:ok\"}"), systemRoot).has("swapped"));
+        // No holds is the value earlier releases wrote.
+        const Json cleared = service::withRemoteKeyHolds(held, Json::object(), systemRoot);
+        assert(service::remoteKeysFilterValue(cleared).dump() ==
+               service::remoteKeysFilterValue(document).dump());
+        assert(!cleared.has("holds") && !cleared.has("holdCodes") && cleared["updated"].string() == "now");
+        assert(service::remoteKeysFilterValue(Json::object()).dump() == Json::parse("{\"keys\":{}}").dump());
+
+        writeFile(dataRoot + "/remotekeys.json",
+                  "{\"keys\":{\"netflix\":\"org.example.netflix\"},"
+                  "\"holds\":{\"red\":\"org.example.alpha\"}}\n");
+        const Json rows = service::remoteKeysReadResponse(state);
+        assert(findKey(rows["keys"], "red")["hold"]["id"].string() == "org.example.alpha");
+        assert(findKey(rows["keys"], "red")["hold"]["opens"].string() == "alpha");
+        assert(findKey(rows["keys"], "red")["action"].string() == "lg");
+        assert(findKey(rows["keys"], "netflix")["hold"]["id"].string().empty());
+        assert(!findKey(rows["keys"], "hulu").has("hold"));
+        assert(findKey(rows["keys"], "hulu")["holdNeedsPress"].boolean());
+        assert(findChoice(rows["choices"], "media:volumeUp")["pressOnly"].boolean());
+        assert(!findChoice(rows["choices"], "media:mute").has("pressOnly"));
+    }
 
     // Keys that only some remotes have, and the Home Assistant choice. With MQTT off no key
     // is offered it and the choice is not listed.

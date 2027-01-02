@@ -23,8 +23,9 @@ constexpr int kStripBodyMax = 3;    // a longer description ends in an ellipsis
 float labelHeight(const SettingItem &item) {
     return item.kind == SettingItem::Kind::Heading ? kLabelHeight : layout::srowH;
 }
+} // namespace
 
-// The lines `text` takes in `width`, up to `limit`. It wraps greedily at spaces and breaks a
+// It wraps greedily at spaces and breaks a
 // paragraph at "\n", measuring candidate lines with the glyphs that draw them, so it agrees with
 // the layout without a string being known to wrap.
 int wrappedLineCount(const kit::Glyphs &glyphs, const std::string &text,
@@ -48,7 +49,6 @@ int wrappedLineCount(const kit::Glyphs &glyphs, const std::string &text,
     }
     return lines;
 }
-} // namespace
 
 std::vector<float> SettingsList::layout(const std::vector<SettingItem> &items, float &total) {
     std::vector<float> tops;
@@ -183,11 +183,11 @@ void SettingsList::set(ScreenHost &host, std::vector<SettingItem> items, Reset r
     host.invalidate();
 }
 
-void SettingsList::moveViewport(ScreenHost &host, Rect viewport) {
-    if (viewport.x == style_.viewport.x && viewport.y == style_.viewport.y &&
-        viewport.w == style_.viewport.w && viewport.h == style_.viewport.h)
+void SettingsList::place(ScreenHost &host, const ListStyle &style) {
+    const Rect was = style_.viewport, now = style.viewport;
+    style_ = style;
+    if (now.x == was.x && now.y == was.y && now.w == was.w && now.h == was.h)
         return;
-    style_.viewport = viewport;
     retarget(host, true);
     host.invalidate();
 }
@@ -379,6 +379,8 @@ void SettingsList::build(ScreenHost &host, kit::Paint paint) {
         if (item.kind == SettingItem::Kind::Heading) {
             // A label scrolling under the top edge fades out rather than being cut through.
             float edge = kit::focus::clamp01((rest.y + kLabelTextTop - viewport.y) / 24);
+            if (style_.wholeFirstHeading && i == 0)
+                edge = std::max(edge, kit::focus::clamp01(1 + scroll / 24));
             scene.pushOpacity(enter.alpha * edge);
             scene.pushTransform(Transform::translate(0, enter.dy));
             paint.glyphs.text(scene,

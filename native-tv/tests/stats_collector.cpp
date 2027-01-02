@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -17,6 +18,8 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace nativetv;
 using namespace nativetv::daemon;
@@ -105,7 +108,7 @@ struct Tv {
         return found == asked.end() ? 0 : found->second;
     }
 
-    Tv() {
+    explicit Tv(const std::string &root = "/nonexistent-root") {
         StatsDeps d;
         d.luna = [this](const std::string &uri, const Json &payload, Json &reply) {
             const std::string name = key(uri, payload);
@@ -125,7 +128,7 @@ struct Tv {
             return found == liveReplies.end() ? Json() : found->second;
         };
         d.config = [this]() { return config; };
-        d.systemRoot = "/nonexistent-root";
+        d.systemRoot = root;
         d.version = "1.2.3";
         d.address4 = [this]() { return address; };
         d.hostname = [this](const std::string &) { ++hostAsked; return host; };
@@ -264,13 +267,38 @@ void liveReadsFallBackPerGroup() {
     check(tv.count(kSound) == 2 && tv.count(kVolume) == 2, "a group that stopped is polled again");
 }
 
+// The cell and TCON are asked for again when the panel service had nothing just after start.
+void panelIsAskedAgainWhenEmpty() {
+    const char *kCell = "com.webos.service.panelcontroller/getOledCellInfo";
+    const char *kTcon = "com.webos.service.panelcontroller/getOledTconInfo";
+    Tv tv;
+    tv.say(kCell, "{\"returnValue\":true}");
+    tv.say(kCell, "{\"returnValue\":true,\"cellInfo\":\"000-00\"}");
+    tv.say(kCell, "{\"returnValue\":true,\"cellInfo\":\"W65CUH\"}");
+    tv.say(kTcon, "{\"returnValue\":true,\"tconParamForInstart\":{\"tconModuleInfo\":\"T1\"}}");
+    check(!tv.collect()["panel_silicon"].isObject(), "nothing yet");
+    tv.later(5000);
+    check(tv.count(kCell) == 1, "not asked again within 15 s");
+    check(!tv.later(15000)["panel_silicon"].isObject(), "a placeholder is not a cell");
+    const Json silicon = tv.later(15000)["panel_silicon"];
+    check(silicon["cell"].string() == "W65CUH" && silicon["tcon_module"].string() == "T1",
+          "the cell and TCON once the panel service has them");
+    for (int i = 0; i < 5; ++i) tv.later(15000);
+    check(tv.count(kCell) == 3 && tv.count(kTcon) == 1, "not asked again once known");
+
+    Tv silent;
+    for (int i = 0; i < 10; ++i) silent.later(15000);
+    check(silent.count(kCell) == 4, "given up after four tries");
+}
+
 // Every reply in the scripted TV a collection asks for, so each read can be cached.
 void seedWholeTv(Tv &tv) {
     seedLiveReads(tv);
     tv.say(kDesc, "{\"returnValue\":true,\"results\":[{\"ui\":{\"visible\":true}}]}");
     tv.say("com.webos.service.tv.systemproperty/getSystemProperties",
            "{\"returnValue\":true,\"modelName\":\"OLED65C6\",\"firmwareVersion\":\"1.0\"}");
-    tv.say("com.webos.service.panelcontroller/getOledCellInfo", "{\"returnValue\":true}");
+    tv.say("com.webos.service.panelcontroller/getOledCellInfo",
+           "{\"returnValue\":true,\"cellInfo\":\"W65CUH\"}");
     tv.say("com.webos.service.panelcontroller/getOledTconInfo", "{\"returnValue\":true}");
     tv.say("com.webos.service.bluetooth2/device/getStatus", "{\"returnValue\":true,\"devices\":[]}");
     tv.say(kEim, "{\"returnValue\":true,\"devices\":[{\"id\":\"HDMI_1\",\"label\":\"HDMI 1\"}]}");
@@ -670,6 +698,36 @@ void screenOffClearsTheSignal() {
     check(!tv.later(11000, systemWithFacts())["signal"].valid(), "a sleeping source's leftover timing is not a signal");
 }
 
+void refreshRateIsCountedBetweenReads() {
+    char made[] = "/tmp/nativetv-refresh-XXXXXX";
+    check(mkdtemp(made) != nullptr, "a root for the count");
+    const std::string dir = std::string(made) + "/proc", file = dir + "/interrupts";
+    check(mkdir(dir.c_str(), 0700) == 0, "its proc");
+    Tv tv(made);
+    double count = 5000;
+    const auto after = [&](long long ms, double more, const char *name = "osd_irq") {
+        count += more;
+        std::ofstream(file.c_str()) << "           CPU0       CPU1\n 33:   " << static_cast<long long>(count)
+                                    << "     7   GIC-0  65 Level     " << name << "\n 34:  9 9  GIC-0  66 Level  other\n";
+        return tv.later(ms)["screenRefreshHz"];
+    };
+    tv.say(kPower, "{\"returnValue\":true,\"state\":\"Active\"}");
+    check(!after(1000, 0).valid(), "one count says nothing");
+    check(after(2000, 239).number() == 120, "a count short is still 120");
+    check(after(500, 50).number() == 120, "a reading stands until the next");
+    check(after(1500, 150).number() == 100, "a 50 Hz channel");
+    check(after(2000, 174).number() == 87, "an unusual rate is as read");
+    check(!after(60000, 7200).valid(), "a long gap starts again");
+    check(after(1000, 60).number() == 60, "then it reads");
+    check(!after(1000, 60, "vsync").valid(), "a TV without the count");
+    tv.replies[kPower].clear();
+    tv.say(kPower, "{\"returnValue\":true,\"state\":\"Screen Off\"}");
+    check(!after(11000, 1320).valid(), "none while the screen is off");
+    unlink(file.c_str());
+    rmdir(dir.c_str());
+    rmdir(made);
+}
+
 // ---- apps -------------------------------------------------------------------
 
 void installedAppsFromLaunchPoints() {
@@ -1025,6 +1083,7 @@ int main() {
         {"hdmi: the signal follows the input on screen", hdmiSignalFollowsTheInputOnScreen},
         {"hdmi: links and sources", hdmiLinksAndSources},
         {"hdmi: screen off clears the signal", screenOffClearsTheSignal},
+        {"refresh rate: counted between reads", refreshRateIsCountedBetweenReads},
         {"apps: from launch points", installedAppsFromLaunchPoints},
         {"apps: listLaunchPoints fallback", installedAppsFallBackToLaunchPoints},
         {"apps: rescan rules", installedAppsRescanRules},
@@ -1040,6 +1099,7 @@ int main() {
         {"early: a failed snapshot", failedSnapshotIsReturnedAndNeverCollected},
         {"device: defaults and retries", deviceDefaultsAndDetectionRetries},
         {"device: the TV's model", deviceModelFromTheTv},
+        {"device: the panel is asked again when empty", panelIsAskedAgainWhenEmpty},
         {"discovery inputs: device, picture modes, sound outputs", discoveryInputsFollowTheStatsRead},
     };
     int failed = 0;

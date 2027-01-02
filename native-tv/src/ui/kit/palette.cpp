@@ -89,6 +89,7 @@ const float &dockRise = active.dockRise;
 const float &dockEditLift = active.dockEditLift;
 const float &heroTop = active.heroTop;
 const float &dotsTop = active.dotsTop;
+<<<<<<< HEAD
 const bool &floating = active.floating;
 const float &columns = active.columns;
 const float &kindsTop = active.kindsTop;
@@ -96,6 +97,10 @@ const bool &soft = active.soft;
 const float &softVeil = active.softVeil;
 const bool &glide = active.glide;
 const bool &grouped = active.grouped;
+||||||| 2d47fb8
+=======
+const bool &settingsSplit = active.settingsSplit;
+>>>>>>> v0.129.0
 } // namespace look
 namespace radius {
 const float &sm = active.sm;

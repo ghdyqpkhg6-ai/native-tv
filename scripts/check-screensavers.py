@@ -4,13 +4,15 @@ Check the screen saver QML against the QtQuick version it declares.
 
 qml-runner on the TV reports nothing at all for a file it cannot load - not on
 stdout, not in the system log - so a QML mistake shows up as a screen saver
-that simply never draws. These are the two mistakes that have actually shipped:
+that simply never draws. These are the mistakes that have actually shipped:
 
   * a property newer than the `import QtQuick x.y` line at the top, which makes
     the whole file fail to load. A B8 runs Qt 5.6 and a C2 runs Qt 5.12, but
     the import version is what decides availability, not the Qt build.
   * anchors on a direct child of a Row or Column, which QML refuses for the
     axis that the layout owns, so the item silently lands somewhere else.
+  * a __TVWEB_...__ placeholder the daemon does not fill in when it stages the
+    file, which leaves the property on its type's default.
 
     ./scripts/check-screensavers.py [files...]
 
@@ -30,6 +32,9 @@ BANNED = {
     'Column': ('left', 'right', 'horizontalCenter', 'fill', 'centerIn'),
     'Row':    ('top', 'bottom', 'verticalCenter', 'fill', 'centerIn'),
 }
+
+STAGING = (pathlib.Path(__file__).resolve().parent.parent /
+           'native-tv/src/daemon/screensaver_manager.cpp').read_text(encoding='utf-8')
 
 def check(path):
     src = path.read_text(encoding='utf-8')
@@ -61,6 +66,10 @@ def check(path):
     layouts = []          # (depth_of_body, kind)
     for n, line in enumerate(lines, 1):
         code = re.sub(r'//.*$', '', line)
+
+        for name in re.findall(r'__TVWEB_\w+?__', code):
+            if '"%s"' % name not in STAGING:
+                bad.append((n, '%s is not filled in by screensaver_manager.cpp' % name))
 
         for prop, since in SINCE.items():
             if re.search(r'(^|[\s{;])' + prop + r'\s*:', code) and ver < since:

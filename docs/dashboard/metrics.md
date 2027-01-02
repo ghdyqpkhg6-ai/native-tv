@@ -19,6 +19,7 @@ This is useful both for monitoring and for troubleshooting. It shows whether a h
 * Visual HDMI port bay showing physical connection state, eARC designation, connected device name, active resolution and refresh rate, link speed (such as FRL 48 Gbps or TMDS), chroma format, color depth, HDCP version, and gaming flags (VRR, ALLM, QMS).
 * The source's HDR format (SDR, HDR10, HLG, Dolby Vision, or player-led Dolby Vision as "Dolby Vision (low latency)"), picture mode, OLED light level, the raw HDMI signal (`3840x2160 @ 120Hz`), audio output routing, and the running app with friendly input names (`Apple TV (HDMI2)`).
 * Magic Remote battery (webOS 4, 9 and 10), live Bluetooth connection status (Connected / Standby status pill), signal strength, model, and firmware version, with persistence across restarts; webOS and firmware version, SoC architecture, OLED cell ID and TCON firmware where the platform exposes them.
+* The panel's refresh rate now, whatever is on it. It follows what plays: Glasshouse saw 100 on a 50 Hz channel and 120 on most other things on two 120 Hz TVs, which keep the last rate until something else plays. It is not the frame rate of a game or of an HDMI device, and is hidden while the screen is off and on a TV that does not count its refreshes. The figure from Native Tv itself has not been checked on a TV.
 * On demand: what is resident in memory, and which processes are using the processor right now. Each process is listed with its pid, the number the TV's logs name it by.
 
 Straight after the server starts, the tab shows what the TV itself reports (load, memory, network, temperatures) and **Loading…** for the state and source, until the TV's services have answered, a few seconds later.
@@ -32,7 +33,8 @@ the time the TV is on with its panel off, such as music, apart as **Screen
 off**, and the time LG's screen saver shows apart as **Screen saver**. Neither
 counts in the totals or the bars. The card shows today, the last 7 days and the last 30 days, a bar for
 each of the last 14 days with the five most watched apps and inputs over 30
-days, and the time for each of them. It updates every 30 seconds while the tab
+days, and the time for each of them. An input goes by the name of what is
+plugged into it, as in "PlayStation (HDMI2)". It updates every 30 seconds while the tab
 is open.
 
 The days are the viewing browser's own. The history stays on the TV, in
@@ -47,3 +49,7 @@ last 10 minutes.
 ![Metrics readings on the Overview: Processor, Temperature, Memory and Network cards, then the HDMI inputs and This TV](../screenshots/metrics.png)
 
 *The Metrics readings, under the controls on the Overview, from the emulator's stand-in readings.*
+
+![The Refresh rate card reading 100 Hz, beside Advanced](../screenshots/metrics-refresh-rate.png)
+
+*The panel's refresh rate, from the emulator's stand-in count.*

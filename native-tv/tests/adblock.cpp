@@ -137,7 +137,19 @@ void checkStore() {
                   sinkholed(readFile(tree.data + "/adblock_hosts"), "ngfts.lge.com"),
               "changing tiers rewrites the mounted table without another bind mount");
 
+        const std::string details = tree.system + "/mnt/lg/cmn_data/swupdate/Image_Update_Info.xml";
+        check(std::system(("mkdir -p " + tree.system + "/mnt/lg/cmn_data/swupdate").c_str()) == 0,
+              "the update folder is made");
+        writeFile(details, "<update/>");
+        check(store.restoreAtBoot(true) && readFile(details) == "<update/>",
+              "LG's update details stay while updates are allowed");
         Json updateBlock = store.setTvUpdatesBlocked(true, true);
+        check(readFile(details).empty(), "blocking updates discards LG's update details");
+        writeFile(details, "<update/>");
+        check(store.restoreAtBoot(true) && readFile(details).empty(),
+              "and so does each start while they are blocked");
+        check(std::system(("rm -rf " + tree.system + "/mnt").c_str()) == 0,
+              "the update folder is removed");
         check(updateBlock["ok"].boolean() && updateBlock["tvUpdatesBlocked"].boolean() &&
                   sinkholed(readFile(tree.data + "/adblock_hosts"), "snu.lge.com"),
               "TV update blocking shares and refreshes the same table");
@@ -454,8 +466,10 @@ int main() {
 
     const std::vector<std::string> ads = adBlockAds("gb");
     check(has(ads, "ad.doubleclick.net") && has(ads, "gb.cdpbeacon.lgtvcommon.com") &&
-              has(ads, "eu.cdpsvc.lgtvcommon.com"),
+              has(ads, "eu7.info.lgsmartad.com"),
           "ads mode includes common advertising and firmware regional hosts");
+    check(!has(ads, "cdpsvc.lgtvcommon.com") && !has(ads, "eu.cdpsvc.lgtvcommon.com"),
+          "ads mode leaves LG Channels' content API alone");
     check(!has(ads, "us.cdpbeacon.lgtvcommon.com"),
           "a known country does not add fallback country prefixes");
 
@@ -594,8 +608,9 @@ int main() {
               tier + ": the hosts table stays small enough for older TVs, country not known");
         check(adBlockHostsTable(tier, "gb", "", false, false, nullptr, {}).size() < 24576,
               tier + ": the hosts table stays under 24 KiB for older TVs, country known");
-        check(has(hosts, "cdpsvc.lgtvcommon.com") && has(hosts, "gb.cdpsvc.lgtvcommon.com"),
-              tier + ": the customer data host is blocked");
+        check((tier == "full") == (has(hosts, "cdpsvc.lgtvcommon.com") &&
+                                   has(hosts, "gb.cdpsvc.lgtvcommon.com")),
+              tier + ": LG Channels' content API is blocked on Everything only");
     }
     const std::string adsOnly = adBlockHostsTable("ads", "", "", false, false, nullptr, {});
     check(sinkholed(adBlockHostsTable("full", "", "", false, false, nullptr, {}),

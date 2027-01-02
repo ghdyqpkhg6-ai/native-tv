@@ -169,5 +169,23 @@ bool requestHasValidToken(const HttpRequest &request, const std::string &expecte
 bool requestIsAuthorized(const HttpRequest &request, const std::string &token) {
     return token.empty() || loopbackRequest(request) || requestHasValidToken(request, token);
 }
+
+bool requestIsTokenHolder(const HttpRequest &request, const std::string &token) {
+    return !token.empty() && requestIsAuthorized(request, token);
+}
+
+std::vector<std::string> cookieValues(const HttpRequest &request, const std::string &name) {
+    std::vector<std::string> values;
+    const std::string cookies = request.header("cookie");
+    size_t start = 0;
+    while (start < cookies.size()) {
+        const size_t end = std::min(cookies.find(';', start), cookies.size());
+        const std::string pair = trim(cookies.substr(start, end - start));
+        if (pair.compare(0, name.size() + 1, name + "=") == 0)
+            values.push_back(pair.substr(name.size() + 1));
+        start = end + 1;
+    }
+    return values;
+}
 } // namespace daemon
 } // namespace nativetv

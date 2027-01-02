@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <vector>
 
 namespace nativetv {
@@ -61,11 +62,13 @@ struct DashboardRow {
     unsigned port;
     const char *column;
     const char *unless;
-    bool storeAsString;
     // A switch LG stores as true or false rather than "on" or "off".
     bool storeAsBoolean;
     // LG's own start-up writes this one on again, so an off chosen here is put back.
     bool holdsOff;
+    // Offered only as the TV describes it: no description, or one that says it
+    // is not visible, and there is no row; and only the choices described.
+    bool describedOnly;
 
     DashboardRow(const char *idValue, const char *sectionValue,
                  const char *categoryValue, const char *keyValue, Kind kindValue,
@@ -75,16 +78,17 @@ struct DashboardRow {
                  const Choice *choicesValue = nullptr, size_t choiceCountValue = 0,
                  bool greyableValue = false, unsigned portValue = 0,
                  const char *columnValue = nullptr, const char *unlessValue = nullptr,
-                 bool storeAsStringValue = false, bool storeAsBooleanValue = false,
-                 bool holdsOffValue = false)
+                 bool storeAsBooleanValue = false,
+                 bool holdsOffValue = false, bool describedOnlyValue = false)
         : id(idValue), section(sectionValue), category(categoryValue), key(keyValue),
           kind(kindValue), minimum(minimumValue), maximum(maximumValue),
           titleKey(titleKeyValue), title(titleValue),
           descriptionKey(descriptionKeyValue), description(descriptionValue),
           choices(choicesValue), choiceCount(choiceCountValue),
           greyable(greyableValue), port(portValue), column(columnValue),
-          unless(unlessValue), storeAsString(storeAsStringValue),
-          storeAsBoolean(storeAsBooleanValue), holdsOff(holdsOffValue) {}
+          unless(unlessValue),
+          storeAsBoolean(storeAsBooleanValue), holdsOff(holdsOffValue),
+          describedOnly(describedOnlyValue) {}
 };
 
 const Choice kGameGenreChoices[] = {
@@ -131,6 +135,15 @@ const Choice kDigitalOutputChoices[] = {
     {"auto", "srv.lgs.soundOutputDigital.auto", "Auto"},
     {"pcm", "srv.lgs.soundOutputDigital.pcm", "PCM"},
     {"passThrough", "srv.lgs.soundOutputDigital.passThrough", "Pass Through"},
+};
+// Hours as text. LG counts 4 as 3 hours 45 minutes and the others in full
+// (upstream Glasshouse #2558, a C2 on webOS 9.2.2 and a B8 on 4.4.3).
+const Choice kAutoPowerOffChoices[] = {
+    {"0", "common.off", "Off"},
+    {"2", "srv.lgs.autoPowerOff.h2", "2 hours"},
+    {"4", "srv.lgs.autoPowerOff.h4", "4 hours"},
+    {"6", "srv.lgs.autoPowerOff.h6", "6 hours"},
+    {"8", "srv.lgs.autoPowerOff.h8", "8 hours"},
 };
 // The only times LG's menu offers; any other value stored switches the screen saver off.
 const Choice kScreenSaverTimerChoices[] = {
@@ -184,11 +197,11 @@ const DashboardRow kDashboardRows[] = {
     {"dbgLogUpload", "uploads", "option", "dbgLogUpload", Kind::Switch, 0, 0,
      "srv.lgs.dbgLogUpload", "Debug log upload", "srv.lgs.dbgLogUpload.desc",
      "Lets the TV send its debug logs to LG. Some TVs switch it back on at each start; an off chosen here is kept. Not in LG's own menus.",
-     nullptr, 0, false, 0, nullptr, nullptr, false, true, true},
+     nullptr, 0, false, 0, nullptr, nullptr, true, true},
     {"faultLogUpload", "uploads", "option", "faultLogUpload", Kind::Switch, 0, 0,
      "srv.lgs.faultLogUpload", "Fault log upload", "srv.lgs.faultLogUpload.desc",
      "Lets the TV send crash and fault reports to LG. Not in LG's own menus.",
-     nullptr, 0, false, 0, nullptr, nullptr, false, true, true},
+     nullptr, 0, false, 0, nullptr, nullptr, true, true},
 
     {"screenSaverTimer", "screensaver", "option", "screenSaverTimer", Kind::Choice, 0, 0,
      "srv.lgs.screenSaverTimer", "Start after", "srv.lgs.screenSaverTimer.desc",
@@ -211,8 +224,7 @@ const DashboardRow kDashboardRows[] = {
      sizeof(kDigitalOutputChoices) / sizeof(kDigitalOutputChoices[0])},
     {"audioBalance", "sound", "sound", "audioBalance", Kind::Number, -50, 50,
      "srv.lgs.audioBalance", "Balance", "srv.lgs.audioBalance.desc",
-     "Between the left and right TV speakers, and only those. At 0 both play at the same level.",
-     nullptr, 0, false, 0, nullptr, nullptr, true},
+     "Between the left and right TV speakers, and only those. At 0 both play at the same level."},
     {"autoVolume", "sound", "sound", "autoVolume", Kind::Switch, 0, 0,
      "srv.lgs.autoVolume", "Automatic volume", "srv.lgs.autoVolume.desc",
      "Keeps the volume level when switching channels. LG calls this Automatic Volume Adjustment."},
@@ -279,6 +291,12 @@ const DashboardRow kDashboardRows[] = {
     {"ipControl", "devices", "option", "enableIpControl", Kind::Switch, 0, 0,
      "srv.lgs.ipControl", "IP control", "srv.lgs.ipControl.desc",
      "Lets home automation systems control the TV over the network with LG's own protocol. Off unless something needs it."},
+
+    {"autoPowerOff", "timers", "time", "automaticStandBy", Kind::Choice, 0, 0,
+     "srv.lgs.autoPowerOff", "Auto power off", "srv.lgs.autoPowerOff.desc",
+     "LG's own setting: switches the TV off after this long without the remote being used, even while something is playing. The TV shows a message five minutes before.",
+     kAutoPowerOffChoices, sizeof(kAutoPowerOffChoices) / sizeof(kAutoPowerOffChoices[0]),
+     false, 0, nullptr, nullptr, false, false, true},
 
     // The Control tab's own switch, here so that a settings backup carries it.
     {"lgLogo", "display", "other", "lgLogoDisplay", Kind::Switch, 0, 0,
@@ -455,6 +473,26 @@ Json descriptionFor(const Json &descriptions, const std::string &key) {
     return Json();
 }
 
+bool shownByTv(const Json &description) {
+    return description.isObject() && description["ui"]["visible"].boolean(true);
+}
+
+// The values a description offers now. Most firmware gives them as arrayExt;
+// some gives a plain array.
+Json offeredValues(const Json &description) {
+    Json offered = Json::array();
+    for (const Json &item : description["values"]["arrayExt"].items())
+        if (item["visible"].boolean(true) && item["active"].boolean(true))
+            offered.add(item);
+    if (!description["values"]["arrayExt"].isArray())
+        for (const Json &plain : description["values"]["array"].items()) {
+            Json item = Json::object();
+            item.set("value", plain);
+            offered.add(item);
+        }
+    return offered;
+}
+
 Json choiceRows(const Choice *choices, size_t choiceCount, const Json &value,
                 const Json &descriptionValues) {
     Json result = Json::array();
@@ -489,7 +527,11 @@ Json choiceRows(const Choice *choices, size_t choiceCount, const Json &value,
     if (!known) {
         Json row = Json::object();
         row.set("value", value);
-        row.set("label", Json::text(jsString(value)));
+        std::string label = jsString(value);
+        for (size_t index = 0; index < choiceCount; ++index)
+            if (sameValue(Json::text(choices[index].value), value))
+                label = say::msg(choices[index].labelKey, choices[index].label);
+        row.set("label", Json::text(label));
         result.add(row);
     }
     return result;
@@ -521,13 +563,18 @@ Json dashboardRow(const DashboardRow &definition, const Json &settings,
         row.set("on", Json::flag(definition.storeAsBoolean
             ? value.isBoolean() && value.boolean()
             : value.isString() && value.string() == "on"));
-    } else if (definition.storeAsString) {
+    } else if (std::string(definition.id) == "audioBalance") {
+        // Its factory value reads back as text ("0"), though LG writes a number.
         row.set("value", jsNumber(value));
     } else {
         row.set("value", value);
     }
 
-    const Json descriptionValues = description["values"];
+    Json descriptionValues = description["values"];
+    if (definition.describedOnly) {
+        descriptionValues = Json::object();
+        descriptionValues.set("arrayExt", offeredValues(description));
+    }
     if (definition.kind == Kind::Choice) {
         row.set("choices", choiceRows(definition.choices, definition.choiceCount,
                                        value, descriptionValues));
@@ -586,7 +633,82 @@ Json gameRows(const Json &settingsByCategory, const Json &descriptionsByCategory
     }
     return rows;
 }
+// What LG keeps for each picture mode, as its Picture menu offers it (from Glasshouse's
+// lib/lgsettings.js). Left out: the mode; Video Range, which follows the source; Filmmaker
+// Mode's auto start, which is not one of a mode's settings; the aspect ratio, Just Scan and
+// TruMotion's own mode, kept for each app; and the levels the white balance points stand for.
+const LgPictureModeSetting kPictureModeSettings[] = {
+    {"backlight", "srv.lgs.backlight", "Panel brightness", true},
+    {"contrast", "srv.lgs.contrast", "Contrast", true},
+    {"brightness", "srv.lgs.brightness", "Black level", true},
+    {"peakBrightness", "srv.lgs.peakBrightness", "Peak brightness", true},
+    {"dynamicContrast", "srv.lgs.dynamicContrast", "Auto dynamic contrast", true},
+    {"expressionEnhancer", "srv.lgs.expressionEnhancer", "Expression enhancer", true},
+    {"localDimming", "srv.lgs.localDimming", "Local dimming", true},
+    {"gamma", "srv.lgs.gamma", "Gamma", true},
+    {"hdrDynamicToneMapping", "srv.lgs.hdrDynamicToneMapping", "Dynamic tone mapping", true},
+    {"energySaving", "srv.lgs.energySaving", "Energy saving step", false},
+    {"color", "srv.lgs.color", "Colour depth", true},
+    {"tint", "srv.lgs.tint", "Tint", true},
+    {"colorTemperature", "srv.lgs.colorTemperature", "Colour temperature", true},
+    {"whiteBalanceColorTemperature", "srv.lgs.colorTemperature", "Colour temperature", true},
+    {"colorGamut", "srv.lgs.colorGamut", "Colour gamut", true},
+    {"dynamicColor", "srv.lgs.dynamicColor", "Dynamic colour", true},
+    {"eyeComfortMode", "srv.lgs.eyeComfortMode", "Reduce blue light", false},
+    {"skinColor", "srv.lgs.skinColor", "Skin colour", true},
+    {"skyColor", "srv.lgs.skyColor", "Sky colour", true},
+    {"grassColor", "srv.lgs.grassColor", "Grass colour", true},
+    {"whiteBalanceRedGain", "srv.lgs.wbRedGain", "Red gain", true},
+    {"whiteBalanceRedOffset", "srv.lgs.wbRedOffset", "Red offset", true},
+    {"whiteBalanceGreenGain", "srv.lgs.wbGreenGain", "Green gain", true},
+    {"whiteBalanceGreenOffset", "srv.lgs.wbGreenOffset", "Green offset", true},
+    {"whiteBalanceBlueGain", "srv.lgs.wbBlueGain", "Blue gain", true},
+    {"whiteBalanceBlueOffset", "srv.lgs.wbBlueOffset", "Blue offset", true},
+    {"whiteBalanceMethod", "srv.savedPic.wbMethod", "White balance method", true},
+    {"whiteBalanceRed", "srv.savedPic.wbPoints", "White balance points", true},
+    {"whiteBalanceGreen", "srv.savedPic.wbPoints", "White balance points", true},
+    {"whiteBalanceBlue", "srv.savedPic.wbPoints", "White balance points", true},
+    {"adjustingLuminance", "srv.savedPic.wbPoints", "White balance points", true},
+    {"whiteBalanceRed10pt", "srv.savedPic.wbPoints", "White balance points", true},
+    {"whiteBalanceGreen10pt", "srv.savedPic.wbPoints", "White balance points", true},
+    {"whiteBalanceBlue10pt", "srv.savedPic.wbPoints", "White balance points", true},
+    {"adjustingLuminance10pt", "srv.savedPic.wbPoints", "White balance points", true},
+    {"colorManagementSaturationRed", "srv.lgs.cms.redSaturation", "Red saturation", true},
+    {"colorManagementHueRed", "srv.lgs.cms.redHue", "Red hue", true},
+    {"colorManagementLuminanceRed", "srv.lgs.cms.redLuminance", "Red luminance", true},
+    {"colorManagementSaturationGreen", "srv.lgs.cms.greenSaturation", "Green saturation", true},
+    {"colorManagementHueGreen", "srv.lgs.cms.greenHue", "Green hue", true},
+    {"colorManagementLuminanceGreen", "srv.lgs.cms.greenLuminance", "Green luminance", true},
+    {"colorManagementSaturationBlue", "srv.lgs.cms.blueSaturation", "Blue saturation", true},
+    {"colorManagementHueBlue", "srv.lgs.cms.blueHue", "Blue hue", true},
+    {"colorManagementLuminanceBlue", "srv.lgs.cms.blueLuminance", "Blue luminance", true},
+    {"colorManagementSaturationCyan", "srv.lgs.cms.cyanSaturation", "Cyan saturation", true},
+    {"colorManagementHueCyan", "srv.lgs.cms.cyanHue", "Cyan hue", true},
+    {"colorManagementLuminanceCyan", "srv.lgs.cms.cyanLuminance", "Cyan luminance", true},
+    {"colorManagementSaturationMagenta", "srv.lgs.cms.magentaSaturation", "Magenta saturation", true},
+    {"colorManagementHueMagenta", "srv.lgs.cms.magentaHue", "Magenta hue", true},
+    {"colorManagementLuminanceMagenta", "srv.lgs.cms.magentaLuminance", "Magenta luminance", true},
+    {"colorManagementSaturationYellow", "srv.lgs.cms.yellowSaturation", "Yellow saturation", true},
+    {"colorManagementHueYellow", "srv.lgs.cms.yellowHue", "Yellow hue", true},
+    {"colorManagementLuminanceYellow", "srv.lgs.cms.yellowLuminance", "Yellow luminance", true},
+    {"sharpness", "srv.lgs.sharpness", "Sharpness", true},
+    {"superResolution", "srv.lgs.superResolution", "Super resolution", true},
+    {"noiseReduction", "srv.lgs.noiseReduction", "Noise reduction", true},
+    {"mpegNoiseReduction", "srv.lgs.mpegNoiseReduction", "MPEG noise reduction", true},
+    {"smoothGradation", "srv.lgs.smoothGradation", "Smooth gradation", true},
+    {"edgeEnhancer", "srv.lgs.edgeEnhancer", "Edge enhancer", true},
+    {"dolbyPrecisionDetail", "srv.lgs.dolbyPrecisionDetail", "Precision Detail", true},
+    {"truMotionJudder", "srv.lgs.truMotionJudder", "De-judder", true},
+    {"truMotionBlur", "srv.lgs.truMotionBlur", "De-blur", true},
+    {"realCinema", "srv.lgs.realCinema", "Real Cinema", true},
+    {"motionProOLED", "srv.lgs.motionProOLED", "OLED Motion", true},
+    {"motionPro", "srv.lgs.motionPro", "Motion Pro", true},
+};
 } // namespace
+
+std::vector<LgPictureModeSetting> lgPictureModeSettings() {
+    return {std::begin(kPictureModeSettings), std::end(kPictureModeSettings)};
+}
 
 LgSettingWrite lgGameSettingWrite(const Json &value) {
     LgSettingWrite write;
@@ -648,6 +770,7 @@ LgSettingWrite lgSettingWrite(const Json &value) {
     write.category = row->category;
     write.key = row->key;
     write.greyable = row->greyable;
+    write.describedOnly = row->describedOnly;
     write.error = say::msg("srv.lgsettings.badValue", "That value is not one this setting takes");
     // A switch takes `on`; any other row takes `value`.
     const Json selected = value.has("on") ? Json::flag(value["on"].isBoolean() && value["on"].boolean())
@@ -670,12 +793,22 @@ LgSettingWrite lgSettingWrite(const Json &value) {
             std::floor(selected.number()) != selected.number() ||
             selected.number() < row->minimum || selected.number() > row->maximum)
             return write;
-        write.storedValue = row->storeAsString
-            ? Json::text(std::to_string(static_cast<int>(selected.number()))) : wholeNumber(selected);
+        // A number, not text: webOS 9.2's audiooutputd reads audioBalance with
+        // asNumber<int>() and applies 0 for a string (upstream Glasshouse #1961, C2).
+        write.storedValue = wholeNumber(selected);
     }
     write.valid = true;
     write.error.clear();
     return write;
+}
+
+bool lgSettingOffered(const LgSettingWrite &write, const Json &description) {
+    if (!shownByTv(description) || description["key"].string() != write.key)
+        return false;
+    for (const Json &choice : offeredValues(description).items())
+        if (sameValue(choice["value"], write.storedValue))
+            return true;
+    return false;
 }
 
 int shortScreenSaverMinutes(const Json &value) {
@@ -769,9 +902,7 @@ LgSettingWrite lgSettingsRestoreWrite(const std::string &id,
         value.number() < minimum || value.number() > maximum)
         return write;
 
-    const bool storeAsString = dashboard && dashboard->storeAsString;
-    write.storedValue = storeAsString
-        ? Json::text(std::to_string(static_cast<int>(value.number()))) : wholeNumber(value);
+    write.storedValue = wholeNumber(value);
     write.valid = true;
     write.error.clear();
     return write;
@@ -856,6 +987,10 @@ Json lgSettingsResponse(const std::vector<std::string> &sections,
             const Json settings = settingsNow[definition.category];
             if (!settings.has(definition.key) ||
                 (definition.unless && settings.has(definition.unless)))
+                continue;
+            if (definition.describedOnly &&
+                !shownByTv(descriptionFor(descriptionsByCategory[definition.category],
+                                          definition.key)))
                 continue;
             rows.add(dashboardRow(definition, settings,
                                   descriptionsByCategory[definition.category]));

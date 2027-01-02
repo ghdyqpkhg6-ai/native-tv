@@ -333,7 +333,7 @@ Json HistoryRecorder::totals(int64_t fromMs, int64_t toMs) {
     return result;
 }
 
-Json HistoryRecorder::summary(int64_t wallMs, int utcOffsetMinutes) {
+Json HistoryRecorder::summary(int64_t wallMs, int utcOffsetMinutes, const TitleOf &titleOf) {
     // Date.UTC(2026, 0, 1): a clock before it has not been set.
     static const int64_t kClockFloorMs = 1767225600000LL;
     static const int64_t kDayMs = 86400000LL;
@@ -363,12 +363,17 @@ Json HistoryRecorder::summary(int64_t wallMs, int utcOffsetMinutes) {
     Json out = Json::object();
     out.set("today_h", Json::numeric(hours(watched(today))));
     out.set("week_h", Json::numeric(hours(watched(week))));
-    std::string title;
+    std::string title, appId;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto found = titles_.find(top);
         title = found != titles_.end() && !found->second.empty() ? found->second : top;
+        const auto id = appIds_.find(top);
+        if (id != appIds_.end()) appId = id->second;
     }
+    // Outside the lock, as naming an input can wait on the TV.
+    const std::string named = titleOf && !top.empty() ? titleOf(top, appId) : std::string();
+    if (!named.empty()) title = named;
     out.set("top_today", top.empty() ? Json() : Json::text(title));
     return out;
 }
@@ -412,12 +417,13 @@ Json HistoryRecorder::overlayLocked(int64_t fromMs, int64_t toMs) {
             }
         }
         for (const std::string &key : used.keys()) {
-            const std::string id = appIds_[key];
             const std::string title = titles_[key];
-            if (!id.empty()) ids.set(key, Json::text(id));
             if (!title.empty()) titles.set(key, Json::text(title));
         }
     }
+    // Every id known, as the months already on disk are not in `used` and need names too.
+    for (const auto &known : appIds_)
+        if (!known.second.empty()) ids.set(known.first, Json::text(known.second));
     Json result = Json::object();
     result.set("enabled", Json::flag(enabled_));
     result.set("running", Json::flag(running_));

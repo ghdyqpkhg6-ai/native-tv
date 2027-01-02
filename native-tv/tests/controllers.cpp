@@ -443,6 +443,31 @@ int main() {
         reply(home, "discover", fullFeed);
         check(home.snapshot()["slides"].number() == 6,
               "The hero cycles through at most six top picks");
+        {
+            // The carousel's titles leave the top picks row each time Home is built: the focus stays
+            // on its card, back from a title's details and when the feed is read again.
+            FakeTransport picksTransport;
+            Application picks(picksTransport);
+            picks.update(0);
+            reply(picks, "catalogue", fullCatalogue);
+            reply(picks, "discover", fullFeed);
+            uint32_t picksMs = run(picks, 16, 1500);
+            picks.key(Key::Down);
+            picks.key(Key::Right);
+            picksMs = run(picks, picksMs, 600);
+            const std::string card = picks.snapshot()["focusCard"].string();
+            check(card == "8", "The second of the top picks the carousel left has the focus");
+            picks.key(Key::Ok);
+            picksMs = run(picks, picksMs, 600);
+            check(picks.screenName() == "details", "OK opens it");
+            picks.key(Key::Back);
+            picksMs = run(picks, picksMs, 600);
+            check(picks.screenName() == "home" && picks.snapshot()["focusCard"].string() == card,
+                  "Back from its details returns to it");
+            reply(picks, "discover", fullFeed);
+            run(picks, picksMs, 600);
+            check(picks.snapshot()["focusCard"].string() == card, "A new read of the feed leaves it there");
+        }
         // Entrance: nothing shows until its stagger delay, then each row's items rise in turn.
         Motion &motion = home.animation();
         check(motion.value("EC:0.0") == 1 && motion.value("ER:1") == 1,
@@ -854,6 +879,28 @@ int main() {
                   "Apps hidden on Home are still on the Apps page");
         }
         {
+            // A catalogue read before the save does not bring the hidden app back; a refusal does, by
+            // the read that follows it. A move made meanwhile is not saved, and says so.
+            FakeTransport transport;
+            Application app(transport);
+            editable(app, editCatalogue, 0);
+            app.key(Key::Red);
+            reply(app, "catalogue", editCatalogue);
+            check(app.snapshot()["rowHead"].string() == "b,c", "A hidden app stays hidden while its save is on its way");
+            app.longPress();
+            run(app, 3000, 400);
+            app.key(Key::Ok); // Move
+            app.key(Key::Right);
+            app.key(Key::Ok);
+            run(app, 3400, 300);
+            check(layoutWrites(transport).size() == 1 && app.snapshot()["rowHead"].string() == "b,c" &&
+                      textNode(app.scene(), "Still saving the last change. Try again in a moment."),
+                  "A move while a save is on its way goes back and says why");
+            reply(app, "action", R"({"ok":false,"error":"No"})");
+            reply(app, "catalogue", editCatalogue);
+            check(app.snapshot()["rowHead"].string() == "a,b,c", "A refused hide brings the app back");
+        }
+        {
             FakeTransport transport;
             Application app(transport);
             editable(app, editCatalogue, 0);
@@ -1253,8 +1300,8 @@ int main() {
         run(wallpaperHome, 300, 100);
         check(wallpaperHome.snapshot()["wallpaper"].string() == "transitioning",
               "The wallpaper fades in as soon as the loader has it");
-        // A theme with a dock lays Home out on it: the apps six to a row with Search and Settings among
-        // the first six, the page rising from the dock to the grid, the bar resting as a pill and
+        // A theme with a dock lays Home out as one scroll: Home's first apps with Search and Settings on
+        // the dock, then every app, the picks and the inputs, the page rising from the dock to the grid, the bar resting as a pill and
         // coming in while focus is on it, and the apps edited as one row.
         {
             const char *dockCatalogue =
@@ -1268,9 +1315,9 @@ int main() {
             reply(dock, "discover", feed);
             uint32_t dockMs = run(dock, 16, 1500);
             Motion &dockMotion = dock.animation();
-            check(dock.snapshot()["rows"].number() == 3 && dock.snapshot()["rowCards"].number() == 6 &&
+            check(dock.snapshot()["rows"].number() == 4 && dock.snapshot()["rowCards"].number() == 6 &&
                       dock.snapshot()["rowHead"].string() == "a1,a2,a3",
-                  "The dock is the first row of six, the other apps a second row, the top picks the third");
+                  "The dock is the first row, every app the second, then the top picks and the inputs");
             check(std::fabs(dockMotion.value("sy")) < .5 && dockMotion.value("bar") < .01,
                   "At rest the page is down and the bar is a pill");
             const Scene restScene = dock.scene();
@@ -1320,34 +1367,81 @@ int main() {
             dock.key(Key::Down);
             dockMs = run(dock, dockMs + 16, 600);
             dock.longPress();
-            check(dock.snapshot()["appMenu"].boolean() && dock.snapshot()["rows"].number() == 3,
+            check(dock.snapshot()["appMenu"].boolean() && dock.snapshot()["rows"].number() == 4,
                   "Holding OK on a tile of the dock opens its menu, and the rows stay as they are");
             dock.key(Key::Ok); // Move
-            check(dock.snapshot()["editing"].boolean() && dock.snapshot()["rows"].number() == 2 &&
+            check(dock.snapshot()["editing"].boolean() && dock.snapshot()["rows"].number() == 4 &&
                       dock.snapshot()["rowCards"].number() == 9 && dock.snapshot()["focusCard"].string() == "a1",
-                  "Move carries the app along the apps as one row, without Search and Settings");
+                  "Move carries the app along Home's apps as one row, without Search and Settings");
             dockMs = run(dock, dockMs + 16, 900);
             check(std::fabs(dockMotion.value("sy") + kit::look::dockEditLift) < .5,
                   "The row is lifted clear of the hint keys while it is edited");
             dock.key(Key::Back);
-            check(!dock.snapshot()["editing"].boolean() && dock.snapshot()["rows"].number() == 3 &&
+            check(!dock.snapshot()["editing"].boolean() && dock.snapshot()["rows"].number() == 4 &&
                       dock.snapshot()["rowCards"].number() == 6,
-                  "Finishing the edit puts the dock's rows of six back");
-            // An app of the second row of apps stays focused through an edit, as the rows of six are
-            // merged and split again around it.
+                  "Finishing the edit puts the dock back");
+            // The Apps page's rows on Home are edited as they are there: its own hidden list, its kinds'
+            // order, and never the rows round them.
             dock.key(Key::Down);
-            for (int i = 0; i < 3; ++i)
-                dock.key(Key::Right);
-            check(dock.snapshot()["row"].number() == 1 && dock.snapshot()["focusCard"].string() == "a8",
-                  "The eighth app is the fourth tile of the second row");
+            dock.key(Key::Right);
+            const char *kindsCatalogue =
+                R"({"ok":true,"apps":[{"id":"a1","title":"A1","kind":"video"},{"id":"a2","title":"A2","kind":"tools"},{"id":"a3","title":"A3","kind":"video"},{"id":"a4","title":"A4","kind":"games"}],"kinds":[{"key":"video","label":"Movies & TV"},{"key":"music","label":"Music"},{"key":"games","label":"Games"},{"key":"tools","label":"Tools"}],"devices":[{"id":"hdmi1","name":"Console","port":1}],"channels":[],"order":{"app":["a1","a2","a3","a4"],"dev":["hdmi1"],"ch":[]},"layout":{"rows":["app","dev"],"hidden":{"app":[],"appsTab":[]},"showLgHome":false},"sources":{"channels":0}})";
+            dock.key(Key::Up);
+            reply(dock, "catalogue", kindsCatalogue);
+            dockMs = run(dock, dockMs + 16, 300);
+            check(dock.snapshot()["rows"].number() == 6 && dock.snapshot()["row"].number() == 0,
+                  "The dock, a row for each of three kinds, the picks and the inputs");
+            dock.key(Key::Down);
+            dock.key(Key::Right);
+            check(dock.snapshot()["row"].number() == 1 && dock.snapshot()["focusCard"].string() == "a3",
+                  "The first kind's second app has the focus");
+            reply(dock, "catalogue", kindsCatalogue);
+            check(dock.snapshot()["row"].number() == 1 && dock.snapshot()["focusCard"].string() == "a3",
+                  "A refresh leaves it there, not on the same app in the dock");
+            dock.longPress();
+            check(dock.snapshot()["arranging"].boolean(), "Holding OK on it lifts its kind");
+            dock.key(Key::Up);
+            dock.key(Key::Right);
+            dock.key(Key::Ok); // Move kind
+            dock.key(Key::Up);
+            check(dock.snapshot()["row"].number() == 1, "The first kind does not move past the dock");
+            for (int i = 0; i < 5; ++i)
+                dock.key(Key::Down);
+            check(dock.snapshot()["row"].number() == 3, "nor the last past the picks");
+            dock.key(Key::Ok);
+            dock.key(Key::Back);
+            Json saved;
+            for (const auto &request : dockTransport.requests)
+                if (request.body["kinds"].isArray())
+                    saved = request.body["kinds"];
+            check(saved.dump() == R"(["games","music","tools","video"])",
+                  "The kinds are saved in their new order, one with no apps keeping its place");
+            check(!dock.snapshot()["arranging"].boolean() && dock.snapshot()["row"].number() == 3 &&
+                      dock.snapshot()["focusCard"].string() == "a3",
+                  "and the focus stays on the app");
+            // A theme changed under an open Apps tab that the new one does not have opens Home.
+            kit::useTheme("n-google-tv");
+            dockMs = run(dock, dockMs + 16, 300);
+            dock.key(Key::Back);
+            dock.key(Key::Back);
+            dock.key(Key::Right);
+            dock.key(Key::Ok);
+            dockMs = run(dock, dockMs + 16, 900);
+            check(dock.snapshot()["tab"].string() == "apps", "Google TV has its Apps tab");
+            kit::useTheme("n-apple-tv");
+            dockMs = run(dock, dockMs + 16, 1500);
+            check(dock.snapshot()["tab"].string() == "home" && dock.snapshot()["rows"].number() == 6 &&
+                      dock.snapshot()["focusCard"].string() == "a4",
+                  "The dock's theme opens Home in its place");
+            // A click on another row while an app is moved: the order saved is the apps', not that row's.
             dock.longPress();
             dock.key(Key::Ok); // Move
-            check(dock.snapshot()["editing"].boolean() && dock.snapshot()["focusCard"].string() == "a8",
-                  "Moving starts on the app that was focused");
-            dock.key(Key::Ok);
-            check(!dock.snapshot()["editing"].boolean() && dock.snapshot()["row"].number() == 1 &&
-                      dock.snapshot()["focusCard"].string() == "a8",
-                  "After the edit the focus is on the same app, not on the dock");
+            check(dock.snapshot()["editing"].boolean(), "An app of the dock is being moved");
+            dockMs = run(dock, dockMs + 16, 900);
+            dock.click(200, 900);
+            check(!dock.snapshot()["editing"].boolean() && dock.snapshot()["row"].number() == 0 &&
+                      dock.screenName() == "home",
+                  "A click on another row puts it down and opens nothing");
             kit::useTheme("n-google-tv");
         }
         // A page Settings opened hands Back to Settings, and Settings hands it to Home, not to that page.

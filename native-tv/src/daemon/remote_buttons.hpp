@@ -25,6 +25,11 @@ struct RemoteButtonEvent {
 
 struct RemoteButtonsReaderOptions {
     std::string inputDirectory = "/dev/input";
+    // Lists the devices there are. webOS makes event0 to event15 whether or not a
+    // device is behind each, and opening an empty one has the kernel run modprobe
+    // (1.6 a second on a B8 at one scan every 5 s, upstream Glasshouse #1792), so
+    // a node it does not list is skipped. Empty, or unreadable: every node is tried.
+    std::string sysInputDirectory = "/sys/class/input";
     std::string inputDevicesPath = "/proc/bus/input/devices";
     std::string inputLogPath = "/tmp/var/log/inputcommon";
     unsigned scanIntervalMilliseconds = 5000;

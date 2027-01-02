@@ -15,15 +15,47 @@ void Application::rebuildHome() {
     // The cards being moved are the person's own order until it is saved.
     if (state_.home.editing)
         return;
-    state_.home.tabs = homeTabs(state_.catalogue);
     auto &home = state_.home;
-    home.tab = clampIndex(home.tab, home.tabs.size());
+    // Tabs come and go (Live, Inputs, a theme that keeps the apps on Home): the open one, the one on its
+    // way in and the focused one are followed by their keys, and Home opens when the open one is gone.
+    const std::vector<Tab> before = home.tabs;
+    home.tabs = homeTabs(state_.catalogue, kit::look::dock);
+    auto follow = [&](size_t tab) { // tabs.size() when it is gone
+        size_t to = 0;
+        while (to < home.tabs.size() && (tab >= before.size() || home.tabs[to].key != before[tab].key))
+            ++to;
+        return to;
+    };
+    const size_t tab = follow(home.tab), shown = follow(flow_.shown),
+                 pending = flow_.pendingTab < 0 ? 0 : follow(static_cast<size_t>(flow_.pendingTab));
+    // The bar's buttons are numbered after the tabs.
+    const size_t nav = home.nav >= before.size() ? home.nav - before.size() + home.tabs.size() : follow(home.nav);
+    if (std::max(std::max(tab, shown), pending) >= home.tabs.size()) {
+        home.tab = home.nav = home.row = home.column = 0;
+        homeStart();
+    } else {
+        home.tab = tab;
+        flow_.shown = shown;
+        if (flow_.pendingTab >= 0)
+            flow_.pendingTab = static_cast<int>(pending);
+        home.nav = home.nav < before.size() && nav >= home.tabs.size() ? tab : nav;
+    }
+    CardRow oldRow;
+    if (home.row < home.rows.size())
+        oldRow = home.rows[home.row];
     std::string oldId;
     if (home.row < home.rows.size() && home.column < home.rows[home.row].cards.size())
         oldId = home.rows[home.row].cards[home.column].id;
     home.rows = homeRowsFor(home.tabs[home.tab].key);
     home.picksTaken = false; // homeData() takes the spotlight out of the whole top picks row
     home.arranging = false; // the rows are the server's again
+    // One scroll gains and loses rows above the focused one: the focus stays on its own row.
+    const bool dock = home::onDock(home.tabs[home.tab].key);
+    if (dock)
+        for (size_t r = 0; r < home.rows.size(); ++r)
+            if (home.rows[r].key == oldRow.key && home.rows[r].group == oldRow.group &&
+                home.rows[r].appsPage == oldRow.appsPage && home.rows[r].title == oldRow.title)
+                home.row = r;
     home.row = clampIndex(home.row, home.rows.size());
     if (home.row < home.rows.size()) {
         const auto &cards = home.rows[home.row].cards;
@@ -32,16 +64,26 @@ void Application::rebuildHome() {
             if (cards[i].id == oldId)
                 home.column = i;
     }
+<<<<<<< HEAD
     // A dock's apps run six to a row, and a kind's look::columns, so an edit or a feed that adds Search can
     // move the focused app to another of its rows: the focus follows it.
     if (!oldId.empty() && (home::onDock(home.tabs[home.tab].key) ||
                            (kit::look::columns > 0 && home.tabs[home.tab].key == "apps"))) {
+||||||| 2d47fb8
+    // A dock's apps run six to a row, so an edit or a feed that adds Search can move the focused app to
+    // another of its rows: the focus follows it.
+    if (!oldId.empty() && home::onDock(home.tabs[home.tab].key)) {
+=======
+    // An edit or a feed that adds Search can move one of Home's apps between the dock and the row under
+    // it: the focus follows it. The same app in the Apps page's rows is another card.
+    if (!oldId.empty() && dock && home::isApps(oldRow) && !oldRow.appsPage) {
+>>>>>>> v0.129.0
         bool held = false;
         if (home.row < home.rows.size())
             for (const Card &card : home.rows[home.row].cards)
                 held = held || card.id == oldId;
         for (size_t r = 0; !held && r < home.rows.size(); ++r)
-            if (home::isApps(home.rows[r]))
+            if (home::isApps(home.rows[r]) && !home.rows[r].appsPage)
                 for (size_t c = 0; !held && c < home.rows[r].cards.size(); ++c)
                     if (home.rows[r].cards[c].id == oldId) {
                         home.row = r;
@@ -58,12 +100,19 @@ void Application::rebuildHome() {
 std::vector<CardRow> Application::homeRowsFor(const std::string &tab) const {
     if (tab == "home" && !kit::look::discover)
         return compactHomeRows(state_.catalogue, state_.guide, state_.stats);
-    std::vector<CardRow> rows = homeRows(tab, state_.catalogue, state_.discover, state_.guide);
     if (tab == "home" && kit::look::dock)
+<<<<<<< HEAD
         rows = dockRows(std::move(rows), state_.titleSearch());
     if (tab == "apps" && kit::look::columns > 0)
         rows = wrapKindRows(rows, static_cast<size_t>(kit::look::columns));
     return rows;
+||||||| 2d47fb8
+        rows = dockRows(std::move(rows), state_.titleSearch());
+    return rows;
+=======
+        return dockRows(state_.catalogue, state_.discover, state_.guide, state_.titleSearch());
+    return homeRows(tab, state_.catalogue, state_.discover, state_.guide);
+>>>>>>> v0.129.0
 }
 void Application::themeChanged() {
     // The theme the client started in has nothing to redo, unless Home's data was already asked for under
@@ -255,6 +304,10 @@ void Application::response(const Response &response) {
             !(screen_ && screen_->name().compare(0, 6, "setup:") == 0))
             route("setup:welcome");
     } else if (response.channel == "catalogue") {
+        // Read before the save on its way: it would put back what was just hidden or moved. The save's
+        // answer, or its refusal, asks for the catalogue again.
+        if (state_.busy && pending_.operation == Operation::SetHomeLayout && state_.catalogue.valid())
+            return;
         state_.catalogue = data;
         flow_.unansweredAt = 0;
         followTheme(data);

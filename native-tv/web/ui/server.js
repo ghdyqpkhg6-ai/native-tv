@@ -78,6 +78,7 @@ function renderServerStatus(d) {
       on: d.homeLayout.allowed, disabled: !writable
     });
   }
+  if (d.usbPower !== undefined) renderUsbPower(d.usbPower, writable);
   const ssRow = q('exp-screensaver-row');
   if (ssRow) {
     ssRow.hidden = !d.isWebos10;
@@ -578,6 +579,40 @@ async function restoreSavedBackup(name) {
   restoreBackupData(b);
 }
 
+// The experimental switch on this tab, and the Advanced tab's row once it is on.
+function renderUsbPower(usb, writable) {
+  q('exp-usbpower-row').hidden = !usb;
+  q('row-usbpower').hidden = !usb || !usb.allowed;
+  if (!usb) return;
+  updateToggle('exp-usbpower', {
+    cls: usb.allowed ? 'good' : 'idle',
+    label: usb.allowed ? t('common.on', 'On') : t('common.off', 'Off'),
+    on: usb.allowed, disabled: !writable
+  });
+  const mode = q('sel_usbpower');
+  mode.disabled = !writable;
+  mode.value = usb.mode;
+  const box = q('usb-sockets'), focused = box.contains(document.activeElement) && document.activeElement.value;
+  box.innerHTML = '<span class="prot-desc">' + esc(t('adv.usbPower.sockets', 'Sockets to switch')) + '</span>' + usb.sockets.map(s => {
+    const state = !s.chosen ? t('adv.usbPower.always', 'always on')
+      : s.inUse ? t('adv.usbPower.inUse', 'in use, stays on')
+      : s.on ? t('adv.usbPower.powered', 'has power') : t('adv.usbPower.unpowered', 'no power');
+    return '<label><input type="checkbox" value="' + s.n + '"' + (s.chosen ? ' checked' : '') + (writable ? '' : ' disabled') +
+      ' onchange="pickUsbSockets()">USB ' + s.n + ': ' + esc(state) + '</label>';
+  }).join('');
+  // The tick just made keeps the keyboard's focus.
+  if (focused) box.querySelector('input[value="' + focused + '"]').focus();
+}
+
+async function setUsbPower(action, value) {
+  const r = await sendCommand(action, value);
+  if (r && r.ok) renderServerStatus(r); else loadServerStatus();
+}
+
+function pickUsbSockets() {
+  setUsbPower('setUsbPowerSockets', Array.from(document.querySelectorAll('#usb-sockets input:checked'), i => Number(i.value)));
+}
+
 async function toggleExpScreensaver() {
   const b = q('exp-screensaver');
   b.disabled = true;
@@ -782,3 +817,131 @@ function askPin(login) {
   return pinPrompt;
 }
 const askAdminPin = () => askPin(false);
+
+// ---------------------------------------------------------------------------
+// The dashboard's password: the card in this tab, and the sign-in a browser gets
+// while the TV does not know it (core.js raises it on a 401 with password:true).
+
+// One keyboard writes an accented letter as one character and another as two; the TV compares bytes.
+const typedPassword = input => input.value.normalize('NFC');
+
+async function postPassword(path, body) {
+  const r = await fetch(api('/api/password' + path), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const d = await r.json().catch(() => ({}));
+  if (d.ok) return;
+  const error = new Error(
+    d.pin ? t('server.admin.needed', 'The admin PIN was not given.')
+    : r.status === 429 ? t('server.password.wait', 'Too many wrong passwords. Wait a minute, then try again.')
+    : d.error === 'wrong password' ? t('server.password.wrong', 'That is not the password.')
+    : r.status === 400 ? t('server.password.length', 'Use 8 to 200 characters.')
+    : d.error || r.status);
+  error.status = r.status;
+  throw error;
+}
+
+function passwordMessage(text, bad) {
+  const m = q('password-msg');
+  m.textContent = text;
+  m.hidden = !text;
+  m.classList.toggle('bad', !!bad);
+}
+
+function renderPassword(d) {
+  q('password-state').textContent = d.on
+    ? t('server.password.on', 'A password is set. Browsers signed in: {count}.', { count: d.browsers })
+    : t('server.password.off', 'No password is set, so opening the dashboard does not ask for one.');
+  q('password-current').hidden = !d.on;
+  q('password-current').required = d.on;
+  q('password-save').textContent = d.on ? t('server.password.change', 'Change password') : t('server.password.set', 'Set password');
+  q('password-form').hidden = !d.writable;
+  q('password-remove').hidden = !d.on || !d.writable;
+  q('password-out').hidden = !d.signedIn;
+  q('password-out-all').hidden = !d.on;
+}
+
+async function loadPassword() {
+  try {
+    const r = await fetch(api('/api/password'), { cache: 'no-store' });
+    const d = await r.json();
+    if (d.ok) renderPassword(d);
+  } catch (e) {
+    passwordMessage(t('server.password.failed', 'Could not read the password setting — {error}', { error: e.message }), true);
+  }
+}
+
+async function changePassword(remove) {
+  const current = q('password-current'), fresh = q('password-new');
+  const body = { current: typedPassword(current) };
+  if (remove) body.remove = true; else body.password = typedPassword(fresh);
+  try {
+    await postPassword('', body);
+    current.value = fresh.value = '';
+    passwordMessage(remove ? t('server.password.removed', 'Password removed.')
+      : t('server.password.saved', 'Password saved. Every other browser has to sign in with it.'));
+    loadPassword();
+  } catch (e) { passwordMessage(e.message, true); }
+}
+
+function removePassword() {
+  if (!q('password-current').value) {
+    passwordMessage(t('server.password.needCurrent', 'Type the current password first.'), true);
+    q('password-current').focus();
+    return;
+  }
+  changePassword(true);
+}
+
+async function signOut(everywhere) {
+  if (everywhere && !confirm(t('server.password.outAllConfirm', 'Sign out every browser, this one included?'))) return;
+  try {
+    await postPassword('/logout', { everywhere });
+    location.reload();
+  } catch (e) { passwordMessage(e.message, true); }
+}
+
+let passwordPrompt = null;
+function askPassword() {
+  if (passwordPrompt) return passwordPrompt;
+  passwordPrompt = new Promise(() => { // never settles: signing in loads the page again
+    const dialog = document.createElement('dialog');
+    dialog.className = 'admin-pin password';
+    dialog.setAttribute('aria-labelledby', 'sign-in-title');
+    dialog.innerHTML =
+      `<form><h2 id="sign-in-title">${esc(t('signin.title', 'Sign in'))}</h2>` +
+      `<p>${esc(t('signin.body', 'This dashboard asks for a password. If it is forgotten, the Native Tv app on the TV turns it off, under Settings.'))}</p>` +
+      // One password and no names: a fixed one for password managers to save it under.
+      `<input type="text" name="username" autocomplete="username" value="Native Tv" readonly hidden>` +
+      `<input type="password" name="password" autocomplete="current-password" maxlength="200" required ` +
+      `aria-label="${esc(t('signin.label', 'Password'))}">` +
+      `<div class="sub bad" role="alert" hidden></div>` +
+      `<div class="btns"><button type="submit">${esc(t('signin.go', 'Sign in'))}</button></div></form>`;
+    document.body.appendChild(dialog);
+    const input = dialog.querySelector('[type=password]');
+    const error = dialog.querySelector('[role=alert]');
+    const button = dialog.querySelector('button');
+    // Escape would leave an empty dashboard behind.
+    dialog.addEventListener('cancel', e => e.preventDefault());
+    dialog.addEventListener('close', () => dialog.showModal());
+    dialog.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      button.disabled = true;
+      try {
+        await postPassword('/login', { password: typedPassword(input) });
+        location.reload();
+        return;
+      } catch (err) {
+        // Removed since this page asked: there is nothing to sign in to.
+        if (err.status === 409 || err.status === 401) { location.reload(); return; }
+        error.textContent = err.message;
+      }
+      button.disabled = false;
+      error.hidden = false;
+      input.select();
+    };
+    dialog.showModal();
+    input.focus();
+  });
+  return passwordPrompt;
+}

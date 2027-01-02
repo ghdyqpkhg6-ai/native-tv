@@ -23,6 +23,7 @@ struct Bus {
     int nudges = 0;
     int restores = 0;
     bool samAccepts = false;
+    unsigned settleMs = 0;
     std::string mounted = "qml";
     service::ScreensaverState state;
     Json staged = Json::parse("{\"ok\":true,\"mounted\":true}");
@@ -50,6 +51,7 @@ struct Bus {
         d.sleepMs = [](unsigned) {};
         d.writeLaunchedMarker = [this](bool on) { markerPresent = on; };
         d.launchedMarkerExists = [this]() { return markerPresent; };
+        d.launchSettleMs = settleMs;
         return d;
     }
     size_t count(const std::string &uri) const {
@@ -323,6 +325,21 @@ int main() {
             bus.say(kRunning, "{\"returnValue\":true,\"running\":[]}");
             check(!control.launchedShowing() && !bus.markerPresent, "cleared");
             check(control.trigger()["ok"].boolean() && bus.count(kLaunch) == 2, "the next press starts another");
+        }
+        {   // Just after a launch sam may not list the saver yet: it is still tracked.
+            Bus bus;
+            bus.settleMs = 60000;
+            appBehindNetflix(bus);
+            bus.say(kTurnOn, "{\"returnValue\":true}");
+            bus.say(kAcb, "{\"returnValue\":true,\"acbs\":[]}");
+            bus.say(kLaunch, "{\"returnValue\":true}");
+            bus.say(kRunning, "{\"returnValue\":true,\"running\":[]}");
+            bus.say(kClose, "{\"returnValue\":true}");
+            ScreensaverControl control(bus.deps());
+            check(control.trigger()["ok"].boolean() && control.launchedShowing() && bus.markerPresent,
+                  "not taken as closed right after the launch");
+            check(control.trigger()["ok"].boolean() && bus.count(kLaunch) == 1 && bus.count(kClose) == 1,
+                  "the next press closes it");
         }
         {   // A dropped request, like an immediate refusal, cannot cover playback it
             // cannot see or full-screen playback.

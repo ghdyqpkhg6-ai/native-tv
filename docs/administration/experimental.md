@@ -1,10 +1,10 @@
 ---
-description: "Which Native Tv features are experimental and off by default, and how to turn them on: hiding LG's home screen system apps, custom screen savers on webOS 12 and later, and Native Tv Home."
+description: "Which Native Tv features are experimental and off by default, and how to turn them on: hiding LG's home screen system apps, custom screen savers on webOS 12 and later, USB power, and Native Tv Home."
 ---
 
 # Experimental features
 
-Four features are experimental and off by default. Three are turned on under **Server** → **Advanced** → **Experimental features**, and Native Tv Home on its own **Home** tab.
+Five features are experimental and off by default. Four are turned on under **Server** → **Advanced** → **Experimental features**, and Native Tv Home on its own **Home** tab.
 
 ## Hiding home screen system apps
 
@@ -21,6 +21,14 @@ On webOS 10 and 11 they were experimental too, until TVs had run them. Switching
 Switches off parts of LG's Home screen, chosen on the **Apps** tab under **LG launcher layout**, which also has the switch, with its warning. On webOS 9 it works without turning anything on.
 
 webOS 10's home app keeps its layout on the TV's read-only system and looks nowhere else for it, so Native Tv lays its own over LG's with an overlay mount and restarts the home app to read it. The mount does not survive a restart of the TV, so it is put back when Native Tv starts, and LG's Home screen can show for a moment before that. It has been tried through Native Tv on a C2 with webOS 10.3.1, and on a few other webOS 10 TVs outside it. **Put back LG's Home screen**, or switching it off, takes the overlay away and brings LG's Home screen back. It does not restart the app manager, so the problem below does not apply to it.
+
+## USB power
+
+Switches off the power of the TV's USB sockets, always or while the TV is off, for a light or a charger plugged into one. Once it is turned on, **Advanced → Power & standby → USB power** has the choices ([how it works](../dashboard/advanced.md#usb-power)). Switched off, every socket it turned off has power again at once.
+
+It has not been tried on a TV with Native Tv. Glasshouse found the sockets' switches, and the switch is offered only on the boards it read them on: an LG C2 (any TV with the same map of the ports and the same switches), and the C1 models OLED65C17LB and OLED65C1PUB. LG has no setting for this, so Native Tv writes to the GPIO of each socket's power itself, where a wrong number would switch another part of the TV. It therefore checks the TV against what was read on those boards, and refuses when anything differs: LG's map of the USB ports (the C2) or the model and board (the C1s), the numbers LG's own library gives for the three switches, and that each is an output.
+
+On the C2 only one socket was switched off and on, with a phone in it; the other two are known by LG's names. On the C1s each was; on the OLED65C1PUB the ports a slow device such as a keyboard would use in USB 2 and 3 were not looked at, and are taken to be those of the other C1.
 
 ## Native Tv Home
 

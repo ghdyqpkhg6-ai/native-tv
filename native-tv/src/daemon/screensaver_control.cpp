@@ -1,6 +1,7 @@
 #include "daemon/screensaver_control.hpp"
 #include "domain/names.hpp"
 #include "domain/say.hpp"
+#include <chrono>
 #include <algorithm>
 #include <cctype>
 
@@ -59,6 +60,11 @@ std::string errorOr(const Json &reply, const std::string &fallback) {
     return reply["errorText"].isString() && !reply["errorText"].string().empty()
         ? reply["errorText"].string() : fallback;
 }
+
+long long steadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 } // namespace
 
 ScreensaverControl::ScreensaverControl(ScreensaverControlDeps deps)
@@ -83,11 +89,18 @@ bool ScreensaverControl::running(bool &known) {
     return false;
 }
 
-bool ScreensaverControl::launchedShowing() {
-    if (!launched_) return false;
+// The saver this launched has closed: sam answers that it is not running, and has had
+// time to list it. No answer is not closed.
+bool ScreensaverControl::launchedGone() {
     bool known = false;
     const bool showing = running(known);
-    if (known && !showing) setLaunched(false);
+    return known && !showing &&
+           (launchedAt_ == 0 || steadyMs() - launchedAt_ >= deps_.launchSettleMs);
+}
+
+bool ScreensaverControl::launchedShowing() {
+    if (!launched_) return false;
+    if (launchedGone()) setLaunched(false);
     return launched_;
 }
 
@@ -299,7 +312,10 @@ bool ScreensaverControl::launchApp(std::string &error) {
     Json reply;
     const bool ok = deps_.luna("com.webos.applicationManager/launch", launch, reply) &&
                     reply["returnValue"].boolean();
-    if (ok) setLaunched(true);
+    if (ok) {
+        launchedAt_ = steadyMs();
+        setLaunched(true);
+    }
     return ok;
 }
 
@@ -357,10 +373,8 @@ Json ScreensaverControl::trigger() {
                                    "could not reach the remote input device"));
         }
         if (launched_) {
-            bool known = false;
-            const bool showing = running(known);
-            // Closed already: start one. No answer is not closed.
-            if (known && !showing) {
+            // Closed already: start one.
+            if (launchedGone()) {
                 setLaunched(false);
                 continue;
             }

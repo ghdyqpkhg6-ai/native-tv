@@ -41,6 +41,9 @@ int main() {
         ]})"));
     assert(devices.isArray() && devices.size() == 3);
     assert(devices[0]["id"].string() == "hdmi1" && devices[0]["unused"].boolean());
+    // The port as a whole number: the TV app shows its text, which for a double is "1.0".
+    assert(devices[0]["port"].string() == "1" && devices[1]["port"].string() == "2");
+    assert(devices.dump().find("\"port\":1,") != std::string::npos);
     assert(devices[1]["id"].string() == "hdmi2:av-receiver");
     assert(devices[1]["address"].string() == "1.0.0.0");
     assert(devices[2]["id"].string() == "hdmi2:game-console");
@@ -49,6 +52,18 @@ int main() {
     // The id LG's input picker selects a device with, kept where the TV reports one.
     assert(devices[1]["uniqueId"].isNumber() && devices[1]["uniqueId"].number() == 5);
     assert(!devices[2].has("uniqueId") && !devices[0].has("uniqueId"));
+
+    // One device listed twice at an address, as a tuner and an audio system, is one tile
+    // with the audio system's id; the same name at another address stays its own.
+    const Json twins = service::homeCatalogueDevices(Json::parse(
+        R"({"devices":[{"id":"HDMI_1","connected":true,"subList":[
+            {"id":"SIMPLINK","osdName":"STR-AN1000","depth":1,"physicalAddress":4096,"uniqueId":3},
+            {"id":"SIMPLINK","osdName":"STR-AN1000 ","depth":1,"physicalAddress":4096,"uniqueId":5},
+            {"id":"SIMPLINK","osdName":"Player","depth":2,"physicalAddress":4352,"uniqueId":4},
+            {"id":"SIMPLINK","osdName":"Player","depth":2,"physicalAddress":4608,"uniqueId":8}
+          ]}]})"));
+    assert(twins.size() == 3 && twins[0]["uniqueId"].number() == 5);
+    assert(twins[1]["uniqueId"].number() == 4 && twins[2]["uniqueId"].number() == 8);
 
     const Json rawDocument = Json::parse(
         R"({"channels":["channel-1","channel-2"],
@@ -85,6 +100,26 @@ int main() {
         document, apps, devices, Json::parse("null"), false, totals, false);
     assert(withoutChannels["channels"].size() == 0);
     assert(!withoutChannels["sources"]["channels"].valid());
+
+    // The tuner is one more input after the HDMI ports while the TV has channels, opened as
+    // com.webos.app.livetv; the daemon's cached list it is added to stays as it was.
+    assert(catalogue["devices"].size() == 4);
+    const Json liveTv = catalogue["devices"][3];
+    assert(liveTv["id"].string() == "livetv" && liveTv["name"].string() == "Live TV" &&
+           liveTv["input"].string() == "livetv" && !liveTv.has("port") &&
+           !liveTv["unused"].boolean());
+    assert(catalogue["order"]["dev"].size() == 4 &&
+           catalogue["order"]["dev"][3].string() == "livetv");
+    assert(devices.size() == 3);
+    assert(withoutChannels["devices"].size() == 3 && withoutChannels["order"]["dev"].size() == 3);
+    assert(service::homeDevicesWithLiveTv(devices, Json::array()).size() == 3);
+    assert(!service::homeDevicesWithLiveTv(Json::parse("null"), channels).valid());
+    // The owner's order places it like any other input.
+    const Json liveFirst = service::homeCatalogue(
+        service::normalizeHomeDocument(Json::parse(R"({"order":{"dev":["livetv","hdmi1"]}})")),
+        apps, devices, channels, true, totals, false);
+    assert(liveFirst["order"]["dev"][0].string() == "livetv" &&
+           liveFirst["order"]["dev"][1].string() == "hdmi1");
 
     return 0;
 }

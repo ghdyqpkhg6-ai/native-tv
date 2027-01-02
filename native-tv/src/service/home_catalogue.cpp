@@ -313,7 +313,7 @@ Json homeCatalogueDevices(const Json &deviceReply) {
             entry.set("id", Json::text(input));
             entry.set("name", Json::text("HDMI " + std::to_string(port)));
             entry.set("input", Json::text(input));
-            entry.set("port", Json::numeric(port));
+            entry.set("port", Json::integer(port));
             entry.set("via", Json::parse("null"));
             entry.set("address", Json::parse("null"));
             entry.set("unused", Json::flag(true));
@@ -325,8 +325,21 @@ Json homeCatalogueDevices(const Json &deviceReply) {
         const Json subList = device["subList"];
         for (const Json &sub : subList.items())
             if (sub["id"].string() == "SIMPLINK" && sub["osdName"].isString() &&
-                !trimWhitespace(sub["osdName"].string()).empty())
-                subs.push_back(sub);
+                !trimWhitespace(sub["osdName"].string()).empty()) {
+                // A receiver can be listed twice at one address, as a tuner and an audio
+                // system (an STR-AN1000 on a C1). One tile, and the audio system's id (5)
+                // to wake it.
+                const double address = sub["physicalAddress"].number(0);
+                const auto twin = std::find_if(subs.begin(), subs.end(), [&](const Json &seen) {
+                    return address > 0 && address < 0xffff &&
+                           seen["physicalAddress"].number(0) == address &&
+                           seen["depth"].number(0) == sub["depth"].number(0) &&
+                           collapseWhitespace(trimWhitespace(seen["osdName"].string())) ==
+                               collapseWhitespace(trimWhitespace(sub["osdName"].string()));
+                });
+                if (twin == subs.end()) subs.push_back(sub);
+                else if (sub["uniqueId"].number(0) == 5) *twin = sub;
+            }
         if (subs.empty()) {
             Json entry = Json::object();
             entry.set("id", Json::text(input));
@@ -334,7 +347,7 @@ Json homeCatalogueDevices(const Json &deviceReply) {
                                              ? jsString(device["label"])
                                              : "HDMI " + std::to_string(port)));
             entry.set("input", Json::text(input));
-            entry.set("port", Json::numeric(port));
+            entry.set("port", Json::integer(port));
             entry.set("via", Json::parse("null"));
             entry.set("address", Json::parse("null"));
             result.add(entry);
@@ -350,7 +363,7 @@ Json homeCatalogueDevices(const Json &deviceReply) {
             entry.set("id", Json::text(input + ":" + slug(name)));
             entry.set("name", Json::text(name));
             entry.set("input", Json::text(input));
-            entry.set("port", Json::numeric(port));
+            entry.set("port", Json::integer(port));
             entry.set("via", sub["depth"].number() > 1 && !top.empty() && top != name
                                  ? Json::text(top)
                                  : Json::parse("null"));
@@ -363,9 +376,27 @@ Json homeCatalogueDevices(const Json &deviceReply) {
     return result;
 }
 
-Json homeCatalogue(const Json &document, const Json &apps, const Json &devices,
+Json homeDevicesWithLiveTv(const Json &devices, const Json &channels) {
+    if (!devices.isArray() || !channels.isArray() || channels.size() == 0) return devices;
+    // A new list: a copy of a Json shares the one value, and `devices` is the daemon's cache.
+    Json result = Json::array();
+    for (const Json &device : devices.items()) result.add(device);
+    Json entry = Json::object();
+    entry.set("id", Json::text("livetv"));
+    entry.set("name", Json::text("Live TV"));
+    entry.set("input", Json::text("livetv"));
+    entry.set("via", Json::parse("null"));
+    entry.set("address", Json::parse("null"));
+    result.add(entry);
+    return result;
+}
+
+Json homeCatalogue(const Json &document, const Json &apps, const Json &hdmiDevices,
                    const Json &channels, bool channelsRequested,
                    const Json &historyTotals, bool historyEnabled) {
+    // Channels are read only while the Live row is on (channelsRequested); the tuner's card
+    // comes with them.
+    const Json devices = homeDevicesWithLiveTv(hdmiDevices, channels);
     std::vector<Json> appItems = apps.items();
     if (historyEnabled) {
         std::stable_sort(appItems.begin(), appItems.end(), [&historyTotals](const Json &left,

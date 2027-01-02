@@ -115,6 +115,10 @@ class HomeOrchestrator {
     void onPowerState(const std::string &raw);
     // power/screenOn changed.
     void onScreen(bool active);
+    // Something was opened from Home: what comes to the front next is the owner's
+    // pick, not bootd's last input, so a wake waiting to open Home over it stops
+    // (upstream Glasshouse #1832).
+    void cancelWake();
     void stop();
 
     // Home was switched on or off by its owner: the crash watch starts over.

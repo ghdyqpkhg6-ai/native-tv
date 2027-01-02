@@ -145,7 +145,7 @@ let lastHdmiKey = null;
 // The outputs with a button of their own, by every id the TV gives them.
 const SOUND_BUTTON = {
   tv_speaker: 'tv_speaker', internal: 'tv_speaker', external_arc: 'external_arc',
-  optical: 'optical', external_optical: 'optical', headphone: 'headphone', bt_soundbar: 'bt_soundbar'
+  optical: 'optical', external_optical: 'optical', headphone: 'headphone', bt_soundbar: 'bt_soundbar', ext_speaker_bt: 'bt_soundbar'
 };
 
 let moreOutputs = [];
@@ -457,6 +457,9 @@ async function tick() {
     if (q('luxblock')) q('luxblock').hidden = !lux;
     if (lux && q('lux')) q('lux').textContent = Math.round(lux.lux);
 
+    if (q('refreshblock')) q('refreshblock').hidden = !d.screenRefreshHz;
+    if (d.screenRefreshHz && q('refresh-hz')) q('refresh-hz').textContent = d.screenRefreshHz;
+
     const st_ = d.appStorage;
     q('appstore-cell').hidden = !st_;
     if (st_) {
@@ -587,7 +590,11 @@ async function tick() {
     if (!isOledSet && activeTab === 'oledcare') showTab('control');
 
     const ssOnInput = /^hdmi[1-4]$/.test(d.app || '') || d.app === 'livetv';
-    refuseScreensaver(q('btn_ss'), ssOnInput ? SS_ONLY_IN_APPS : '');
+    // In standby, with the screen off or while the panel is compensating, the TV
+    // refuses with "Invalid State change Request".
+    const ssStartRefused = isComp || isStandby || isScreenOff ? SS_SCREEN_OFF
+      : ssOnInput ? SS_ONLY_IN_APPS : '';
+    refuseScreensaver(q('btn_ss'), ssStartRefused);
     /* Same control on the Screensaver tab, where it says which way it will go:
        there is one command and the TV decides, so the label follows the TV. */
     if (q('ss-toggle')) {
@@ -601,9 +608,10 @@ async function tick() {
       refuseScreensaver(q('ss-toggle'),
         !ssWritable ? t('common.controlsOff', 'Controls are disabled in config.json.')
         : ssSwitching ? SS_SWITCHING
-        : (ssOnInput && !ssOn) ? SS_ONLY_IN_APPS : '');
+        : !ssOn ? ssStartRefused : '');
     }
 
+    picProfilesFollow(d);
     if (d.picture) {
       const pmLeased = getLease('pictureMode', d.picture.mode_raw);
       const curPm = pmLeased !== undefined ? pmLeased : d.picture.mode_raw;

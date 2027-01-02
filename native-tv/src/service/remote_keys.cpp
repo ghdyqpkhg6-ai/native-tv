@@ -27,6 +27,11 @@ const char *kFilterFilename = "remotekeys-filter.js";
 const char *kLiveTv = "com.webos.app.livetv";
 const char *kInputSwitcher = "com.webos.app.quickinputpicker";
 const char *kMediaPrefix = "media:";
+// LG's key names, xkb codes and Qt keys: "<IR_KEY_GUIDE> = 370; // Qt::Key_webOS_TVGuide=0x01200039".
+const char *kKeyTable = "/usr/share/X11/xkb/keycodes/lg";
+// The highest code networkinput/test/sendKeyCode takes: 1037 (Netflix) is "invalid key" (a B8,
+// webOS 4.4.3, from Glasshouse).
+const unsigned kMaximumSentCode = 511;
 const size_t kMaximumFilterBytes = 1024 * 1024;
 const size_t kMaximumFilterSetBytes = 8 * 1024 * 1024;
 
@@ -293,12 +298,52 @@ bool nativeKeyOffered(const KeyDefinition &key,
         !(original["isActive"].isBoolean() && !original["isActive"].boolean());
 }
 
-Json readMap(const std::string &dataRoot) {
-    std::string contents;
-    if (!readRegularFile(dataFile(dataRoot, "remotekeys.json"), contents, 64 * 1024))
-        return Json::object();
-    const Json document = Json::parse(contents);
-    return document["keys"].isObject() ? document["keys"] : Json::object();
+std::string readKeyTable(const std::string &systemRoot) {
+    std::string table;
+    (void)readRegularFile(rootedPath(systemRoot, kKeyTable), table, kMaximumFilterBytes);
+    return table;
+}
+
+// The Linux code a key's press is sent back to LG with: the table's code less the 8 xkb adds. 0 where
+// the table has no such key or the network input service would refuse the code.
+unsigned sentBackCode(const std::string &table, const std::string &name) {
+    std::string symbol;
+    for (const KeyDefinition &key : kKeys)
+        if (name == key.key) symbol = key.symbol;
+    symbol.erase(0, symbol.find('.') + 1);
+    if (symbol.empty()) return 0;
+    const std::string marker = "Qt::" + symbol;
+    for (size_t at = table.find(marker); at != std::string::npos; at = table.find(marker, at + 1)) {
+        const size_t after = at + marker.size();
+        if (after < table.size() && table[after] != '=' &&
+            !std::isspace(static_cast<unsigned char>(table[after])))
+            continue;
+        const size_t line = table.rfind('\n', at) + 1;
+        const size_t equals = table.find('=', line);
+        if (table[line] != '<' || equals > at) continue;
+        const unsigned long code = std::strtoul(table.c_str() + equals + 1, nullptr, 10);
+        if (code > 8 && code - 8 <= kMaximumSentCode) return static_cast<unsigned>(code - 8);
+    }
+    return 0;
+}
+
+bool canHold(const std::string &keyTable, const Json &keys, const std::string &key) {
+    if (keys[key].isString()) return !remoteKeyPressOnly(keys[key].string());
+    return key != "voice" && sentBackCode(keyTable, key) != 0;
+}
+
+// An MR21N sends List for its List / Guide button pressed and Guide for it held, the other way round
+// from an MR22N (Glasshouse #2550, a C1 on webOS 6.5.3). The pairing file names the remote.
+bool pairedRemoteSwapsGuide(const std::string &systemRoot) {
+    std::string pairing;
+    if (!readRegularFile(rootedPath(systemRoot, "/mnt/lg/cmn_data/mrcu/mrcu1.info"), pairing, 64 * 1024))
+        (void)readRegularFile(rootedPath(systemRoot, "/mnt/lg/cmn_data/btsvc/mrcu1.info"), pairing, 64 * 1024);
+    return pairing.find("LGE MR21N") != std::string::npos;
+}
+
+Json readMap(const std::string &dataRoot, const std::string &field = "keys") {
+    const Json document = readObjectFile(dataFile(dataRoot, "remotekeys.json"), 64 * 1024);
+    return document[field].isObject() ? document[field] : Json::object();
 }
 
 std::string country(const std::string &dataRoot) {
@@ -353,6 +398,7 @@ std::vector<Choice> mediaChoices() {
         {"ok", "srv.remoteKeys.ok", "OK"},
         {"play", "srv.remoteKeys.play", "Play"},
         {"pause", "srv.remoteKeys.pause", "Pause"},
+        {"playPause", "srv.remoteKeys.playPause", "Play / Pause"},
         {"stop", "srv.remoteKeys.stop", "Stop"},
         {"rewind", "srv.remoteKeys.rewind", "Rewind"},
         {"fastForward", "srv.remoteKeys.fastForward", "Fast forward"},
@@ -425,6 +471,7 @@ void appendChoices(Json &output, const std::vector<Choice> &choices,
         entry.set("id", Json::text(choice.id));
         entry.set("title", Json::text(choice.title));
         entry.set("kind", Json::text(choice.kind));
+        if (remoteKeyPressOnly(choice.id)) entry.set("pressOnly", Json::flag(true));
         output.add(entry);
         titles[choice.id] = choice.title;
     }
@@ -606,6 +653,47 @@ bool installRemoteKeysFilterAsset(const std::string &assetPath,
     return true;
 }
 
+bool remoteKeyPressOnly(const std::string &id) {
+    return id == "action:homeAssistant" || id == "media:volumeUp" || id == "media:volumeDown";
+}
+
+bool remoteKeyCanHold(const std::string &systemRoot, const Json &keys,
+                      const std::string &key) {
+    return canHold(readKeyTable(systemRoot), keys, key);
+}
+
+Json withRemoteKeyHolds(const Json &document, const Json &holds,
+                        const std::string &systemRoot) {
+    Json result = withoutKey(withoutKey(withoutKey(document, "holds"), "holdCodes"), "swapped");
+    if (holds.keys().empty()) return result;
+    const std::string keyTable = readKeyTable(systemRoot);
+    Json codes = Json::object();
+    for (const std::string &key : holds.keys())
+        if (const unsigned code = sentBackCode(keyTable, key))
+            codes.set(key, Json::integer(code));
+    result.set("holds", holds);
+    result.set("holdCodes", codes);
+    if (holds.has("guide") && pairedRemoteSwapsGuide(systemRoot)) {
+        Json swapped = Json::array();
+        swapped.add(Json::text("guide"));
+        result.set("swapped", swapped);
+    }
+    return result;
+}
+
+Json remoteKeysFilterValue(const Json &document) {
+    Json value = Json::object();
+    value.set("keys", document["keys"].isObject() ? document["keys"] : Json::object());
+    for (const char *field : {"holds", "holdCodes", "swapped"})
+        if (document[field].valid()) value.set(field, document[field]);
+    if (!document["home"].string().empty()) value.set("home", document["home"]);
+    if (!document["starting"].string().empty()) {
+        value.set("starting", document["starting"]);
+        if (document["splash"].boolean()) value.set("splash", Json::flag(true));
+    }
+    return value;
+}
+
 Json remoteKeysReadResponse(const RemoteKeysReadState &state) {
     std::string source;
     if (!readFilterSource(state.systemRoot, source) || !supportedChain(state.filterChain))
@@ -640,6 +728,8 @@ Json remoteKeysReadResponse(const RemoteKeysReadState &state) {
     appendChoices(choices, apps, titles);
 
     const Json map = readMap(state.dataRoot);
+    const Json holds = readMap(state.dataRoot, "holds");
+    const std::string keyTable = readKeyTable(state.systemRoot);
     const std::string region = country(state.dataRoot);
     Json keyRows = Json::array();
     for (const KeyDefinition *definition : keys) {
@@ -658,6 +748,17 @@ Json remoteKeysReadResponse(const RemoteKeysReadState &state) {
             row.set("homeAssistant", Json::flag(true));
         if (std::string(definition->key) == "voice")
             row.set("replacesVoice", Json::flag(true));
+        // What holding it does: an empty id for nothing of its own.
+        if (canHold(keyTable, map, definition->key)) {
+            const std::string held = holds[definition->key].string();
+            const auto heldTitle = titles.find(held);
+            Json hold = Json::object();
+            hold.set("id", Json::text(held));
+            hold.set("opens", Json::text(heldTitle == titles.end() ? held : heldTitle->second));
+            row.set("hold", hold);
+        } else if (!configured) {
+            row.set("holdNeedsPress", Json::flag(true));
+        }
         keyRows.add(row);
     }
 

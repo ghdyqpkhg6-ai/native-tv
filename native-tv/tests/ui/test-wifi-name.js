@@ -39,7 +39,7 @@ var ctx = {
   Date: { now: function () { return (clock += 10000); } },
   showErr: function (message) { failure = message; },
   // Defined by other scripts of the page.
-  errTimer: null, advLgsDevices: false,
+  errTimer: null, advLgsDevices: false, advLgsTimers: false,
   getLease: function () {}, advPill: function () {}, arOffRow: function () {}, powerTimerRows: function () {}, renderHdmiDiag: function () {}
 };
 vm.createContext(ctx);

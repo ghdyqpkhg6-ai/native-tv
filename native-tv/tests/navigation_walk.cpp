@@ -492,6 +492,7 @@ struct Walk {
 
     std::string signature(bool withoutIdle = false) {
         Json value = app().snapshot();
+        value.set("silent", Json::flag(false)); // the heartbeat's, which no key changes
         // The hero's slideshow moves on with time whatever is pressed, and a dimmed screen is dimmed
         // by time too: neither is a key's doing.
         value.set("heroTitle", Json::text(""));
@@ -508,7 +509,13 @@ struct Walk {
     static bool known(const std::string &name) {
         static const std::set<std::string> exact = {
             "home", "quick", "quick:recents", "profiles", "details", "rename", "search", "pin",
+<<<<<<< HEAD
             "live", "catalog", "qr", "dashboard", "tvtheme", "youtube-account"};
+||||||| 2d47fb8
+            "live", "catalog", "qr", "dashboard"};
+=======
+            "live", "catalog", "qr", "dashboard", "tvtheme"};
+>>>>>>> v0.129.0
         if (exact.count(name))
             return true;
         for (const char *prefix : {"dashboard:", "quick:", "setup:"})
@@ -541,8 +548,8 @@ struct Walk {
             static const std::set<std::string> tabs = {"home", "live", "apps", "inputs"};
             expect(tabs.count(snap["tab"].string()) != 0, "home.tab", "unknown tab " + snap["tab"].string());
             expect(snap["row"].number() < std::max(1.0, rows), "home.row", "row beyond the rows");
-            expect(!snap["arranging"].boolean() || snap["tab"].string() == "apps", "home.arranging",
-                   "rows lifted away from the Apps tab");
+            expect(!snap["arranging"].boolean() || !snap["rowGroup"].string().empty(), "home.arranging",
+                   "a row lifted that is not a kind of apps");
             expect(!snap["editing"].boolean() || !snap["navigation"].boolean(), "home.editing",
                    "editing apps while the focus is on the bar");
             expect(!snap["appMenu"].boolean() ||
@@ -692,7 +699,8 @@ struct Walk {
             expect(stalled < 3, "swallowed", "Back changed nothing three times in a row at " + now);
             previous = now;
         }
-        // At the top bar a tap of Back does nothing.
+        // At the top bar a tap of Back does nothing, once a tab change on its way has finished.
+        settle(700);
         Json bar = app().snapshot();
         if (bar["rows"].number() > 0 && bar["focusCard"].string().empty())
             return; // a focus that is on no card is reported as home.focus; the page mends it
@@ -768,7 +776,8 @@ struct Walk {
         }
         if (before == "home" && isOverlay(after) && action.compare(0, 10, "click:card") != 0) {
             const bool onNoCard = focusBefore.size() >= 7 && focusBefore.compare(focusBefore.size() - 7, 7, ", card ") == 0;
-            anchor = {calm && !onNoCard, after, focusBefore};
+            // A save still out can be answered while the overlay is up, and move the card it focused.
+            anchor = {calm && !onNoCard && !app().snapshot()["busy"].boolean(), after, focusBefore};
             return;
         }
         if (!anchor.valid)
@@ -863,11 +872,24 @@ struct Walk {
             press(Key::Ok);
         }
         {
+<<<<<<< HEAD
             // The drawer's own "Recent apps" row (OK, Right or a click on it) is the other way in.
+||||||| 2d47fb8
+            // The drawer's own "Recent apps" row (OK or a click on it) is the other way in.
+=======
+            // The drawer's own "Recent apps" row (OK or a click on it) is the other way in. The OK can
+            // be one of several keys in a step, so only the keys that close the drawer are ruled out.
+>>>>>>> v0.129.0
             const std::string &action = trail.back();
             Json drawer = app().snapshot();
             if (before == "quick" && drawer["closing"].boolean() && drawer["focus"].string() == "Recent apps" &&
+<<<<<<< HEAD
                 (action == "OK" || action == "Right" || action.compare(0, 5, "click") == 0))
+||||||| 2d47fb8
+                (action == "OK" || action.compare(0, 5, "click") == 0))
+=======
+                action != "Back" && action != "Left")
+>>>>>>> v0.129.0
                 sawRecentsRow = true;
             else if (before != "quick")
                 sawRecentsRow = false;
@@ -940,6 +962,8 @@ int main() {
     // NAVWALK_SEEDS and NAVWALK_STEPS widen a run (a longer search than CI makes).
     const unsigned seeds = std::getenv("NAVWALK_SEEDS") ? static_cast<unsigned>(std::atoi(std::getenv("NAVWALK_SEEDS"))) : 300;
     const int steps = std::getenv("NAVWALK_STEPS") ? std::atoi(std::getenv("NAVWALK_STEPS")) : 80;
+    const char *chosen = std::getenv("NAVWALK_THEME");
+    const std::string theme = chosen ? chosen : "n-google-tv";
     std::map<std::string, unsigned> failures;
     std::map<std::string, std::string> firstFailure;
     unsigned failedSeeds = 0;
@@ -949,7 +973,15 @@ int main() {
     for (const std::string &theme : themes)
     for (unsigned seed = only ? static_cast<unsigned>(std::atoi(only)) : 0;
          seed < (only ? static_cast<unsigned>(std::atoi(only)) + 1 : seeds); ++seed) {
+<<<<<<< HEAD
         kit::useTheme(theme);
+||||||| 2d47fb8
+=======
+        if (!kit::useTheme(theme)) { // each walk starts in it: the theme picker is on the way
+            std::printf("no theme %s\n", theme.c_str());
+            return 1;
+        }
+>>>>>>> v0.129.0
         Walk walk(seed);
         walk.verbose = only != nullptr;
         try {

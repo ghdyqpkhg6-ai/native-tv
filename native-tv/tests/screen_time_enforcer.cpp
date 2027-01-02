@@ -1060,7 +1060,9 @@ int main() {
         check(access((root + "/screentime.json").c_str(), F_OK) != 0,
               "changing limits clears the persisted switched-off marker");
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        check(waitForOccurrences(details, "com.webos.notification\\/createToast", 3,
+                                 std::chrono::seconds(3)),
+              "the raised limit should warn that a minute is left");
         const std::string callsBeforeDeniedPolicy = readFile(details);
         check(loop.post([&]() {
                   enforcer->stop();

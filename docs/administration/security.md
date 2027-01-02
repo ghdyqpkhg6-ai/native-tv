@@ -10,7 +10,10 @@ This server has **no authentication by default**, and binds dual-stack to
 your network. Anyone who can reach the port can use every enabled control. On a home LAN that is usually the point; understand
 it before exposing it more widely.
 
-- **Set a token.** Put `"token": "something-long"` in `config.json` and every
+- **Set a password**, in the [Server tab](../dashboard/server.md#native-tv).
+  Phones and computers then sign in to open the dashboard. See
+  [The dashboard's password](#the-dashboards-password).
+- **Set a token**, for scripts and other programs, or in place of a password. Put `"token": "something-long"` in `config.json` and every
   `/api/` request must carry `?k=something-long` or an
   `Authorization: Bearer something-long` header. Open the dashboard once with
   the token in the URL; the browser remembers it and the page takes it out of
@@ -37,7 +40,8 @@ it before exposing it more widely.
   knowledge, so it stops accidents and casual use and nobody who is trying;
   choose your own in the Server tab. A forgotten PIN is removed by deleting
   `/var/lib/tvweb/admin-pin.json` over ssh and restarting the server (`/var/lib/tvweb/tvwebctl restart`). The first PIN can be set from the
-  TV, or by a client that has the token, so with neither a machine on the
+  TV (in setup, or later under **Settings → Settings → Admin PIN** in the TV
+  app), or by a client that has the token, so with neither a machine on the
   network cannot set it first and lock the owner out.
 - **A browser without the token signs in with the PIN.** Where a token is set
   and a browser has none (or a stale one), the dashboard shows an **Enter
@@ -47,7 +51,9 @@ it before exposing it more widely.
   the network could type it, which would turn the token into nothing. The link
   or QR code on the TV keeps working either way. The default still unlocks the
   risky actions for a browser that has the token and for the TV itself, since
-  that hands over nothing they could not already reach.
+  that hands over nothing they could not already reach. While the dashboard has a
+  [password](#the-dashboards-password) this way in is closed: four digits would
+  otherwise stand in for it, or get a signed-in browser the token.
 - **The Tools tab shows the TV's logs** - its system log, Native Tv's own and,
   if asked, the kernel's - to whoever can reach the dashboard, as `/api/logs`.
   They name the apps in use, the network and the broker the TV talks to. A
@@ -159,12 +165,70 @@ it before exposing it more widely.
 
 ---
 
----
+## The dashboard's password
+
+Off until one is set in the Server tab; until then nothing changes. The design
+comes from Glasshouse. It has been tried against the daemon on a computer, not
+on a TV.
+
+While it is on, a request from the network gets the dashboard's page, its
+scripts and pictures (the same on every TV), and the sign-in. Every other path
+is refused with `401` before the server looks at it, whatever the method.
+
+| Who asks | With a password set |
+| :------- | :------------------ |
+| A browser on the network | signs in once, then stays signed in for 90 days |
+| A client with the `token` from `config.json`, where one is set | works as before, without the password |
+| A script or Prometheus without a token | refused: `/api/prometheus/metrics` is a route like the others, so set a `token` for it |
+| The TV itself: the TV app, Native Tv Home, the Homebrew Channel app, the screen savers | never asked, and neither is any other app on the TV |
+| Home Assistant and anything else on MQTT | never asked |
+| The app icons Home Assistant loads (`iconServer`) and the phone page of the setup wizard | never asked: they are servers of their own, the first showing icons only and the second opened by a one-time code |
+
+- **What is kept.** A salted PBKDF2-SHA256 hash of the password, 100,000
+  rounds, and the SHA-256 of each signed-in browser's key, in
+  `/var/lib/tvweb/dashboard-password.json` (mode 0600). The password is never
+  logged and is not in a backup.
+- **Signed in.** Each browser holds a random key of its own in a cookie that
+  the page's scripts cannot read and that other sites' pages cannot send
+  (`HttpOnly`, `SameSite=Strict`). At most 50 browsers are signed in; one more
+  signs the oldest out. The dashboard inside another site's frame, such as a
+  Home Assistant Webpage card, is not sent the cookie: open that one with a
+  `token` in its address.
+- **Changing or removing it** needs the current password, and the admin PIN
+  where one is set. A change signs every other browser out.
+- **Wrong passwords.** Five a minute from one address and 30 a minute in all.
+  Someone on the network can therefore keep others from signing in; browsers
+  already signed in are not affected.
+- **Forgotten.** In the TV app, **Settings → Settings → Dashboard password**
+  turns it off after a second OK, and asks for the admin PIN where one is set.
+  Over SSH, delete the file and restart the server:
+
+    ```bash
+    rm /var/lib/tvweb/dashboard-password.json
+    /var/lib/tvweb/tvwebctl restart
+    ```
+
+    With `"allowControl": false` the TV app's row is read-only, and SSH is the
+    way, as it is when the admin PIN is forgotten too.
+- **A damaged file keeps the dashboard shut** to the network, with no password
+  that opens it, until it is removed in one of those two ways.
+- **Anyone who can open the dashboard can set the first password,** and so
+  shut the owner out until it is turned off on the TV. A token prevents
+  that, and so does an admin PIN other than the default 0000.
+- **It is not a token.** Where the server asks for a token in particular (SSH
+  keys, setting the first admin PIN, and installing from a URL or a file while
+  the Apps tab's switch for that is off) a signed-in browser without one is
+  still refused.
+- **It encrypts nothing.** The password and the cookie cross the network as
+  plain HTTP, so someone able to watch the traffic can read both. Use a
+  password that is used nowhere else. It does not close telnet, which gives
+  root to anyone on the network.
 
 ## Narrowing access
 
 | Setting                        | Browser on the network                                                   | App on the TV | MQTT  |
 | :----------------------------- | :----------------------------------------------------------------------- | :------------ | :---- |
+| Dashboard password set         | after signing in, or with the token where one is set                      | works         | works |
 | `"token": "your-secret-token"` | with `?k=your-secret-token` or `Authorization: Bearer your-secret-token` | works         | works |
 | Admin PIN set                  | install, remove, SSH keys, restore, Home Assistant settings, services, the dashboard port, power, the TV app and installing a Native Tv release need `X-Admin-Session`, from the PIN | asks for the PIN | unaffected |
 | `"host": "0.0.0.0"`            | over IPv4 only                                                           | works         | works |

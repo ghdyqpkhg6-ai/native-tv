@@ -118,12 +118,14 @@ class StatsCollector {
     bool media(Json &out);
     void detectDevice();
     void detectHardware(const std::string &sdkVersion);
+    void detectPanel();
     bool alwaysOnSupported();
     Json remoteInfo(const Json &system);
     void refreshInputNames();
     Json refreshInstalledApps();
     Json pictureModes();
     void soundOutputs(const std::string &current, Json &out);
+    Json screenRefreshRate();
     bool probeLightSensor(Json &out);
 
     StatsDeps deps_;
@@ -163,6 +165,10 @@ class StatsCollector {
     std::string lastSoundRoute_;
     bool haveVolumeRefusedRoute_ = false;
     std::string volumeRefusedRoute_;
+    // The panel's refreshes at the last reading, for screenRefreshRate().
+    double refreshCount_ = -1;
+    long long refreshAt_ = 0;
+    Json refreshRate_;
     bool hasLightSensor_ = false;
     int lightSensorFailures_ = 0;
     long long lastLightSensorProbe_ = 0;
@@ -172,6 +178,9 @@ class StatsCollector {
     bool alwaysReadyScreenOn_ = false;
     Json powerTimersSeen_;
     bool deviceDetected_ = false;
+    // The panel service can answer empty just after start, so the cell is asked for again.
+    int panelTries_ = 4;
+    long long panelTriedAt_ = 0;
     Json device_ = Json::object();
     Json hardware_ = Json::object();
 };

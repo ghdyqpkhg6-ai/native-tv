@@ -129,13 +129,15 @@ std::string pictureLabel(const Json &picture) {
     }
     return text;
 }
-std::vector<Tab> homeTabs(const Json &catalogue) {
+std::vector<Tab> homeTabs(const Json &catalogue, bool oneScroll) {
     std::vector<Tab> tabs = {{"home", "Home", Operation::None}};
     // The tab needs channels: the TV's count when it gave one, else the channels added to Home. A count
     // that did not come (null) is not a count of zero channels, nor a promise of any.
     if (catalogue["layout"]["showLive"].boolean() &&
         (catalogue["sources"]["channels"].number(0) > 0 || catalogue["channels"].size() > 0))
         tabs.push_back({"live", "Live", Operation::None});
+    if (oneScroll)
+        return tabs;
     tabs.push_back({"apps", "Apps", Operation::None});
     if (catalogue["layout"]["showInputs"].boolean(true) && catalogue["devices"].size())
         tabs.push_back({"inputs", "Inputs", Operation::None});
@@ -196,9 +198,11 @@ CardRow catalogueRow(const std::string &kind, const Json &catalogue, const Json 
         // colour makes it match: the grey at the top of the other tiles (design/app-icons.json).
         if (id == "lg-home" && style != "colour")
             card.data = fields({{"color", Json::text("#38383B")}});
+        // A device with no port is the tuner (Live TV), which has nothing to say under its name.
         if (kind == "dev")
-            card.subtitle =
-                item["unused"].boolean() ? "Nothing connected" : "HDMI " + item["port"].string();
+            card.subtitle = item["unused"].boolean()        ? "Nothing connected"
+                            : item["port"].string().empty() ? ""
+                                                            : "HDMI " + item["port"].string();
         if (kind == "ch") {
             card.subtitle = item["number"].string();
             Json programme = guide[id][static_cast<size_t>(0)];
@@ -236,6 +240,8 @@ std::vector<CardRow> appRows(const Json &catalogue, const Json &guide, const std
     // A catalogue with no kinds (an older daemon's) shows the apps as one row.
     if (rows.empty())
         rows.push_back(all);
+    for (CardRow &row : rows)
+        row.appsPage = list == "appsTab";
     return rows;
 }
 } // namespace
@@ -265,6 +271,7 @@ std::vector<CardRow> wrapKindRows(const std::vector<CardRow> &rows, size_t colum
             CardRow part;
             part.key = row.key;
             part.group = row.group;
+            part.appsPage = row.appsPage;
             part.title = start ? "" : row.title;
             part.cards.assign(row.cards.begin() + static_cast<std::ptrdiff_t>(start),
                               row.cards.begin() + static_cast<std::ptrdiff_t>(std::min(row.cards.size(), start + columns)));
@@ -288,46 +295,6 @@ void joinKindRows(std::vector<CardRow> &rows, size_t &focused) {
     }
     rows = whole;
     focused = follows;
-}
-std::vector<CardRow> dockRows(std::vector<CardRow> rows, bool search) {
-    constexpr size_t columns = 6;
-    size_t first = 0;
-    while (first < rows.size() && rows[first].key != "app")
-        ++first;
-    if (first == rows.size())
-        return rows;
-    CardRow apps = rows[first];
-    // They stand among the apps, as Settings does on Apple TV, and open what the bar's buttons do.
-    std::vector<Card> tools;
-    if (search) {
-        Card card;
-        card.id = "tool:search";
-        card.kind = "app";
-        card.title = "Search";
-        card.command = navigate("search");
-        tools.push_back(card);
-    }
-    Card settings;
-    settings.id = "tool:settings";
-    settings.kind = "app";
-    settings.title = "Settings";
-    settings.command = navigate("quick");
-    tools.push_back(settings);
-    const size_t at = std::min(apps.cards.size(), columns - tools.size());
-    apps.cards.insert(apps.cards.begin() + static_cast<std::ptrdiff_t>(at), tools.begin(), tools.end());
-    std::vector<CardRow> rowsOfSix;
-    for (size_t start = 0; start < apps.cards.size(); start += columns) {
-        CardRow row;
-        row.key = "app";
-        row.title = start ? "" : apps.title;
-        const size_t end = std::min(apps.cards.size(), start + columns);
-        row.cards.assign(apps.cards.begin() + static_cast<std::ptrdiff_t>(start),
-                         apps.cards.begin() + static_cast<std::ptrdiff_t>(end));
-        rowsOfSix.push_back(row);
-    }
-    rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(first));
-    rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(first), rowsOfSix.begin(), rowsOfSix.end());
-    return rows;
 }
 std::vector<std::string> orderAfterMove(const Json &order, const std::vector<std::string> &shown) {
     std::vector<std::string> result;
@@ -463,6 +430,61 @@ std::vector<CardRow> homeRows(const std::string &tab, const Json &catalogue, con
         built.erase(row); // a key listed twice is shown once
     }
     return result;
+}
+std::vector<CardRow> dockRows(const Json &catalogue, const Json &discover, const Json &guide, bool search) {
+    constexpr size_t columns = 6;
+    std::vector<CardRow> feed = homeRows("home", catalogue, discover, guide), rows;
+    CardRow dock, rest;
+    dock.key = rest.key = "app";
+    dock.title = "Your apps";
+    rest.title = "Also on Home";
+    std::vector<Card> apps;
+    if (!feed.empty() && feed[0].key == "app") {
+        apps = feed[0].cards;
+        feed.erase(feed.begin());
+    }
+    std::vector<CardRow> kinds = homeRows("apps", catalogue, discover, guide);
+    // Search and Settings stand among the apps, as Settings does on Apple TV, and open what the
+    // bar's buttons do.
+    auto tool = [](const char *id, const char *title, const char *route) {
+        Card card;
+        card.id = id;
+        card.kind = "app";
+        card.title = title;
+        card.command = navigate(route);
+        return card;
+    };
+    const size_t places = columns - (search ? 2 : 1);
+    for (size_t i = 0; i < apps.size(); ++i) {
+        bool listed = false;
+        for (const CardRow &kind : kinds)
+            for (const Card &card : kind.cards)
+                listed = listed || card.id == apps[i].id;
+        if (i < places)
+            dock.cards.push_back(apps[i]);
+        else if (!listed)
+            rest.cards.push_back(apps[i]);
+    }
+    if (search)
+        dock.cards.push_back(tool("tool:search", "Search", "search"));
+    dock.cards.push_back(tool("tool:settings", "Settings", "quick"));
+    // With no catalogue yet there is nothing to show, not a dock of tools alone.
+    if (!apps.empty() || !kinds.empty())
+        rows.push_back(dock);
+    if (!rest.cards.empty())
+        rows.push_back(rest);
+    rows.insert(rows.end(), kinds.begin(), kinds.end());
+    if (!feed.empty() && feed[0].key == "trending") {
+        rows.push_back(feed[0]);
+        feed.erase(feed.begin());
+    }
+    if (catalogue["layout"]["showInputs"].boolean(true))
+        for (CardRow &inputs : homeRows("inputs", catalogue, discover, guide)) {
+            inputs.title = "Inputs";
+            rows.push_back(inputs);
+        }
+    rows.insert(rows.end(), feed.begin(), feed.end());
+    return rows;
 }
 } // namespace nativetv
 

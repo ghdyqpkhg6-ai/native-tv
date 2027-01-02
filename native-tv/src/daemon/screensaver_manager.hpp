@@ -4,6 +4,7 @@
 #include "daemon/command_policy.hpp"
 #include "service/screensaver_policy.hpp"
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,6 +25,8 @@ class ScreensaverManager {
                        std::string systemRoot, std::string assetsRoot,
                        Logger *logger = nullptr);
 
+    // Whether Clock with date shows 12-hour time, asked each time it is staged.
+    void setClock12(std::function<bool()> clock12) { clock12_ = std::move(clock12); }
     void reconcileStartup();
     // The policy inputs as the files on the TV give them, for /api/screensaver
     // and the Server tab's flags. Reads only; takes no lock.
@@ -40,6 +43,18 @@ class ScreensaverManager {
                  unsigned short publicPort, const std::string &token);
 
   private:
+    // What Clock with date is staged with.
+    struct ClockStyle {
+        bool twelveHour = false;
+        std::string locale;
+    };
+    ClockStyle clockStyle(const std::string &mode);
+    static bool stageFiles(const std::string &systemRoot, const std::string &assetsRoot,
+                           const std::string &mode, const std::string &level,
+                           unsigned short publicPort, const std::string &token,
+                           const ClockStyle &clock, bool stageManifest, std::string &error);
+
+    std::function<bool()> clock12_;
     ChildProcessRunner &children_;
     LunaClient &luna_;
     std::string systemRoot_;

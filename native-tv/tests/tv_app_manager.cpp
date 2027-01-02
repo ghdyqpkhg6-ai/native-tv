@@ -69,6 +69,19 @@ int main() {
     check(both["ok"].boolean() && both["refreshed"].boolean(),
           "a refreshed splash is reported as refreshed");
 
+    // Opened at power-on: put on a TV that has none, left alone where it is.
+    write(root + "/dashboard-app/install-app.sh",
+          "echo \"$1\" >> " + log + "\n"
+          "case \"$1\" in\n"
+          "  status) [ -f " + root + "/there ] && i=true || i=false\n"
+          "    echo '{\"ok\":true,\"supported\":true,\"installed\":'$i'}';;\n"
+          "  install) : > " + root + "/there; echo 'native startup splash added to the home screen';;\n"
+          "esac\n");
+    unlink(log.c_str());
+    check(manager.installSplashIfMissing(), "a missing splash is installed");
+    check(!manager.installSplashIfMissing(), "one that is there is not installed again");
+    check(read(log) == "status\ninstall\nstatus\n", "installed once");
+
     check(manager.run("status", "../elsewhere")["supported"].boolean() == false,
           "a folder outside the assets root is refused");
     Json missing = manager.run("status", "no-such-app");
@@ -80,7 +93,7 @@ int main() {
           "without the script the app is unsupported");
     check(!manager.refreshInstalled()["refreshed"].boolean(), "and nothing is refreshed");
 
-    for (const char *path : {"/calls", "/splash-app/appinfo.json"}) unlink((root + path).c_str());
+    for (const char *path : {"/calls", "/there", "/splash-app/appinfo.json"}) unlink((root + path).c_str());
     for (const char *path : {"/splash-app", "/dashboard-app", ""}) rmdir((root + path).c_str());
     std::printf("%d failure(s)\n", failures);
     return failures ? 1 : 0;

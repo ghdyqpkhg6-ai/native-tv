@@ -7,6 +7,10 @@
 // Keys: Up and Down in the list move the section and the page follows; Right or OK moves the focus
 // into the page, Left or Back returns it to the list, and Back in the list closes Settings. Left
 // and Right never change the section.
+//
+// A theme with `look::settingsSplit` shows one list at a time, on the right half: the sections, then
+// the rows of the one that was opened, its subsections as headings. The left half is the section's
+// icon and name with what the strip says. Keys and rows are the same.
 #include "domain/say.hpp"
 #include "ui/application.hpp"
 #include "ui/dashboard_screens.hpp"
@@ -61,6 +65,23 @@ Rect stripBox() {
         return {kGroupPaneX, kit::layout::groupBottom - kGroupStripH, kGroupPaneW, kGroupStripH};
     return {kPaneX, kBottom - kStripH, kPaneW, kStripH};
 }
+// The one list of a split page, whichever it is.
+ListStyle splitStyle() {
+    namespace l = kit::layout;
+    return {{l::splitListX - 16, l::splitListTop, l::splitListW + 16 + 40,
+             l::splitListBottom - l::splitListTop},
+            l::splitListX, l::splitListW - kRowReach, false, true};
+}
+ListStyle sectionsStyle(bool split) {
+    return split ? splitStyle() : ListStyle{listViewport(), kListX, kListW - 16, true};
+}
+ListStyle rowsStyle(bool split, bool tabs) {
+    return split ? splitStyle() : ListStyle{rowsViewport(tabs), kPaneX, kPaneW - kRowReach, false};
+}
+// The heading a subsection becomes in a split page.
+std::string pageHeadingId(const std::string &title) {
+    return "page:" + title;
+}
 
 // Sections that may not exist on this TV: the dashboard dropped the tab when its data said so.
 bool optionalGroup(const std::string &key) {
@@ -72,16 +93,24 @@ class SettingsScreen final : public ScreenView {
     // `group` is the section the route names, or empty for the first one; `page` the title of the
     // section's page to open on, or empty for the first one.
     SettingsScreen(const std::string &group, const std::string &page)
+<<<<<<< HEAD
         : groups_(settingGroups()), sections_("sec", {listViewport(), kListX, kit::look::grouped ? kGroupListW : kListW - 16, true}),
           rows_("set", {rowsViewport(false), kit::look::grouped ? kGroupPaneX : kPaneX,
                         kit::look::grouped ? kGroupPaneW : kPaneW - kRowReach, false}) {
+||||||| 2d47fb8
+        : groups_(settingGroups()), sections_("sec", {listViewport(), kListX, kListW - 16, true}),
+          rows_("set", {rowsViewport(false), kPaneX, kPaneW - kRowReach, false}) {
+=======
+        : groups_(settingGroups()), split_(kit::look::settingsSplit),
+          sections_("sec", sectionsStyle(split_)), rows_("set", rowsStyle(split_, false)) {
+>>>>>>> v0.129.0
         for (size_t i = 0; i < groups_.size(); ++i)
             if (groups_[i].key == group) {
                 section_ = i;
                 zone_ = Zone::Rows;
                 forced_ = group;
                 if (!page.empty())
-                    lastPage_[group] = page;
+                    lastPage_[group] = wantPage_ = page;
             }
     }
     // The names the older scripts and tests know the dashboard by: the list, or a section.
@@ -140,12 +169,24 @@ class SettingsScreen final : public ScreenView {
             return true;
         }
         if (zone_ == Zone::Sections) {
+<<<<<<< HEAD
             // Where Settings was opened from; Home as it was when that was Home, or when it was a page
             // Settings itself opened: going back to that one would lead here again.
+||||||| 2d47fb8
+            // Where Settings was opened from; Home as it was when that was Home.
+=======
+            // Where Settings was opened from; Home as it was when that was Home. A page Settings
+            // opened itself returned here, and going back to it would never end.
+>>>>>>> v0.129.0
             std::string from = host.cameFrom();
             bool sibling = from.empty() || from.compare(0, 9, "dashboard") == 0 ||
                            from == "settings" || from == "catalog" || from == "live" ||
+<<<<<<< HEAD
                            from.compare(0, 7, "tvtheme") == 0 || from.compare(0, 5, "setup") == 0 ||
+||||||| 2d47fb8
+=======
+                           from == "tvtheme" || from.compare(0, 5, "setup") == 0 ||
+>>>>>>> v0.129.0
                            from.compare(0, 4, "tab:") == 0;
             host.open(sibling ? "home" : returnRoute(from));
             return true;
@@ -160,7 +201,9 @@ class SettingsScreen final : public ScreenView {
     }
     void click(ScreenHost &host, const std::string &hit) override {
         size_t index = 0;
-        if (sections_.parseHit(hit, index)) {
+        if (hit == "set:sections") {
+            setZone(host, Zone::Sections);
+        } else if (sections_.parseHit(hit, index)) {
             if (index == sections_.focus()) {
                 enterPage(host);
             } else {
@@ -197,6 +240,8 @@ class SettingsScreen final : public ScreenView {
     bool update(ScreenHost &host) override {
         const double now = host.nowMs();
         syncFocus(host, false);
+        if (split_ != kit::look::settingsSplit)
+            relay(host);
         sections_.update(host);
         rows_.update(host);
         if (capsChanged_) {
@@ -253,6 +298,10 @@ class SettingsScreen final : public ScreenView {
     void build(ScreenHost &host, kit::Paint paint) override {
         Motion &motion = host.motion();
         double head = motion.value("ss:head");
+        if (split_) {
+            buildSplit(host, paint, static_cast<float>(head));
+            return;
+        }
         kit::PageHead page;
         page.title = say::msg("tv.settings.title", "Settings");
         page.subtitle = say::msg("tv.settings.subtitle", "Changes apply as soon as they are made.");
@@ -415,6 +464,10 @@ class SettingsScreen final : public ScreenView {
         if (zone == zone_)
             return;
         zone_ = zone;
+        if (split_) { // the other list takes this one's place
+            host.motion().set("ss:swap", 1);
+            host.motion().tween("ss:swap", 0, ms::base, kit::easing(kit::motion::ease::out));
+        }
         syncFocus(host, true);
         // The strip now speaks of the other list's focus.
         (zone_ == Zone::Sections ? sections_ : rows_).refreshDetail(host);
@@ -428,7 +481,35 @@ class SettingsScreen final : public ScreenView {
             return;
         }
         setZone(host, Zone::Rows);
+        focusRows(host);
+    }
+    // The first row, or the first of the subsection the route named.
+    void focusRows(ScreenHost &host) {
+        const std::string heading = pageHeadingId(wantPage_);
+        wantPage_.clear();
+        const std::vector<SettingItem> &items = rows_.items();
+        for (size_t i = 0; i + 1 < items.size(); ++i)
+            if (items[i].id == heading) {
+                rows_.select(host, i + 1);
+                return;
+            }
         rows_.focusFirst(host);
+    }
+    // The theme changed under the page: the same rows in the other layout.
+    void relay(ScreenHost &host) {
+        split_ = kit::look::settingsSplit;
+        if (split_ && zone_ == Zone::Tabs)
+            zone_ = Zone::Rows;
+        sections_.place(host, sectionsStyle(split_));
+        const std::string focused = rows_.focusId();
+        pages_.clear();
+        buildPages(host, SettingsList::Reset::Fade);
+        for (size_t i = 0; i < pages_.size(); ++i)
+            for (const SettingItem &item : pages_[i].items)
+                if (item.id == focused && item.focusable())
+                    selectPage(host, i);
+        rows_.selectId(host, focused);
+        syncFocus(host, true);
     }
     // The focus moved to another section: the page follows, and reads after the focus settles.
     void sectionMoved(ScreenHost &host) {
@@ -530,7 +611,7 @@ class SettingsScreen final : public ScreenView {
         // The focus was waiting for the rows (OK on a section that was still loading).
         if (wantRows_ && !rows_.items().empty()) {
             wantRows_ = false;
-            rows_.focusFirst(host);
+            focusRows(host);
         }
     }
 
@@ -595,6 +676,8 @@ class SettingsScreen final : public ScreenView {
             live.command = navigate("live");
             pages_[0].items.insert(pages_[0].items.begin(), live);
         }
+        if (split_)
+            joinPages();
         size_t at = 0;
         bool found = false;
         for (size_t i = 0; i < pages_.size(); ++i)
@@ -606,9 +689,27 @@ class SettingsScreen final : public ScreenView {
         if (reset == Reset::Keep && !found)
             reset = Reset::Fade;
         page_ = at;
-        if (sub_.empty())
+        if (sub_.empty() && !split_)
             lastPage_[key] = pages_[page_].title;
         rebuildRows(host, reset);
+    }
+    // One untitled page of all the section's rows, each subsection under its name.
+    void joinPages() {
+        SettingPage all;
+        for (SettingPage &page : pages_) {
+            // One that starts with a heading of its own needs no second name over it.
+            if (!page.items.empty() && page.items[0].kind == SettingItem::Kind::Heading) {
+                page.items[0].id = pageHeadingId(page.title);
+            } else if (pages_.size() > 1) {
+                SettingItem heading;
+                heading.kind = SettingItem::Kind::Heading;
+                heading.id = pageHeadingId(page.title);
+                heading.title = page.title;
+                all.items.push_back(heading);
+            }
+            all.items.insert(all.items.end(), page.items.begin(), page.items.end());
+        }
+        pages_ = {all};
     }
     void rebuildRows(ScreenHost &host, Reset reset) {
         if (page_ >= pages_.size()) {
@@ -617,7 +718,7 @@ class SettingsScreen final : public ScreenView {
         }
         std::vector<SettingItem> items = pages_[page_].items;
         decorate(host, items);
-        rows_.moveViewport(host, rowsViewport(showTabs()));
+        rows_.place(host, rowsStyle(split_, showTabs()));
         rows_.set(host, std::move(items), reset);
         host.invalidate();
     }
@@ -931,7 +1032,115 @@ class SettingsScreen final : public ScreenView {
         }
     }
 
+    // One list on the right half; the section's icon and name on the left, with what the strip says
+    // of the focused row under them.
+    void buildSplit(ScreenHost &host, kit::Paint paint, float head) {
+        namespace l = kit::layout;
+        namespace type = kit::type;
+        Motion &motion = host.motion();
+        Scene &scene = paint.scene;
+        const bool inSection = zone_ != Zone::Sections;
+        SettingsList &list = inSection ? rows_ : sections_;
+
+        scene.pushOpacity(1 - static_cast<float>(motion.value("ss:swap")));
+        if (inSection && loading()) {
+            kit::Loading spinner;
+            spinner.area = {l::splitListX, l::splitListTop, l::splitListW,
+                            l::splitListBottom - l::splitListTop};
+            spinner.label = say::msg("tv.loading", "Loading…");
+            spinner.phase = kit::spinnerPhase(motion, "ss:spin");
+            kit::loadingIndicator(paint, spinner);
+        } else {
+            list.build(host, paint);
+        }
+        scene.popOpacity();
+
+        scene.pushOpacity(1 - head);
+        paint.glyphs.text(scene,
+                          {kListX, l::splitHeadTop, l::splitListX - 2 * kListX, type::title.line},
+                          say::msg("tv.settings.title", "Settings"), type::title,
+                          kit::color::onSurface2);
+
+        // In the list of sections the whole half follows the focus; in a section only the words do.
+        const SettingItem *shown = inSection && loading() ? nullptr : list.shown();
+        const float words = shown ? 1 - list.detailDip(host) : 1;
+        const SettingGroup *group = &groups_[section_];
+        if (!inSection && shown)
+            for (const SettingGroup &each : groups_)
+                if (each.key == shown->id)
+                    group = &each;
+        const float middle = l::splitListX / 2, left = middle - l::splitTextW / 2;
+        scene.pushOpacity(inSection ? 1 : words);
+        Rect tile = {middle - l::splitTile / 2, l::splitTileTop, l::splitTile, l::splitTile};
+        scene.shape(tile, kit::color::surface3, l::splitTile / 4).gradient =
+            Gradient::between(150, kit::color::surface3, kit::color::surface1);
+        // The pointer's way back to the sections, which are not beside the rows as in the other layout.
+        if (inSection) {
+            scene.hits.push_back({{kListX, l::splitHeadTop, 200, type::title.line}, "set:sections"});
+            scene.hits.push_back({tile, "set:sections"});
+        }
+        const float inset = (l::splitTile - l::splitIcon) / 2;
+        paint.glyphs.icon(scene, {tile.x + inset, tile.y + inset, l::splitIcon, l::splitIcon},
+                          group->icon, kit::color::onSurface);
+        float y = tile.y + tile.h + l::splitTitleGap;
+        paint.glyphs.text(scene, {left, y, l::splitTextW, type::headline.line}, group->title,
+                          type::headline, kit::color::onSurface, Node::Align::Center);
+        scene.popOpacity();
+        y += type::headline.line + 8;
+
+        scene.pushOpacity(words);
+        const std::string &body = shown ? shown->body : group->description;
+        // Six lines hold the longest hint the strip shows, clear of the OK hint at the foot.
+        const int lines = wrappedLineCount(paint.glyphs, body, type::body, l::splitTextW, 6);
+        paint.glyphs.text(scene, {left, y, l::splitTextW, type::body.line * lines}, body, type::body,
+                          kit::color::onSurface2, Node::Align::Center, lines);
+        y += type::body.line * lines + 20;
+        if (shown) {
+            splitChips(paint, *shown, middle, y);
+            splitHint(paint, shown->action, middle);
+        }
+        scene.popOpacity();
+        scene.popOpacity();
+    }
+    // What the row does not already show: a value it had no room for, "Back cancels".
+    void splitChips(kit::Paint paint, const SettingItem &item, float middle, float y) {
+        const float room =
+            kit::settingsValueWidth(paint.glyphs, splitStyle().rowW, item.title, item.value,
+                                    item.kind == SettingItem::Kind::Choice && !item.choices.empty());
+        std::vector<std::string> chips;
+        float total = 0;
+        for (const std::string &chip : item.chips) {
+            if (chip == item.value &&
+                paint.glyphs.measure(chip, kit::type::labelL) <= room)
+                continue;
+            const float width = paint.glyphs.measure(chip, kit::type::labelM) + 54;
+            if (total + width > kit::layout::splitTextW)
+                break;
+            total += width + (chips.empty() ? 0 : 10);
+            chips.push_back(chip);
+        }
+        float x = middle - total / 2;
+        for (const std::string &chip : chips)
+            x += kit::pillChip(paint, x, y, chip) + 10;
+    }
+    void splitHint(kit::Paint paint, const std::string &action, float middle) {
+        if (action.empty())
+            return;
+        namespace type = kit::type;
+        const float cap = std::max(30.0f, paint.glyphs.measure("OK", type::cap) + 24);
+        const float text = paint.glyphs.measure(action, type::labelM);
+        const float x = middle - (cap + 12 + text) / 2, y = kit::layout::splitHintTop;
+        paint.scene.shape({x, y, cap, 30}, kit::color::surface3, kit::radius::sm);
+        paint.glyphs.text(paint.scene, {x, y + (30 - type::cap.line) / 2, cap, type::cap.line}, "OK",
+                          type::cap, kit::color::onSurface2, Node::Align::Center);
+        paint.glyphs.text(paint.scene,
+                          {x + cap + 12, y + (30 - type::labelM.line) / 2, text + 8,
+                           type::labelM.line},
+                          action, type::labelM, kit::color::onSurface3);
+    }
+
     std::vector<SettingGroup> groups_;
+    bool split_; // the layout in use, which follows look::settingsSplit
     SettingsList sections_, rows_;
     Zone zone_ = Zone::Sections;
     size_t section_ = 0, page_ = 0;
@@ -939,6 +1148,7 @@ class SettingsScreen final : public ScreenView {
     std::string forced_; // the section the route named: listed even where the TV lacks it
     std::vector<SettingPage> pages_;
     std::map<std::string, std::string> lastPage_; // the page each section was left on
+    std::string wantPage_;                        // the page the route named, until its rows are here
     bool barWas_ = false, capsChanged_ = false, wantRows_ = false;
     std::string sub_;
     std::map<std::string, Json> data_;

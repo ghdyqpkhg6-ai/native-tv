@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <regex>
+#include <set>
 #include <sstream>
 
 namespace nativetv {
@@ -396,7 +398,9 @@ Json soundOutputs() {
             {"optical", "Optical"}, {"external_optical", "Optical"},
             {"ext_speaker_optical", "Optical"}, {"ext_speaker_builtin_lg_optical", "Optical"},
             {"ext_speaker_arc", "HDMI ARC"}, {"headphone", "Headphone / AUX"},
-            {"bt_soundbar", "Bluetooth"}, {"tv_external_speaker", "TV Speaker + Optical"},
+            {"bt_soundbar", "Bluetooth"},
+            // The C9's volume service names the same output this way.
+            {"ext_speaker_bt", "Bluetooth"}, {"tv_external_speaker", "TV Speaker + Optical"},
             {"tv_speaker_bluetooth", "TV Speaker + Bluetooth"},
             {"tv_speaker_bt_surround", "TV Speaker + Bluetooth"},
             {"tv_speaker_external_arc", "TV Speaker + HDMI ARC"}, {"wow_cast", "LG WOWCAST"},
@@ -432,11 +436,29 @@ Json soundOutput(const std::string &raw) {
 
 Json audioCodec(const Json &raw) {
     std::string codec = lower(raw.string());
+    codec.erase(0, codec.find_first_not_of(" \t"));
+    codec.erase(codec.find_last_not_of(" \t") + 1);
+    for (const char *prefix : {"lx_aud_codec_", "aud_codec_"})
+        if (codec.compare(0, std::strlen(prefix), prefix) == 0) {
+            codec.erase(0, std::strlen(prefix));
+            break;
+        }
+    // What audiod says when nothing plays ("none"), and glibc's "(null)" it gives
+    // for a web or MSE stream on webOS 9.2 (upstream Glasshouse #1959): no codec.
+    static const std::set<std::string> nothing = {
+        "", "none", "unknown", "null", "nil", "undefined", "n/a", "na", "invalid",
+        "no_audio", "no audio", "no-audio", "noaudio", "not_available", "unidentified", "0"};
+    if (nothing.count(codec) || codec.find_first_of("()[]") != std::string::npos ||
+        codec.find_first_not_of('-') == std::string::npos)
+        return Json();
     static const std::map<std::string, std::string> table = {
         {"pcm", "PCM"}, {"lpcm", "PCM"}, {"aac", "AAC"}, {"heaac", "HE-AAC"},
-        {"ac3", "Dolby Digital"}, {"eac3", "Dolby Digital Plus"}, {"ac4", "Dolby AC-4"},
-        {"truehd", "Dolby TrueHD"}, {"dts", "DTS"}, {"dtshd", "DTS-HD"},
-        {"dtsx", "DTS:X"}, {"mpeg", "MPEG audio"}, {"mpegh", "MPEG-H"},
+        {"mpeg4aaclc", "AAC"},
+        {"ac3", "Dolby Digital"}, {"eac3", "Dolby Digital Plus"}, {"eac3atmos", "Dolby Digital Plus"},
+        {"ac4", "Dolby AC-4"},
+        {"truehd", "Dolby TrueHD"}, {"dts", "DTS"}, {"dtshd", "DTS-HD"}, {"dtshdma", "DTS-HD"},
+        {"dtsx", "DTS:X"}, {"dtsxp1", "DTS:X"}, {"dtsxp2", "DTS:X"},
+        {"mpeg", "MPEG audio"}, {"mpegh", "MPEG-H"},
         {"mp3", "MP3"}, {"opus", "Opus"}, {"vorbis", "Vorbis"}, {"flac", "FLAC"}};
     const auto found = table.find(codec);
     return objectWithName(found == table.end() ? upper(codec) : found->second, snakeCase(codec));

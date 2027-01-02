@@ -64,6 +64,25 @@ bool installRemoteKeysFilterAsset(const std::string &assetPath,
 // firmware. Unsupported or incomplete device data returns supported:false.
 Json remoteKeysReadResponse(const RemoteKeysReadState &state);
 
+// Whether a key can be given something to do when held, beside what `keys` has its press do. Not
+// one whose press needs the whole hold (volume, Home Assistant) nor the microphone while LG has
+// it. A key LG still has needs a code the TV's network input service takes, since the filter sends
+// a short press back to LG through it.
+bool remoteKeyCanHold(const std::string &systemRoot, const Json &keys,
+                      const std::string &key);
+
+// Whether `id` is something a hold cannot be set to.
+bool remoteKeyPressOnly(const std::string &id);
+
+// remotekeys.json with `holds` ({ key: id }) in place of the ones it has, and what the filter needs
+// beside them: the codes a short press goes back to LG with, and the buttons the paired remote
+// sends the other way round. No holds leaves none of the three.
+Json withRemoteKeyHolds(const Json &document, const Json &holds,
+                        const std::string &systemRoot);
+
+// The configd value nativetv.remoteKeys, which the filter reads, for a saved remotekeys.json.
+Json remoteKeysFilterValue(const Json &document);
+
 // Builds the per-firmware /api/apps projection for webOS 11 native filters.
 // Media actions are intentionally omitted because LG's native filter only
 // launches apps; current and saved LG values determine which keys are offered.

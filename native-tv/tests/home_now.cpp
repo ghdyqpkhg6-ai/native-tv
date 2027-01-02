@@ -21,6 +21,8 @@ int main() {
     assert(input["appId"].string() == "com.webos.app.hdmi2");
     assert(input["since"].number() == 1234);
     assert(input["port"].number() == 2);
+    // A whole number, which the Quick drawer compares with the Inputs cards' port as text.
+    assert(input["port"].string() == "2");
     assert(input["title"].string() == "AV Receiver / Game Console");
     assert(input["devices"].size() == 2);
     assert(input["devices"][0].string() == "hdmi2:av-receiver");

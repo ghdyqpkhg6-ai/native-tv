@@ -2,6 +2,7 @@
 
 #include "daemon/home_takeover_lifecycle.hpp"
 #include "daemon/json_file.hpp"
+#include "service/remote_keys.hpp"
 
 #include <cerrno>
 #include <chrono>
@@ -76,17 +77,6 @@ bool legacySettingValue(const Json &value) {
 bool savedAppValue(const Json &value) {
     return value.isString() && !value.string().empty() &&
            value.string() != kLegacyHomeApp;
-}
-
-Json mapForConfigd(const Json &state, bool clearLegacyHome) {
-    Json value = Json::object();
-    value.set("keys", state["keys"].isObject()
-        ? state["keys"] : Json::object());
-    const Json home = state["home"];
-    if (home.isString() && !home.string().empty() &&
-        !(clearLegacyHome && home.string() == kLegacyHomeApp))
-        value.set("home", home);
-    return value;
 }
 
 Json cleanedRemoteState(const Json &state, bool clearLegacyHome) {
@@ -221,8 +211,7 @@ bool HomeRestoreManager::restoreStartingNotice(
     }
 
     Json configs = Json::object();
-    configs.set("nativetv.remoteKeys", mapForConfigd(remoteKeys,
-                                                        clearLegacyHome));
+    configs.set("nativetv.remoteKeys", service::remoteKeysFilterValue(remoteKeys));
     Json payload = Json::object();
     payload.set("configs", configs);
     Json response;

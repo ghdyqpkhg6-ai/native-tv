@@ -1,4 +1,5 @@
 #include "daemon/ha_discovery.hpp"
+#include "core/themes.hpp"
 #include "daemon/ha_entity_catalogue.hpp"
 #include "domain/names.hpp"
 #include <algorithm>
@@ -145,6 +146,26 @@ void applyPictureModes(Json &conf, const Json &requested) {
         labels.set(id, names::pictureMode(id)["display"]);
     applyNamedSelect(conf, ids, labels,
         "((value_json.get('picture') or {}).get('mode_raw') if value_json.get('picture') else \"standard\")");
+}
+
+void applyPictureProfiles(Json &conf, const Json &profiles) {
+    std::vector<std::string> ids;
+    Json labels = Json::object();
+    for (const Json &profile : profiles.items()) {
+        ids.push_back(profile["id"].string());
+        labels.set(ids.back(), profile["called"]);
+    }
+    applyNamedSelect(conf, ids, labels, "value_json.get('picture_profile')");
+}
+
+void applyTvThemes(Json &conf) {
+    std::vector<std::string> ids;
+    Json labels = Json::object();
+    for (const ThemeChoice &choice : kThemeChoices) {
+        ids.push_back(choice.id);
+        labels.set(choice.id, Json::text(choice.name));
+    }
+    applyNamedSelect(conf, ids, labels, "value_json.get('tv_theme')");
 }
 
 void applySoundOutputs(Json &conf, const Json &requested) {
@@ -306,10 +327,16 @@ bool explicitlyIncluded(const Json &entity, const HaDiscoveryOptions &options,
     const std::string id = entity["id"].string();
     if (options.applyCapabilities && !allowed.count(type + "." + id))
         return false;
-    if (!options.allowPower && type == "button" &&
-        (id == "restart" || id == "power_off" || id == "power_on"))
+    if (!options.allowPower &&
+        ((type == "button" &&
+          (id == "restart" || id == "power_off" || id == "power_on")) ||
+         (type == "switch" && id == "power_switch")))
         return false;
     if (!options.piccap && type == "switch" && id == "piccap")
+        return false;
+    // A select needs an option: withdrawn once the last profile is deleted.
+    if (id == "picture_profile" && options.pictureProfiles.valid() &&
+        !options.pictureProfiles.size())
         return false;
     const char *lgRow = lgSettingRowForEntity(id);
     if (lgRow && options.lgSettings.valid() &&
@@ -388,6 +415,10 @@ HaDiscoveryBatch buildHaDiscoveryBatch(const HaDiscoveryOptions &requested) {
             applyPictureModes(conf, options.pictureModes);
         else if (id == "sound_output" && options.soundOutputs.valid())
             applySoundOutputs(conf, options.soundOutputs);
+        else if (id == "picture_profile" && options.pictureProfiles.valid())
+            applyPictureProfiles(conf, options.pictureProfiles);
+        else if (id == "tv_theme")
+            applyTvThemes(conf);
         applyLgSetting(conf, id, options.lgSettings);
         conf.set("unique_id", Json::text(options.deviceId + "_" + id));
         conf.set("default_entity_id", Json::text(

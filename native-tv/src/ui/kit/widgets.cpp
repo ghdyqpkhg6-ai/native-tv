@@ -1013,6 +1013,17 @@ void toggle(Paint paint, Rect rect, float on, float rowFocus) {
                  rect.y + layout::toggleInset, layout::toggleKnob, layout::toggleKnob};
     scene.shape(focus::scaledAbout(knob, grow), knobInk, layout::toggleKnob * grow / 2);
 }
+float settingsValueWidth(const Glyphs &glyphs, float rowWidth, const std::string &title,
+                         const std::string &value, bool stepper) {
+    const float third = rowWidth / 3;
+    if (glyphs.measure(value, type::labelL) <= third)
+        return third;
+    const float titleX = layout::srowPadLeft + layout::srowWell + layout::srowWellGap;
+    const float titleWidth = std::min(rowWidth / 2, glyphs.measure(title, type::settingRow));
+    // A stepper's chevrons stand on both sides of its value.
+    const float left = rowWidth - layout::srowPadRight - (stepper ? 64 : 0) - titleX - titleWidth - 24;
+    return std::max(third, std::floor(left));
+}
 void settingsRow(Paint paint, const SettingsRow &item) {
     focus::Look look = focus::lookAt(item.rest, motion::scale::row, item.focus, focus::leftCentre);
     if (invisible(item.enter) || offCanvas(look.rect))
@@ -1044,7 +1055,8 @@ void settingsRow(Paint paint, const SettingsRow &item) {
     } else {
         // A stepper's value sits between two chevrons, so the owner can see it has others to go to.
         const float chevron = item.stepper ? 34.0f : 0.0f;
-        float width = box.w / 3;
+        const float width = settingsValueWidth(paint.glyphs, box.w, item.title,
+                                                item.value, item.stepper);
         const float right = box.x + box.w - layout::srowPadRight;
         const Color ink = focus::inkAt(color::onSurface2, color::onFocus, item.focus);
         text(paint, {right - chevron - width, box.y + (box.h - type::labelL.line) / 2, width, type::labelL.line},

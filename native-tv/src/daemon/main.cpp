@@ -17,6 +17,7 @@
 #include "daemon/launcher_sync.hpp"
 #include "daemon/retired_files.hpp"
 #include "daemon/services_keeper.hpp"
+#include "daemon/usb_power.hpp"
 #include "daemon/tv_app_manager.hpp"
 #include "daemon/event_loop.hpp"
 #include "daemon/game_frame_rate.hpp"
@@ -28,6 +29,7 @@
 #include "daemon/logger.hpp"
 #include "daemon/luna.hpp"
 #include "daemon/json_file.hpp"
+#include "daemon/media_seen.hpp"
 #include "daemon/mqtt_availability.hpp"
 #include "daemon/mqtt_client.hpp"
 #include "daemon/mqtt_command_router.hpp"
@@ -53,6 +55,7 @@
 #include "service/home_videos.hpp"
 #include "service/piccap.hpp"
 #include "service/adblock_store.hpp"
+#include "service/app_package_fetcher.hpp"
 #include "service/history_recorder.hpp"
 #include "service/lg_settings.hpp"
 #include "service/oled_care.hpp"
@@ -297,10 +300,12 @@ bool restoreJavaScriptRemoteKeys(CommandPolicyExecutor &policy,
         return false;
     }
 
-    if (unlink(mapPath.c_str()) != 0 && errno != ENOENT) {
-        error = "could not remove the saved remote-key map";
-        return false;
-    }
+    // The recovery copy too, or the next start reads the keys and holds back from it.
+    for (const std::string &path : {mapPath, mapPath + ".last-good"})
+        if (unlink(path.c_str()) != 0 && errno != ENOENT) {
+            error = "could not remove the saved remote-key map";
+            return false;
+        }
 
     Json mapValue = Json::object();
     mapValue.set("keys", Json::object());
@@ -442,7 +447,11 @@ nativetv::Json mqttShadowDiscoveryCapabilities(
     capabilities.set("thermalPresent", Json::flag(system["thermalPresent"].boolean()));
     capabilities.set("emmcWearPresent",
         Json::flag(system["emmcWearPresent"].boolean()));
-    setProbe("hasLightSensor");
+    // Kept once seen: a first read that fails, as from standby, must not withdraw the entity.
+    if (access((dataRoot + "/light_sensor_seen").c_str(), F_OK) == 0)
+        capabilities.set("hasLightSensor", Json::flag(true));
+    else
+        setProbe("hasLightSensor");
     capabilities.set("hasRemoteButtons", Json::flag(remoteButtons));
     capabilities.set("hasGpuClock", Json::flag(system["gpuHz"].isNumber()));
     capabilities.set("watchHistory", Json::flag(watchHistory));
@@ -710,6 +719,7 @@ void publishMqttShadowDiscoveryIfReady(
     signature.set("capabilities", runtime->options.capabilities);
     signature.set("installedApps", runtime->options.installedApps);
     signature.set("pictureModes", runtime->options.pictureModes);
+    signature.set("pictureProfiles", runtime->options.pictureProfiles);
     signature.set("soundOutputs", runtime->options.soundOutputs);
     signature.set("lgSettings", runtime->options.lgSettings);
     signature.set("allowPower", Json::flag(runtime->options.allowPower));
@@ -892,6 +902,7 @@ int main(int argc, char **argv) {
         for (const std::string &warning : loaded.warnings)
             logger.warning(warning);
 
+        nativetv::service::AppPackageFetcher::setFallbackRoots(assetsRoot + "/ca-roots.pem");
         // The dashboard's dictionaries, beside its scripts, each read when a
         // dashboard first uses its language; with none, every message goes out
         // in English.
@@ -980,6 +991,7 @@ int main(int argc, char **argv) {
         std::unique_ptr<AppTileManager> appTileManager;
         std::unique_ptr<TvAppManager> tvAppManager;
         std::unique_ptr<ServicesKeeper> servicesKeeper;
+        std::unique_ptr<UsbPower> usbPower;
         std::function<Json()> mqttStandingProvider;
         std::unique_ptr<HttpFrontDoor> frontDoor;
         std::unique_ptr<DailyBackupScheduler> dailyBackupScheduler;
@@ -1442,6 +1454,7 @@ int main(int argc, char **argv) {
                     loaded.config.document, systemRoot);
                 discoveryOptions.installedApps = Json::array();
                 discoveryOptions.pictureModes = Json::array();
+                discoveryOptions.pictureProfiles = Json::array();
                 const Json configuredDevice = loaded.config.document["device"];
                 discoveryOptions.device = Json::object();
                 for (const char *key : {"name", "model", "manufacturer", "sw_version"}) {
@@ -1557,6 +1570,9 @@ int main(int argc, char **argv) {
                                 mqttShadowDiscovery->options.soundOutputs = inputs["soundOutputs"];
                             mqttShadowDiscovery->collectorInputs = true;
                         }
+                        if (frontDoor)
+                            mqttShadowDiscovery->options.pictureProfiles =
+                                frontDoor->pictureProfileNames();
                         // The PicCap switch exists once the app answers.
                         mqttShadowDiscovery->options.piccap = piccapPresent->load();
                         mqttShadowDiscovery->options.capabilities =
@@ -1598,7 +1614,10 @@ int main(int argc, char **argv) {
                 const char *inputDirectory = std::getenv("TVWEB_REMOTE_INPUT_DIRECTORY");
                 const char *inputDevicesPath = std::getenv("TVWEB_REMOTE_INPUT_DEVICES");
                 const char *inputLogPath = std::getenv("TVWEB_REMOTE_INPUT_LOG");
-                if (inputDirectory) remoteOptions.inputDirectory = inputDirectory;
+                if (inputDirectory) {
+                    remoteOptions.inputDirectory = inputDirectory;
+                    remoteOptions.sysInputDirectory.clear();
+                }
                 if (inputDevicesPath) remoteOptions.inputDevicesPath = inputDevicesPath;
                 if (inputLogPath) remoteOptions.inputLogPath = inputLogPath;
                 if (nativeRemoteInputConfigured && stateBridge) {
@@ -1728,7 +1747,7 @@ int main(int argc, char **argv) {
             stateSubscriptions->cache().onChange(
                 [&stateBridge, &syslogForwarder, &stateSubscriptions, &historyRecorder,
                  &remoteBattery, &nativeRemoteKeysReconciler, &frontDoor, &loop,
-                 &mqttShadowAvailability](
+                 &mqttShadowAvailability, &usbPower](
                     const state::Event &event) {
                 if (stateBridge)
                     stateBridge->publish(event);
@@ -1778,6 +1797,11 @@ int main(int argc, char **argv) {
                         }
                     });
                 }
+                // The state as it is when the work runs: a worker may take two changes out of order.
+                if (usbPower && event.group == "power" && event.key == "state")
+                    (void)loop.submitBlocking([&usbPower, &stateSubscriptions]() {
+                        usbPower->powerChanged(stateSubscriptions->snapshot()["power"]["state"].string());
+                    });
                 if (syslogForwarder && event.group == "power" && event.key == "state")
                     syslogForwarder->flush();
                 if (historyRecorder && stateSubscriptions)
@@ -1853,6 +1877,30 @@ int main(int argc, char **argv) {
                                               appTileManager.get(), {}, {},
                                               homeTakeoverLifecycleManager.get(),
                                               &loop, volumeCeilingEnforcer.get()));
+            UsbPowerDeps usbDeps;
+            usbDeps.systemRoot = systemRoot;
+            usbDeps.configPath = loaded.path;
+            usbDeps.run = [&children](const std::vector<std::string> &arguments, std::string &output) {
+                ChildOptions options;
+                options.arguments = arguments;
+                // Not the daemon's own: its library path is for its own libraries.
+                options.environment = {"PATH=/usr/bin:/bin"};
+                options.timeout = std::chrono::milliseconds(10000);
+                options.maximumOutputBytes = 4096;
+                const ChildResult result = children.run(options);
+                output = result.standardOutput;
+                return result.succeeded();
+            };
+            usbDeps.later = [&loop](std::chrono::milliseconds delay, std::function<void()> task) {
+                (void)loop.scheduleAfter(delay, [&loop, task]() { (void)loop.submitBlocking(task); });
+            };
+            usbDeps.log = [&logger](const std::string &message, bool warning) {
+                if (warning) logger.warning(message);
+                else logger.info(message);
+            };
+            usbPower.reset(new UsbPower(std::move(usbDeps)));
+            usbPower->start();
+            frontDoor->setUsbPower(usbPower.get());
             if (nodeFreeHooks) {
                 nodeFreeHooks->restart = [&frontDoor](bool checkOnly, int &status, std::string &body,
                                                       std::string &error) {
@@ -2071,6 +2119,7 @@ int main(int argc, char **argv) {
                 if (!tvAppManager) return;
                 const Json result = fromHbc ? tvAppManager->run("retire")
                                             : tvAppManager->refreshInstalled();
+                if (fromHbc) (void)tvAppManager->refreshSplash();
                 if (frontDoor && (result["retired"].boolean() || result["refreshed"].boolean()))
                     frontDoor->noteInstalledAppsChanged();
                 if (fromHbc && result["retired"].boolean())
@@ -2350,6 +2399,8 @@ int main(int argc, char **argv) {
                                             break;
                                         }
                                     }
+                                    if (present)
+                                        (void)markMediaSeen(dataDirectory() + "/light_sensor_seen");
                                     mqttShadowDiscovery->probedCapabilities.set(
                                         "hasLightSensor", Json::flag(present));
                                     finishInput("ambient-light capability");
@@ -2490,7 +2541,7 @@ int main(int argc, char **argv) {
         bool shutdownStarted = false;
         const EventLoop::TimerId signalPoll =
             loop.scheduleEvery(EventLoop::Milliseconds(250),
-            [&loop, &stateSubscriptions, &historyRecorder, &screenTimeEnforcer,
+            [&loop, &stateSubscriptions, &frontDoor, &historyRecorder, &screenTimeEnforcer,
              &volumeCeilingEnforcer, &remoteBattery, &gameFrameRate, &adBlockManager,
              &dailyBackupScheduler, &releaseCheckScheduler, &mqttShadowClient, &mqttShadowPublisher,
              &mqttShadowTelemetryPublisher, &remoteButtonsReader,
@@ -2543,6 +2594,8 @@ int main(int argc, char **argv) {
                         mqttShadowTelemetryPublisher->stop();
                     if (stateSubscriptions)
                         stateSubscriptions->stop();
+                    if (frontDoor)
+                        frontDoor->stopSubscriptions();
                     if (historyRecorder) {
                         std::string error;
                         historyRecorder->stop(&error);

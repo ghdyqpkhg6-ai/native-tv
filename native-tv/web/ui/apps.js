@@ -475,10 +475,20 @@ let rkData = null;     // the last remoteKeys answer, for the picker
 let rkOpen = null;     // the key whose picker is open
 let rkCols = 0;        // the columns its grid had when it opened
 let rkWritable = false;
+let rkHolding = false;   // whether the open picker sets what holding the key does
 let rkMoreOpen = false;  // the other countries' keys, folded until opened
 
 function rkIcon(id) {
   return `<img class="rk-ico" src="${esc(api('/api/apps/icon?id=' + encodeURIComponent(id)))}" alt="" onerror="this.style.visibility='hidden'">`;
+}
+
+// A key's hold in the shape of its press, or null where it has none of its own.
+function rkHeld(k) {
+  return k.hold && k.hold.id ? { action: 'open', id: k.hold.id, opens: k.hold.opens } : null;
+}
+
+function rkChanged(k) {
+  return k.action !== 'lg' || !!rkHeld(k);
 }
 
 // What a key does, as its tile shows it.
@@ -499,7 +509,7 @@ function renderRemoteKeys(d) {
   if (!disc) return;
   disc.hidden = !rk;
   if (!rk) return;
-  const changed = rk.keys.filter(k => k.action !== 'lg').length;
+  const changed = rk.keys.filter(rkChanged).length;
   if (q('apps-rk-summary')) {
     q('apps-rk-summary').textContent = changed
       ? t('apps.remoteKeys.count', '{n} changed', { n: changed })
@@ -514,20 +524,23 @@ function renderRemoteKeys(d) {
   const kindOf = id => kinds[id] || 'app';
   const tile = k => {
     const dot = RK_COLOURS[k.key] ? `<i class="rk-dot" style="background:${RK_COLOURS[k.key]}"></i>` : '';
+    const held = rkHeld(k);
     const label = k.action === 'open' && kindOf(k.id) === 'ha' ? t('apps.remoteKeys.toHomeAssistant', 'To Home Assistant')
       : k.action === 'open' && (kindOf(k.id) === 'media' || kindOf(k.id) === 'action') ? k.opens
       : k.action === 'open' ? t('apps.remoteKeys.opens', 'Opens {app}', { app: k.opens })
       : k.action === 'nothing' ? t('apps.remoteKeys.doesNothing', 'Does nothing') : t('apps.remoteKeys.lg', 'As LG has it');
-    return `<button type="button" class="rk-key${k.action !== 'lg' ? ' rk-changed' : ''}" data-key="${esc(k.key)}"
-        aria-expanded="false" aria-label="${esc(t('apps.remoteKeys.keyLabel', '{key} key', { key: k.title }) + ': ' + label)}"
-        ${rkWritable ? '' : 'disabled'} onclick="toggleRemoteKey(this)">
+    return `<button type="button" class="rk-key${rkChanged(k) ? ' rk-changed' : ''}" data-key="${esc(k.key)}"
+        aria-expanded="false" aria-label="${esc(t('apps.remoteKeys.keyLabel', '{key} key', { key: k.title }) + ': ' + label +
+          (held ? '. ' + t('apps.remoteKeys.heldLabel', 'Held: {does}', { does: held.opens }) : ''))}"
+        ${rkWritable ? '' : 'disabled'} onclick="rkHolding = false; toggleRemoteKey(this)">
       <span class="rk-name" translate="no">${dot}${esc(k.title)}</span>
       <span class="rk-does">${rkDoes(k, kindOf)}</span>
+      ${held ? `<span class="rk-held"><span>${esc(t('apps.remoteKeys.held', 'Held'))}</span><span class="rk-does">${rkDoes(held, kindOf)}</span></span>` : ''}
     </button>`;
   };
   // A key only another country's remotes have waits at the end, folded away,
   // unless it has been changed.
-  const away = rk.keys.filter(k => k.elsewhere && k.action === 'lg');
+  const away = rk.keys.filter(k => k.elsewhere && !rkChanged(k));
   const placed = new Set(away.map(k => k.key));
   const groups = RK_GROUPS.map(g => {
     // In the group's own order, as the remote has them.
@@ -541,7 +554,8 @@ function renderRemoteKeys(d) {
   const more = away.length ? `<details class="rk-more"${rkMoreOpen ? ' open' : ''} ontoggle="rkMoreOpen = this.open">
       <summary class="rk-grp">${esc(t('apps.remoteKeys.elsewhere', 'Buttons on remotes sold elsewhere ({n})', { n: away.length }))}</summary>
       <div class="rk-grid">${away.map(tile).join('')}</div></details>` : '';
-  list.innerHTML = groups + more;
+  const reset = changed && rkWritable ? `<button type="button" class="pill idle rk-reset" onclick="resetRemoteKeys(this)">${esc(t('apps.remoteKeys.reset', 'Set every key back to As LG has it'))}</button>` : '';
+  list.innerHTML = groups + more + reset;
   if (rkOpen) {
     const tile = list.querySelector(`.rk-key[data-key="${CSS.escape(rkOpen)}"]`);
     rkOpen = null;
@@ -567,22 +581,26 @@ function toggleRemoteKey(tile) {
   rkCols = cols;
   const i = tiles.indexOf(tile);
   const after = tiles[Math.min(tiles.length - 1, (Math.floor(i / cols) + 1) * cols - 1)];
-  const cur = k.action === 'open' ? k.id : k.action;
+  const holding = rkHolding && !!k.hold;
+  const cur = holding ? k.hold.id || 'lg' : k.action === 'open' ? k.id : k.action;
   const opt = (value, html, extra) => `<button type="button" class="rk-opt${value === cur ? ' on' : ''}${extra || ''}"
       data-value="${esc(value)}" aria-pressed="${value === cur}" onclick="chooseRemoteKey(this)">${html}</button>`;
-  const media = rkData.choices.filter(c => c.kind === 'media');
-  const actions = rkData.choices.filter(c => c.kind === 'action');
-  const inputs = rkData.choices.filter(c => c.kind === 'input');
-  const apps = rkData.choices.filter(c => c.kind === 'app');
+  // Volume repeats while its key is held and Home Assistant hears of the press, so neither goes on a hold.
+  const choices = holding ? rkData.choices.filter(c => !c.pressOnly) : rkData.choices;
+  const shown = holding ? rkHeld(k) : k.action === 'open' ? k : null;
+  const media = choices.filter(c => c.kind === 'media');
+  const actions = choices.filter(c => c.kind === 'action');
+  const inputs = choices.filter(c => c.kind === 'input');
+  const apps = choices.filter(c => c.kind === 'app');
   // LG's input switcher, beside As LG has it and Nothing.
-  const switchers = rkData.choices.filter(c => c.kind === 'switcher')
+  const switchers = choices.filter(c => c.kind === 'switcher')
     .map(c => opt(c.id, `<span aria-hidden="true">${RK_SWITCHER_MARK}</span> ${esc(t('apps.remoteKeys.inputSwitcher', 'Input switcher'))}`)).join('') +
     // Only on a key whose presses Home Assistant receives.
-    (k.homeAssistant ? rkData.choices.filter(c => c.kind === 'ha')
+    (k.homeAssistant ? choices.filter(c => c.kind === 'ha')
       .map(c => opt(c.id, `<span aria-hidden="true">${RK_HOME_ASSISTANT_MARK}</span> ${esc(c.title)}`)).join('') : '');
   // A key set to something no longer offered (an app since removed) still shows it.
-  const gone = k.action === 'open' && !rkData.choices.some(c => c.id === k.id)
-    ? opt(k.id, `<span translate="no">${esc(k.opens)}</span>`) : '';
+  const gone = shown && !choices.some(c => c.id === shown.id)
+    ? opt(shown.id, `<span translate="no">${esc(shown.opens)}</span>`) : '';
   const pick = document.createElement('div');
   pick.className = 'rk-pick';
   pick.setAttribute('role', 'group');
@@ -592,7 +610,12 @@ function toggleRemoteKey(tile) {
     ${k.blocksApp ? `<div class="pv-note">${esc(t('apps.remoteKeys.blocksAlexa', 'Setting this key stops Alexa from opening until it is As LG has it again. Amazon still shows that Alexa is loading for a few seconds.'))}</div>` : ''}
     ${k.replacesVoice ? `<div class="pv-note">${esc(t('apps.remoteKeys.replacesVoice', 'Set to anything else, this button no longer starts voice control. As LG has it brings it back.'))}</div>` : ''}
     ${k.turnsOffVoice ? `<div class="pv-note">${esc(t('apps.remoteKeys.turnsOffVoice', 'Setting this key switches off LG\'s voice assistant, so voice search, the AI assistant and the microphone stop working until it is As LG has it again.'))}</div>` : ''}
-    <div class="rk-opts">${opt('lg', esc(t('apps.remoteKeys.lg', 'As LG has it')))}${k.noNothing ? '' : opt('nothing', `<span aria-hidden="true">${RK_NOTHING_MARK}</span> ${esc(t('apps.remoteKeys.nothing', 'Nothing'))}`)}${switchers}${gone}</div>
+    ${k.hold ? `<div class="seg rk-when" role="group" aria-label="${esc(t('apps.remoteKeys.when', 'When the key is'))}">
+      <button type="button" class="${holding ? '' : 'on'}" aria-pressed="${!holding}" onclick="showRemoteKeyHold(false)">${esc(t('apps.remoteKeys.pressed', 'Pressed'))}</button>
+      <button type="button" class="${holding ? 'on' : ''}" aria-pressed="${holding}" onclick="showRemoteKeyHold(true)">${esc(t('apps.remoteKeys.held', 'Held'))}</button></div>` : ''}
+    ${holding ? `<div class="pv-note">${esc(t('apps.remoteKeys.holdNote', 'Held for just over half a second. With this set, a short press acts when the key is let go. From Glasshouse, not tried on a TV with Native Tv.'))}</div>` : ''}
+    ${k.holdNeedsPress ? `<div class="pv-note">${esc(t('apps.remoteKeys.holdNeedsPress', 'Choose what pressing this key does first, and it can be given a hold too.'))}</div>` : ''}
+    <div class="rk-opts">${opt('lg', esc(holding ? t('apps.remoteKeys.noHold', 'No hold') : t('apps.remoteKeys.lg', 'As LG has it')))}${k.noNothing || holding ? '' : opt('nothing', `<span aria-hidden="true">${RK_NOTHING_MARK}</span> ${esc(t('apps.remoteKeys.nothing', 'Nothing'))}`)}${switchers}${gone}</div>
     ${media.length ? `<div class="rk-sub">${esc(t('apps.remoteKeys.buttons', 'Buttons'))}</div>
     <div class="rk-opts">${media.map(c => opt(c.id, esc(c.title))).join('')}</div>` : ''}
     ${actions.length ? `<div class="rk-sub">${esc(t('apps.remoteKeys.actions', 'Actions'))}</div>
@@ -606,6 +629,14 @@ function toggleRemoteKey(tile) {
   rkAimArrow(tile, pick);
   const on = pick.querySelector('.rk-opt.on') || pick.querySelector('.rk-opt');
   if (on) on.focus({ preventScroll: true });
+}
+
+// Changes the open picker between what pressing the key does and what holding it does.
+function showRemoteKeyHold(holding) {
+  const tile = q('apps-rk-list').querySelector(`.rk-key[data-key="${CSS.escape(rkOpen)}"]`);
+  closeRemoteKeyPicker(false);
+  rkHolding = holding;
+  toggleRemoteKey(tile);
 }
 
 function rkColumns(grid) {
@@ -631,14 +662,8 @@ function closeRemoteKeyPicker(refocus) {
   rkOpen = null;
 }
 
-async function chooseRemoteKey(btn) {
-  const key = rkOpen;
-  if (!key) return;
-  const v = btn.dataset.value;
-  const body = v === 'lg' || v === 'nothing' ? { key, action: v } : { key, action: 'open', id: v };
-  document.querySelectorAll('#apps-rk-list .rk-pick .rk-opt').forEach(b => { b.disabled = true; });
-  btn.classList.add('busy');
-  let error = null, note = null;
+// Sends one change: { error, note }, each null where there is none.
+async function postRemoteKey(body) {
   try {
     const res = await fetch(api('/api/remotekeys'), {
       method: 'POST',
@@ -646,15 +671,43 @@ async function chooseRemoteKey(btn) {
       body: JSON.stringify(body)
     });
     const r = await res.json();
-    if (!r || !r.ok) error = (r && r.error) || t('common.unknownError', 'unknown error');
-    else if (r.note) note = r.note;
+    if (!r || !r.ok) return { error: (r && r.error) || t('common.unknownError', 'unknown error'), note: null };
+    return { error: null, note: r.note || null };
   } catch (e) {
-    error = e.message;
+    return { error: e.message, note: null };
   }
+}
+
+async function chooseRemoteKey(btn) {
+  const key = rkOpen;
+  if (!key) return;
+  const v = btn.dataset.value;
+  const body = v === 'lg' || v === 'nothing' ? { key, action: v } : { key, action: 'open', id: v };
+  if (rkHolding) body.hold = true;
+  document.querySelectorAll('#apps-rk-list .rk-pick button').forEach(b => { b.disabled = true; });
+  btn.classList.add('busy');
+  const { error, note } = await postRemoteKey(body);
   closeRemoteKeyPicker(true);
   if (error) alert(t('apps.remoteKeys.failed', 'Could not change it: {error}', { error }));
   // A write the TV took in part: the rest stands, and the note says what it left alone.
   else if (note) alert(note);
+  await loadApps();
+}
+
+// Every key back to LG, pressed and held, one after another. Stops at the first the TV refuses.
+async function resetRemoteKeys(btn) {
+  if (!confirm(t('apps.remoteKeys.reset.confirm', 'Set every key back to As LG has it, pressed and held?'))) return;
+  btn.disabled = true;
+  btn.classList.add('busy');
+  closeRemoteKeyPicker(false);
+  let failed = null;
+  for (const k of rkData.keys.filter(rkChanged)) {
+    // The hold first: a press set back can take the hold away with it.
+    if (rkHeld(k)) failed = (await postRemoteKey({ key: k.key, action: 'lg', hold: true })).error;
+    if (!failed && k.action !== 'lg') failed = (await postRemoteKey({ key: k.key, action: 'lg' })).error;
+    if (failed) break;
+  }
+  if (failed) alert(t('apps.remoteKeys.failed', 'Could not change it: {error}', { error: failed }));
   await loadApps();
 }
 

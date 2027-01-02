@@ -52,10 +52,17 @@ function webTabs() {
   const block = src.slice(src.indexOf('const TABS = {'), src.indexOf('};', src.indexOf('const TABS = {')));
   return [...block.matchAll(/^\s*(\w+):\s*'/gm)].map(m => m[1]);
 }
+// With the next one free too: the daemon listens there for the phone setup page.
 function freePort() {
   return new Promise(resolve => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    const s = net.createServer(), next = net.createServer();
+    const retry = () => s.close(() => resolve(freePort()));
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      if (p === 65535) return retry();
+      next.once('error', retry);
+      next.listen(p + 1, '127.0.0.1', () => next.close(() => s.close(() => resolve(p))));
+    });
   });
 }
 

@@ -19,6 +19,9 @@ class Json {
     static Json array();
     static Json text(const std::string &value);
     static Json numeric(double value);
+    // A whole number, written without a fraction: json-c writes a double that is whole as
+    // "1.0", and a client that shows the text shows that.
+    static Json integer(long long value);
     static Json flag(bool value);
     Json operator[](const std::string &key) const;
     Json operator[](size_t index) const;

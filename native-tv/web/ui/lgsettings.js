@@ -143,11 +143,13 @@ function hdmiTable(rows, dims, inputs) {
     }).join('') + '</div>';
 }
 
-// The Advanced tab's Sound section, and the SIMPLINK rows in Devices.
+// The Advanced tab's Sound section, the SIMPLINK rows in Devices and LG's own
+// power-off in Timers.
 var advLgsDevices = false;   // read by tick(), which can run before this line on the first load
+var advLgsTimers = false;    // as advLgsDevices, for the Timers card
 async function loadAdvSettings() {
   let d;
-  try { d = await (await fetch(api('/api/lgsettings?section=sound,hdmi,devices'), { cache: 'no-store' })).json(); } catch (e) { return; }
+  try { d = await (await fetch(api('/api/lgsettings?section=sound,hdmi,devices,timers'), { cache: 'no-store' })).json(); } catch (e) { return; }
   const row = r => '<div class="prot-row"><div class="prot-main"><div class="prot-title">' + esc(r.title) + '</div>' +
     '<div class="prot-desc">' + esc(r.desc) + (r.active === false ? ' ' + esc(t('lgs.inactive', 'Not available with the TV’s current input or sound output.')) : '') +
     '</div></div><div class="prot-status">' + lgsControl(r) + '</div></div>';
@@ -161,4 +163,8 @@ async function loadAdvSettings() {
   advLgsDevices = devices.length > 0;
   if (advLgsDevices) q('adv-devices').hidden = false;
   q('adv-lgs-devices').innerHTML = devices.map(row).join('');
+  const timers = (d.rows || []).filter(r => r.section === 'timers');
+  advLgsTimers = timers.length > 0;
+  if (advLgsTimers) q('adv-timers').hidden = false;
+  q('adv-lgs-timers').innerHTML = timers.map(row).join('');
 }

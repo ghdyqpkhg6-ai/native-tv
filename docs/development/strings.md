@@ -208,8 +208,8 @@ language rather than the dashboard's.
 (Polish), `pt.json` (European Portuguese), `pt-br.json` (Brazilian Portuguese) and `ru.json`
 (Russian) are [Glasshouse's](https://github.com/rorygallagher2024/glasshouse) dictionaries
 (MIT), which volunteers contributed there. Each holds the entries whose key and English are
-the same in Native Tv and in Glasshouse: 1,464 of Native Tv's 1,966 keys, about three quarters
-(1,463 in Russian). The rest of a page shows in English until an entry is made for it, as for any
+the same in Native Tv and in Glasshouse: 1,542 of Native Tv's 2,102 keys, about three quarters
+(1,541 in Russian). The rest of a page shows in English until an entry is made for it, as for any
 key a language lacks. Glasshouse's other entries, for text Native Tv does not have or has
 changed, were left out, and the product name in two entries (Arabic and Hungarian) was changed
 from Glasshouse to Native Tv. The check reports each file's count.

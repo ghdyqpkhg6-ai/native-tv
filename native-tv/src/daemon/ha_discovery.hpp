@@ -16,6 +16,8 @@ struct HaDiscoveryOptions {
     Json capabilities;
     Json installedApps;
     Json pictureModes;
+    // [{id, called}]: the select is published only while there are any.
+    Json pictureProfiles;
     Json soundOutputs;
     Json lgSettings;
     std::string iconBaseUrl;

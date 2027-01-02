@@ -88,6 +88,88 @@ bool takeHomeTakeoverAppInfoFailure() {
     writeJsonFile(path, Json::numeric(count.number() - 1));
     return true;
 }
+
+// NATIVETV_FAKE_PICTURE_FILE: the picture settings of a TV that keeps them between calls,
+// {input, dynamicRange, mode, modes: {<mode>: {<key>: value}}, inactive: [keys], refuse: [keys]}.
+// A key in inactive is greyed out in LG's menu; one in refuse is refused with the whole write,
+// as a B8 does (Glasshouse #2460). False for a call that is not about them.
+bool answerPicture(const std::string &uri, const Json &payload, Json &reply) {
+    const std::string path = environment("NATIVETV_FAKE_PICTURE_FILE");
+    if (path.empty() || !startsWith(uri, "com.webos.service.settings/") ||
+        payload["category"].string() != "picture")
+        return false;
+    const std::string method = uri.substr(uri.find('/') + 1);
+    JsonFileLock lock(path);
+    Json tv = readJsonFile(path);
+    if (!tv.isObject()) {
+        reply.set("returnValue", Json::flag(false));
+        return true;
+    }
+    const auto listed = [&tv](const char *list, const std::string &key) {
+        for (const Json &item : tv[list].items())
+            if (item.string() == key) return true;
+        return false;
+    };
+    Json offered = Json::array();
+    for (const std::string &mode : tv["modes"].keys()) {
+        Json value = Json::object();
+        value.set("value", Json::text(mode));
+        value.set("visible", Json::flag(true));
+        value.set("active", Json::flag(true));
+        offered.add(value);
+    }
+    Json values = Json::object();
+    values.set("arrayExt", offered);
+    Json settings = tv["modes"][tv["mode"].string()];
+    reply.set("returnValue", Json::flag(true));
+    if (method == "getSystemSettings") {
+        Json asked = Json::object();
+        for (const std::string &key : settings.keys()) asked.set(key, settings[key]);
+        asked.set("pictureMode", tv["mode"]);
+        if (payload["keys"].isArray()) {
+            Json some = Json::object();
+            for (const Json &key : payload["keys"].items())
+                if (asked.has(key.string())) some.set(key.string(), asked[key.string()]);
+            asked = some;
+        }
+        Json dimension = Json::object();
+        dimension.set("input", tv["input"]);
+        dimension.set("dynamicRange", tv["dynamicRange"]);
+        dimension.set("pictureMode", tv["mode"]);
+        reply.set("settings", asked);
+        reply.set("dimension", dimension);
+    } else if (method == "getSystemSettingValues") {
+        reply.set("values", values);
+    } else if (method == "getSystemSettingDesc") {
+        Json results = Json::array();
+        for (const Json &key : payload["keys"].items()) {
+            Json ui = Json::object();
+            ui.set("visible", Json::flag(true));
+            ui.set("active", Json::flag(!listed("inactive", key.string())));
+            Json row = Json::object();
+            row.set("key", key);
+            row.set("ui", ui);
+            if (key.string() == "pictureMode") row.set("values", values);
+            results.add(row);
+        }
+        reply.set("results", results);
+    } else if (method == "setSystemSettings") {
+        const Json wanted = payload["settings"];
+        Json bad = Json::array();
+        for (const std::string &key : wanted.keys())
+            if (listed("refuse", key)) bad.add(Json::text(key));
+        if (bad.size()) {
+            reply.set("returnValue", Json::flag(false));
+            reply.set("errorKey", bad);
+            return true;
+        }
+        for (const std::string &key : wanted.keys())
+            if (key == "pictureMode") tv.set("mode", wanted[key]);
+            else settings.set(key, wanted[key]);
+        writeJsonFile(path, tv);
+    }
+    return true;
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -124,6 +206,7 @@ int main(int argc, char **argv) {
     bool previousSoundOutputWrite = false;
     bool previousPiccapRunning = false;
     size_t previousHomeAdds = 0;
+    size_t previousMuteKeys = 0;
     std::vector<std::pair<std::string, std::string>> homePoints = {
         {"com.webos.app.hdmi2", "200"}};
     if (!logPath.empty()) {
@@ -151,6 +234,10 @@ int main(int argc, char **argv) {
                 record["payload"]["category"].string() == "sound" &&
                 record["payload"]["settings"]["soundOutput"].isString())
                 previousSoundOutputWrite = true;
+            if (record["uri"].string() ==
+                    "com.webos.service.networkinput/test/sendKeyCode" &&
+                record["payload"]["keyCode"].number() == 113)
+                ++previousMuteKeys;
             if (record["uri"].string() == "org.webosbrew.piccap.service/start")
                 previousPiccapRunning = true;
             else if (record["uri"].string() == "org.webosbrew.piccap.service/stop")
@@ -201,7 +288,8 @@ int main(int argc, char **argv) {
     const std::string hdmiMap = environment("NATIVETV_FAKE_HDMI_MAP");
     const bool asksInputMap = uri == "com.webos.service.config/getConfigs" &&
         callPayload["configNames"][0].string().compare(0, 9, "inputMap.") == 0;
-    if (!hdmiMap.empty() && asksInputMap) {
+    if (answerPicture(uri, callPayload, reply)) {
+    } else if (!hdmiMap.empty() && asksInputMap) {
         // configd's input map: no answer at all (a timed-out luna-send), a refusal, or a C4's.
         if (hdmiMap == "silent") return 0;
         if (hdmiMap == "refused") {
@@ -267,6 +355,12 @@ int main(int argc, char **argv) {
             writeJsonFile(environment("NATIVETV_FAKE_HOME_STARTUP_CHAIN"),
                           chain);
         reply.set("returnValue", Json::flag(true));
+    } else if (mode == "home-startup-route" &&
+               uri == "com.webos.service.settings/getSystemSettings" &&
+               callPayload["keys"][0].string() == "defaultApps") {
+        // What an earlier build left, which the Home orchestrator's start asks first: nothing.
+        reply.set("returnValue", Json::flag(true));
+        reply.set("settings", Json::object());
     } else if (mode == "home-startup-route" &&
                uri == "com.webos.service.settings/setSystemSettings") {
         reply.set("returnValue", Json::flag(
@@ -913,6 +1007,58 @@ int main(int argc, char **argv) {
         }
         reply.set("returnValue", Json::flag(true));
         reply.set(points ? "launchPoints" : "apps", list);
+    } else if (!environment("NATIVETV_FAKE_TIME_DESCRIPTIONS_FILE").empty() &&
+               uri == "com.webos.service.settings/getSystemSettingDesc" &&
+               callPayload["category"].string() == "time") {
+        // What the TV says of its timer settings, in a file a test rewrites between calls;
+        // without the file the TV refuses the question.
+        const Json described = readJsonFile(environment("NATIVETV_FAKE_TIME_DESCRIPTIONS_FILE"));
+        reply.set("returnValue", Json::flag(described.isArray()));
+        if (described.isArray())
+            reply.set("results", described);
+    } else if (mode == "emulator" && callPayload["category"].string() == "time" &&
+               (uri == "com.webos.service.settings/getSystemSettings" ||
+                uri == "com.webos.service.settings/setSystemSettings")) {
+        // scripts/emulate-tv.js: the time settings, kept in a file it writes at start.
+        const std::string storedPath = environment("NATIVETV_FAKE_TIME_SETTINGS_FILE");
+        Json stored = readJsonFile(storedPath);
+        for (const std::string &key : callPayload["settings"].keys())
+            stored.set(key, callPayload["settings"][key]);
+        if (callPayload["settings"].isObject())
+            writeJsonFile(storedPath, stored);
+        else
+            reply.set("settings", stored);
+        reply.set("returnValue", Json::flag(true));
+    } else if (mode == "emulator" && uri == "com.webos.service.eim/getAllInputStatus") {
+        // scripts/emulate-tv.js: a console on HDMI 1, nothing on HDMI 2 to 4.
+        Json devices = Json::array();
+        for (int port = 1; port <= 4; ++port) {
+            Json device = Json::object();
+            device.set("id", Json::text("HDMI_" + std::to_string(port)));
+            device.set("port", Json::numeric(port));
+            device.set("connected", Json::flag(port == 1));
+            if (port == 1)
+                device.set("label", Json::text("Console"));
+            devices.add(device);
+        }
+        reply.set("returnValue", Json::flag(true));
+        reply.set("devices", devices);
+    } else if (mode == "emulator" &&
+               uri == "com.webos.service.apiadapter/tv/getChannelList") {
+        // The tuner's channels: the three emulate-tv.js puts on Home.
+        Json channels = Json::array();
+        const char *const list[][3] = {{"1_1_1_0_0_0_0", "1", "BBC One HD"},
+                                       {"1_1_2_0_0_0_0", "2", "BBC Two HD"},
+                                       {"1_1_3_0_0_0_0", "3", "ITV1 HD"}};
+        for (const auto &entry : list) {
+            Json channel = Json::object();
+            channel.set("channelId", Json::text(entry[0]));
+            channel.set("channelNumber", Json::text(entry[1]));
+            channel.set("channelName", Json::text(entry[2]));
+            channels.add(channel);
+        }
+        reply.set("returnValue", Json::flag(true));
+        reply.set("channelList", channels);
     } else if (mode == "sam-rescan" &&
                uri == "com.webos.applicationManager/launch") {
         reply.set("returnValue", Json::flag(true));
@@ -926,6 +1072,16 @@ int main(int argc, char **argv) {
           startsWith(uri, "com.webos.service.systemservice/")))) {
         reply.set("returnValue", Json::flag(false));
         reply.set("errorText", Json::text("Service does not exist"));
+    } else if (mode == "bluetooth-mute" &&
+               uri == "com.webos.service.audio/master/getVolume") {
+        // A Bluetooth speaker: the remote's mute key toggles the TV's mute, so the
+        // state is the parity of the keys sent.
+        Json status = Json::object();
+        status.set("volume", Json::numeric(22));
+        status.set("muteStatus", Json::flag(previousMuteKeys % 2 == 1));
+        status.set("soundOutput", Json::text("bt_soundbar"));
+        reply.set("returnValue", Json::flag(true));
+        reply.set("volumeStatus", status);
     } else if (mode == "audio-unknown-method" &&
                uri == "com.webos.service.audio/master/getVolume") {
         reply.set("returnValue", Json::flag(false));
@@ -1126,6 +1282,12 @@ int main(int argc, char **argv) {
         reply.set("returnValue", Json::flag(true));
         reply.set("IFA", Json::text(reset ? "fixture-ad-id-after"
                                             : "fixture-ad-id-before"));
+    } else if (mode == "menu-locale" &&
+               uri == "com.webos.settingsservice/getSystemSettings") {
+        // As a C6 on webOS 11.1: localeInfo only when no category is named.
+        reply.set("returnValue", Json::flag(true));
+        reply.set("settings", callPayload["category"].isString() ? Json::object()
+            : Json::parse("{\"localeInfo\":{\"locales\":{\"UI\":\"sv-SE\"}}}"));
     } else if (mode == "log-uploads" &&
                uri == "com.webos.service.settings/getSystemSettings") {
         // The `option` category as the test's file says, so a test can have LG switch a

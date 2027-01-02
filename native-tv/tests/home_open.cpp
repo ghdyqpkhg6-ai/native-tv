@@ -1,3 +1,4 @@
+#include "service/home_catalogue.hpp"
 #include "service/home_open.hpp"
 #include <cassert>
 #include <iostream>
@@ -79,6 +80,14 @@ int main() {
     assert(plan.rowId == "hdmi2");
 
     plan = planHomeOpen("dev", "hdmi3", apps, devices, channels);
+    assert(plan.handled && !plan.ok);
+
+    // The tuner's card, listed while the TV has channels, opens Live TV.
+    plan = planHomeOpen("dev", "livetv", apps, homeDevicesWithLiveTv(devices, channels), channels);
+    assert(plan.handled && plan.ok && plan.action == "launch");
+    assert(plan.appId == "com.webos.app.livetv" && plan.rowId == "livetv");
+    assert(!plan.launchParams.valid());
+    plan = planHomeOpen("dev", "livetv", apps, devices, channels);
     assert(plan.handled && !plan.ok);
 
     // A device with a CEC id has LG's HDMI app select it, as LG's own input picker does: a

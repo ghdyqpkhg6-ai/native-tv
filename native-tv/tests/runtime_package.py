@@ -585,6 +585,8 @@ class InstallerTests(unittest.TestCase):
             (self.install / "native/libcurl.so.4").stat().st_mode), 0o644)
 
     def test_first_install(self):
+        # Left in the package's folder by an older app: never the owner's settings.
+        self.put(self.source / "config.json", '{"port":1,"token":"stale"}\n')
         self.assertEqual(self.run_install()["action"], "installed")
         self.assert_runtime()
         self.assertEqual(json.loads((self.install / "config.json").read_text()), {"host": "127.0.0.1"})
@@ -608,6 +610,8 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.root / "ls-control.log").exists())
 
     def test_upgrade_preserves_state(self):
+        # Left in the package's folder by an older app: never the owner's settings.
+        self.put(self.source / "config.json", '{"port":1,"token":"stale"}\n')
         self.existing("9.0.0")
         before = [(self.install / name).read_bytes() for name in ("config.json", "home.json")]
         self.assertEqual(self.run_install()["action"], "upgraded")

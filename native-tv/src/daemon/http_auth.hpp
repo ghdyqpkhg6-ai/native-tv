@@ -2,6 +2,7 @@
 
 #include "daemon/http_server.hpp"
 #include <string>
+#include <vector>
 
 namespace nativetv {
 namespace daemon {
@@ -19,5 +20,11 @@ bool loopbackRequest(const HttpRequest &request);
 bool tokenMatchesConstantTime(const std::string &given, const std::string &expected);
 bool requestHasValidToken(const HttpRequest &request, const std::string &expected);
 bool requestIsAuthorized(const HttpRequest &request, const std::string &token);
+// A token is set and this request has it, or comes from the TV. Where only the token will do: a
+// browser signed in with the dashboard's password alone is authorised without having it.
+bool requestIsTokenHolder(const HttpRequest &request, const std::string &token);
+// Every value the Cookie header gives a name: another program on the TV's address, whatever its
+// port, can set one of the same name, which must not hide the right one.
+std::vector<std::string> cookieValues(const HttpRequest &request, const std::string &name);
 } // namespace daemon
 } // namespace nativetv

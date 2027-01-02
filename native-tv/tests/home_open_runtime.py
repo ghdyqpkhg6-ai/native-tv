@@ -198,6 +198,13 @@ def main():
             assert json.loads(body.decode("utf-8"))["error"] == \
                 "that is not on Native Tv Home"
 
+            # The TV has channels, so the tuner is an input too: it opens Live TV.
+            status, _, body = post(port, token, {"kind": "dev", "id": "livetv"})
+            assert status == 200 and json.loads(body.decode("utf-8")) == {"ok": True}
+            opened = [call for call in calls(details)
+                      if call["uri"] == "com.webos.applicationManager/launch"]
+            assert opened[-1]["payload"] == {"id": "com.webos.app.livetv"}
+
             # A channel tunes through the API adapter.
             status, _, body = post(port, token, {"kind": "ch", "id": "channel-1"})
             assert status == 200 and json.loads(body.decode("utf-8")) == {"ok": True}

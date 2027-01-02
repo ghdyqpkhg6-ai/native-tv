@@ -202,6 +202,18 @@ const Json &catalogueData() {
     "cat": "controls"
   },
   {
+    "id": "picture_profile",
+    "type": "select",
+    "name": "Picture Profile",
+    "cat": "controls"
+  },
+  {
+    "id": "tv_theme",
+    "type": "select",
+    "name": "TV Theme",
+    "cat": "controls"
+  },
+  {
     "id": "restart",
     "type": "button",
     "name": "Restart",
@@ -217,6 +229,12 @@ const Json &catalogueData() {
     "id": "power_on",
     "type": "button",
     "name": "Power On",
+    "cat": "controls"
+  },
+  {
+    "id": "power_switch",
+    "type": "switch",
+    "name": "Power Switch",
     "cat": "controls"
   },
   {
@@ -289,6 +307,12 @@ const Json &catalogueData() {
     "id": "oled_refresher_cycles",
     "type": "sensor",
     "name": "Pixel Refresher Cycles Completed",
+    "cat": "oled"
+  },
+  {
+    "id": "oled_gsr_stress_count",
+    "type": "sensor",
+    "name": "GSR Stress Events",
     "cat": "oled"
   },
   {
@@ -766,7 +790,7 @@ HaEntityFilterResult filterHaEntityCatalogue(const Json &catalogue,
         "oled_hours_until_compensation", "oled_compensation_status",
         "oled_hours_since_refresher", "oled_hours_until_refresher",
         "oled_refresher_status", "oled_short_cycles", "oled_refresher_cycles",
-        "oled_failure_alerts", "oled_asbl_dimmer", "oled_cell_type",
+        "oled_failure_alerts", "oled_gsr_stress_count", "oled_asbl_dimmer", "oled_cell_type",
         "tcon_firmware", "oled_screen_shift", "oled_logo_dimming",
         "pixel_refresher_schedule"
     };

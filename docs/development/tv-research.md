@@ -693,7 +693,9 @@ app in front. Remote Keys puts its own filter first.
   207, pause 119, stop 128, rewind 168, fast forward 208, volume up 115, volume
   down 114 and mute 113 acted as the remote's keys. A play/pause toggle that
   first asked `com.webos.service.acb/getForegroundAppInfo` (then
-  `com.webos.media`'s) and sent pause or play did nothing.
+  `com.webos.media`'s) and sent pause or play did nothing. Upstream
+  Glasshouse's later toggle (#2072) keeps a subscription to `com.webos.media/getForegroundAppInfo`
+  open instead of asking on the press; it names no TV it was tried on.
 - **A rebuild re-runs LG's `init()`s.** In Game mode each write of the key
   opened the Game Dashboard (`NL_GAMEDASHBOARD_ENTERED`,
   `"entered_by":"HotKey"` in `/var/log/messages`) on the C2. Launching an app
@@ -769,6 +771,27 @@ These measurements are from [Glasshouse](https://github.com/rorygallagher2024/gl
 - **OK from a filter.** Key code 28 (`KEY_ENTER`) sent through
   `networkinput/test/sendKeyCode` acted as OK on a C2 (webOS 9.2.2), for a remote
   whose own OK is the scroll wheel's press.
+
+## Buttons held (Glasshouse, B8, C1 and C2)
+
+These measurements are from [Glasshouse](https://github.com/rorygallagher2024/glasshouse)'s testing; they have not been repeated with Native Tv.
+
+- **`sendKeyCode` refuses the streaming buttons.** On an OLED65B8SLC (webOS 4.4.3) it answered `errorCode -1000,
+  "invalid key"` for 1037 (Netflix), whether the button was set or not. The same code written to `LGE RCU` went
+  through the filters.
+- **A filter's timer can launch an app on webOS 4.** On the same B8 a `genericTimer` callback set from a key handler
+  opened an input while the key was still down.
+- **A Magic Remote times some buttons itself.** Held, an MR22N on a C2 (webOS 9.2.2) sends another key, with nothing of
+  the button's own before or after:
+
+    | Button | Pressed | Held |
+    | --- | --- | --- |
+    | Guide | `KEY_GUIDE` | `KEY_LIST`: opened `com.webos.app.livemenu` |
+    | Settings | `KEY_SETTINGS` | `KEY_ADVANCE_SETTING`: opened `com.palm.app.settings` |
+
+    `KEY_LIST` is `Key_webOS_ProgramList` (795, Linux 787). An MR21N on a C1 (webOS 6.5.3), whose button has List printed on
+    it and Guide beside it, sends `KEY_LIST` pressed and `KEY_GUIDE` held. Its Input, held, sends only `KEY_INPUTHUB`
+    (`Qt.Key_Video`), the Home Hub key, though it has no such button.
 
 ## Native key filters (C5, webOS 11.2.0)
 
@@ -1535,6 +1558,9 @@ Measured on 21 October 2026, seconds after power-on.
   playing and `com.webos.service.apiadapter/audio/getMute` stays false.
   `apiadapter/audio/setMute { mute }` mutes it and shows LG's mute icon.
   Switching on from standby, or a reboot, clears the mute.
+- On a G3 (webOS 11.2.0) with a Bluetooth speaker (`bt_soundbar`), `setMuted`
+  shows LG's mute icon and the stats report it muted, but the speaker keeps
+  playing. The remote's own mute key silences it.
 - With sound through an ARC soundbar (`external_arc`),
   `com.webos.audio/setVolume` left the volume as it was. Not looked into
   further.
@@ -2201,3 +2227,102 @@ next cold start ran it at 44 s again.
 - **`luna://org.webosbrew.hbchannel.service/autostart` from a root shell** answers `Startup script already executed.`
   once the script has run. Otherwise it runs it and books the activity again, which is what the Homebrew Channel's page
   does when it opens. The boot hook calls it 90 s into a start that has had no `startup.sh`.
+
+## Findings from Glasshouse, December 2026
+
+[Glasshouse](https://github.com/rorygallagher2024/glasshouse) measured these on
+its contributors' TVs (its #1961, #1682, #1687, #1792, #1676 and #2460); Native Tv has not
+repeated them on a TV.
+
+- **The screen saver app's QML locale is always `en_US`.** On a C6 (webOS
+  11.1.0) set to Swedish, `Qt.formatDate` gave "Sunday 22 November". The menu
+  language is `localeInfo.locales.UI` in `getSystemSettings`; that TV leaves
+  `localeInfo` out when the request names category `option`, and gives it when
+  no category is named.
+- **Balance and the AV sync delays take numbers.** `audioBalance` and the
+  `avSync*` delays read back from `getSystemSettings` as text (`"0"`), but LG's
+  Settings writes them as JSON numbers (webOS 4.4.3, B8; webOS 9.2.2, C2). On
+  the C2, audiooutputd reads them with `pbnjson::JValue::asNumber<int>()`: a
+  string logs a pbnjson error and the amplifier gets 0.
+- **LG Channels needs `cdpsvc.lgtvcommon.com`.** It is LG Channels' content API;
+  blocked, its `/dashboard` and `/gnb` calls fail and the app shows NH501.
+- **A C9 names its Bluetooth output two ways** (its #2108). The setting is
+  `bt_soundbar`, and `master/getVolume` reports it as `ext_speaker_bt`.
+- **The ad servers take LG's macro-regions.** A C1 (webOS 6.5) looked up
+  `eu7.info.lgsmartad.com`; LG's SDP names use `eu7`, `af`, `as`, `la`, `me`
+  and `na` besides `aic`, `eic`, `kic` and `eu`.
+- **The Magic Remote sends a key when its pointer times out.** Code 1199,
+  `KEY_LGE_CURSOR_HIDE` (a G2, webOS 7.3.1), with nothing pressed (its #2392).
+- **sam lists a launched app late.** It answers a launch before `running` has the
+  app: a G3 (webOS 10.3) did not have LG's screen saver 14 ms later
+  (its #2440).
+- **A receiver can be two CEC devices.** An STR-AN1000 on a C1 is listed twice
+  with one name and physical address, as a tuner and as an audio system
+  (logical address 5). Waking it takes the audio system's (its #2109).
+- **`pnwash/jobScope` does not mean a panel cycle is running.** An OLED65E6V
+  (webOS 3) keeps it at 1 with the TV on and none running. `pnwash/state` starts
+  with 2 only while one does (its #2329).
+- **LG's update message outlives a block on its update servers.** It comes from
+  the details saved in `/mnt/lg/cmn_data/swupdate/Image_Update_Info.xml` and
+  `Package_Update_Info.xml`: a 55NANO796PC (webOS 5) showed it at every start,
+  with the update check off, until they were deleted (its #2349).
+- **Opening an empty input node runs modprobe.** webOS makes `/dev/input/event0`
+  to `event15` whether or not a device is behind each, and opening one with none
+  has the kernel run modprobe for its driver: 1.6 times a second on a B8 and 1.2
+  on a C2 with a retry every 5 s. `/sys/class/input` lists only the devices
+  there are.
+- **Each USB socket's 5 V has a switch, a GPIO** (its #2563, #2591, #2637, #2689):
+  1 is on, 0 is off, all exported in `/sys/class/gpio`. LG's `libdile_gpio.so.1`
+  gives the number by name, `GPIO_WR_USB1_CTRL` to `GPIO_WR_USB3_CTRL`, through
+  `DILE_GPIO_Initialize()` and `DILE_GPIO_GetGPIOPortNum(name, int *)`. What the
+  library itself does to answer was not looked into. LG's device manager writes
+  the same switches, and powers the sockets as the TV wakes.
+
+  | | USB 1 | USB 2 | USB 3 | The TV's own Wi-Fi and Bluetooth |
+  | --- | --- | --- | --- | --- |
+  | C2, webOS 9.2.2 | 97: `5-1`, `6-1` | 22: `7-1`, `8-1` | 44: `3-1`, `4-1` | `1-1`, `2-1` |
+  | OLED65C17LB (`O20_DVB`) and OLED65C1PUB (`O20_ATSC`), webOS 6.5.3 | 90: `4-1`, `8-1` | 95: `3-1`, `7-1` | 86: `2-1`, `6-1` | `5-1` |
+  | B8, webOS 4.4.3 | 90 | 95 | 14 | `generic-ehci.2` |
+
+  The C2's ports are in `/etc/usb_port_map_o22.conf`, in the order of the names;
+  the same file has another order for sets with a hub inside. The C1s and the B8
+  have no such file. On the C2 only 22 was switched, on the C1s all three, on the
+  B8 none. On the US C1 the full-speed ports of USB 2 and 3 (`7-1`, `6-1`) were not
+  looked at. Clearing a root hub's port power bit does not cut the 5 V.
+- **The panel service can answer empty just after start** (its #1901).
+  `getOledCellInfo` and `getOledTconInfo` then have no cell or a placeholder, so
+  they are asked again.
+- **Auto power off is `time.automaticStandBy`** (its #2558; a C2 on webOS 9.2.2
+  and a B8 on 4.4.3, both European). Hours as text: `"0"`, `"2"`, `"4"`, `"6"` or
+  `"8"`. `nopd` runs it from `/etc/palm/nop-conf.json`, with a toast 5 minutes and
+  an alert 1 minute before `tvpower` `powerOff`, and took each value written with
+  `setSystemSettings` within 3 seconds. `4` ends 15 minutes early; `0` matches no
+  policy. `com.webos.service.nop/getTimerInfo {"subscribe":true}` lists the timers
+  running. The policies need home mode, and hotel mode off; in Active Standby the
+  C2 ran none.
+- **The picture settings are kept per input, picture mode and dynamic range**, and
+  `getSystemSettings` for category `picture` names the three on screen in
+  `dimension` (`input`, `pictureMode`, `dynamicRange`). A write goes to those.
+- **LG's app marks a mode as adjusted** in `pictureSettingModified` when it writes
+  one of its settings, apart from the energy saving step (which has
+  `energySavingModified`) and reduced blue light. A number reads as text (`"85"`)
+  in a mode never adjusted and as a number after.
+- **One picture write can mix many settings**: 28 ms on a C2 and 56 ms on a B8. A
+  mode change reads back within 136 ms on the C2 and 41 ms on the B8.
+- **A B8 refuses a whole picture write for one value it does not take**
+  (`whiteBalanceMethod: "10"`) and names it in `errorKey`, so the rest are written
+  again without it (its #2460).
+
+## The panel's refresh rate (webOS 9.2.2, C2; webOS 4.4.3, B8)
+
+From upstream Glasshouse (its #2686 and #2692, MIT, Rory Gallagher); not read by Native Tv on a TV.
+
+- **`osd_irq` in `/proc/interrupts` counts the panel's refreshes**, so two reads give the rate. A 50 Hz
+  channel gave 100 a second on both, radio and menus 120. Not read with a 24 fps film or with VRR on.
+- **The rate of the last video stays**, through standby too. After a 50 Hz channel the menu layer is
+  drawn 50 times a second, not 60, and a page that makes 60 loses one frame in five. The TV app's own
+  frames would be held to 50 then as well.
+- **A muted 60 fps clip moves the TV back to 60 frames**, and it stays there after the clip. On the B8
+  the clip takes the player from what is playing.
+- **The C2 draws menus at 60 because its driver lets every second refresh through.** Glasshouse has an
+  experimental 120 that writes to the running kernel's memory. Not taken: a wrong write can stop the TV.

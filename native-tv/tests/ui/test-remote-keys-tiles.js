@@ -109,4 +109,73 @@ assert.ok(!/action:homeAssistant/.test(search), 'a key Home Assistant does not r
 assert.ok(!/no longer starts voice control/.test(search), 'and no note about voice control');
 console.log('  ok - Home Assistant is offered only on the keys it receives, with the microphone\'s note');
 
-console.log('ALL test-remote-keys-tiles.js assertions passed!\n');
+// What holding a key does: a second line on its tile, and a second side to its picker.
+var holdRow = { id: 'action:screenOff', opens: 'Screen off' };
+ctx.renderRemoteKeys({ writable: true, remoteKeys: { choices: choices.concat([
+  { id: 'action:screenOff', title: 'Screen off', kind: 'action' },
+  { id: 'media:volumeUp', title: 'Volume up', kind: 'media', pressOnly: true }
+]), keys: [
+  key('guide', 'Guide', { hold: holdRow }),
+  key('hulu', 'Hulu', { elsewhere: true, hold: holdRow }),
+  key('search', 'Search', { hold: { id: '', opens: '' } }),
+  key('netflix', 'Netflix', { holdNeedsPress: true })
+] } });
+html = els['apps-rk-list'].innerHTML;
+assert.strictEqual(els['apps-rk-summary'].textContent, '2 changed', 'a key with only a hold counts as changed');
+assert.ok(/rk-changed/.test(tile('guide')) && /As LG has it/.test(tile('guide')) && /rk-held[\s\S]*Screen off/.test(tile('guide')), 'the tile shows the press and the hold');
+assert.ok(/aria-label="Guide key: As LG has it\. Held: Screen off"/.test(tile('guide')));
+assert.ok(!/rk-held/.test(tile('search')) && !/rk-changed/.test(tile('search')), 'a key with no hold set looks as it did');
+assert.ok(!/<details/.test(html), 'a key changed only by its hold is not folded away');
+assert.ok(/onclick="resetRemoteKeys\(this\)"/.test(html));
+vm.runInContext('rkHolding = false', ctx);
+var pressed = picker('search');
+assert.ok(/data-value="nothing"/.test(pressed) && /data-value="media:volumeUp"/.test(pressed));
+assert.ok(/showRemoteKeyHold\(true\)/.test(pressed));
+vm.runInContext('rkHolding = true', ctx);
+var held = picker('guide');
+assert.ok(/class="rk-opt on"\s+data-value="action:screenOff"/.test(held), 'the hold\'s own choice is marked');
+assert.ok(/>No hold</.test(held));
+assert.ok(!/data-value="nothing"/.test(held) && !/data-value="media:volumeUp"/.test(held), 'what only a press can do is left out');
+assert.ok(/data-value="media:ok"/.test(held));
+var needsPress = picker('netflix');
+assert.ok(!/showRemoteKeyHold/.test(needsPress) && /pressing this key does first/.test(needsPress), 'a key that cannot have one yet says why');
+console.log('  ok - a hold shows on its tile and has its own choices');
+
+// Every key back: the holds too, the hold before its press, and nothing sent for the others.
+(async function () {
+  var posts = [], refuse = '', alerts = [];
+  ctx.confirm = function () { return true; };
+  ctx.alert = function (text) { alerts.push(text); };
+  ctx.loadApps = function () { return Promise.resolve(); };
+  ctx.fetch = function (url, options) {
+    var body = JSON.parse(options.body);
+    posts.push(body);
+    return Promise.resolve({ json: function () { return Promise.resolve(body.key === refuse ? { ok: false, error: 'refused' } : { ok: true }); } });
+  };
+  vm.runInContext('this.resetRemoteKeys = resetRemoteKeys; this.chooseRemoteKey = chooseRemoteKey; loadApps = this.loadApps', ctx);
+  var button = { classList: { add: function () {} }, dataset: { value: 'media:ok' } };
+  ctx.renderRemoteKeys({ writable: true, remoteKeys: { choices: choices, keys: [
+    key('guide', 'Guide', { hold: holdRow }), key('red', 'Red', { action: 'nothing', hold: holdRow }), key('search', 'Search', { hold: { id: '', opens: '' } })
+  ] } });
+  await ctx.resetRemoteKeys(button);
+  assert.deepStrictEqual(posts, [
+    { key: 'guide', action: 'lg', hold: true }, { key: 'red', action: 'lg', hold: true }, { key: 'red', action: 'lg' }
+  ]);
+  assert.deepStrictEqual(alerts, []);
+  posts.length = 0;
+  refuse = 'guide';
+  await ctx.resetRemoteKeys(button);
+  assert.strictEqual(posts.length, 1, 'it stops at the first the TV refuses');
+  assert.ok(/refused/.test(alerts[0]));
+
+  // A choice made on the Held side says so.
+  posts.length = 0;
+  ctx.document.querySelectorAll = function () { return []; };
+  vm.runInContext('rkOpen = "red"; rkHolding = true', ctx);
+  await ctx.chooseRemoteKey(button);
+  vm.runInContext('rkOpen = "red"; rkHolding = false', ctx);
+  await ctx.chooseRemoteKey(button);
+  assert.deepStrictEqual(posts, [{ key: 'red', action: 'open', id: 'media:ok', hold: true }, { key: 'red', action: 'open', id: 'media:ok' }]);
+  console.log('  ok - Set every key back clears the holds too, and a hold is sent as one');
+  console.log('ALL test-remote-keys-tiles.js assertions passed!\n');
+})().catch(function (error) { console.error(error); process.exit(1); });

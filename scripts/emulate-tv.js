@@ -170,11 +170,52 @@ async function main() {
     fs.writeFileSync(path.join(system, 'var/luna/preferences/paneltype_oled'), '');
   }
 
+  // The C2's USB sockets as Glasshouse read them, with a phone in USB 1 and a drive in
+  // USB 3, and a stand-in for the Python that asks LG's library for the switches.
+  if (model === 'c2') {
+    const usbFiles = {
+      '/etc/usb_port_map_o22.conf': JSON.stringify({
+        usbInfoString: [{ super: '6-1', high: '5-1', full: '5-1' }, { super: '0-0', high: '7-1', full: '8-1' },
+          { super: '4-1', high: '3-1', full: '3-1' }, { super: '2-1', high: '1-1', full: '1-1' }],
+        'built-in': [{ super: '2-1', high: '1-1', full: '1-1' }]
+      }),
+      '/usr/bin/python3': '#!/bin/sh\nprintf "1:97\\n2:22\\n3:44\\n"\n',
+      '/sys/bus/usb/devices/1-1/idVendor': '043e\n',
+      '/sys/bus/usb/devices/5-1/idVendor': '18d1\n',
+      '/sys/bus/usb/devices/4-1/idVendor': '0781\n'
+    };
+    for (const gpio of [97, 22, 44]) {
+      usbFiles[`/sys/class/gpio/gpio${gpio}/direction`] = 'out\n';
+      usbFiles[`/sys/class/gpio/gpio${gpio}/value`] = '1\n';
+    }
+    for (const f of Object.keys(usbFiles)) {
+      fs.mkdirSync(path.dirname(path.join(system, f)), { recursive: true });
+      fs.writeFileSync(path.join(system, f), usbFiles[f]);
+    }
+    fs.chmodSync(path.join(system, 'usr/bin/python3'), 0o755);
+    fs.mkdirSync(path.join(system, 'var/run'), { recursive: true });
+    fs.mkdirSync(path.join(system, 'sys/bus/usb/devices/4-1:1.0'));
+    fs.symlinkSync('../../drivers/usb-storage', path.join(system, 'sys/bus/usb/devices/4-1:1.0/driver'));
+  }
+
   const dummyJpg = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
   fs.writeFileSync(path.join(system, 'tmp/snapshots/netflix/snap.jpg'), dummyJpg);
   fs.writeFileSync(path.join(system, 'tmp/snapshots/youtube/snap.jpg'), dummyJpg);
   fs.writeFileSync(path.join(system, 'tmp/snapshots/plex/snap.jpg'), dummyJpg);
 
+
+  // LG's timers: off, with Auto power off at 4 hours as a B8 had it.
+  const timeSettings = path.join(root, 'time-settings.json');
+  const timeDescriptions = path.join(root, 'time-descriptions.json');
+  fs.writeFileSync(timeSettings, JSON.stringify({
+    onTimerEnable: 'off', onTimerHour: '7', onTimerMinute: '0', onTimerWeekday: '0',
+    offTimerEnable: 'off', offTimerHour: '23', offTimerMinute: '0', offTimerWeekday: '0',
+    automaticStandBy: '4'
+  }));
+  fs.writeFileSync(timeDescriptions, JSON.stringify([{
+    key: 'automaticStandBy', ui: { visible: true, active: true },
+    values: { arrayExt: ['0', '2', '4', '6', '8'].map(value => ({ value, visible: true, active: true })) }
+  }]));
 
   // Config with full controls enabled
   const cfg = path.join(dataDir, 'config.json');
@@ -214,6 +255,18 @@ async function main() {
   };
   fs.writeFileSync(path.join(dataDir, 'home.json'), JSON.stringify(homeCfg, null, 2));
 
+  // The picture settings of a console on HDMI 1, kept between calls as a TV keeps them.
+  const pictureFile = path.join(root, 'picture.json');
+  const picture = { contrast: 85, brightness: 50, color: 50, sharpness: 10, energySaving: 'off', gamma: 'medium',
+    colorTemperature: 0, whiteBalanceRed: [0, 0, 0], pictureSettingModified: {} };
+  fs.writeFileSync(pictureFile, JSON.stringify({
+    input: 'hdmi1', dynamicRange: 'sdr', mode: 'expert1',
+    modes: {
+      cinema: { ...picture, backlight: 60 }, expert1: { ...picture, backlight: 80 },
+      expert2: { ...picture, backlight: 40 }, game: { ...picture, backlight: 90 }
+    }
+  }));
+
   console.log(`\n======================================================`);
   console.log(`  📺 Starting Native Tv TV Emulator`);
   console.log(`  TV Model: ${profile.name}`);
@@ -228,7 +281,10 @@ async function main() {
       TVWEB_NODE_FREE: '1',
       TVWEB_LUNA_SEND: fakeLuna,
       NATIVETV_FAKE_LUNA_MODE: 'emulator',
+      NATIVETV_FAKE_PICTURE_FILE: pictureFile,
       NATIVETV_FAKE_LUNA_APPS: JSON.stringify(APPS),
+      NATIVETV_FAKE_TIME_SETTINGS_FILE: timeSettings,
+      NATIVETV_FAKE_TIME_DESCRIPTIONS_FILE: timeDescriptions,
       TVWEB_DATA_DIR: dataDir,
       TVWEB_STATS_SYSTEM_JSON: path.join(root, 'native-system.json')
     })

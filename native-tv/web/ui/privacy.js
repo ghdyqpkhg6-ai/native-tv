@@ -51,6 +51,10 @@ function renderSimple(d) {
       `<span class="ps-st${n ? ' warn' : ''}">${esc(n ? t('pv.areaOn', '{n} on', { n }) : t('common.off', 'Off'))}</span>` +
       `<div class="n">${esc(a.name)}</div><div class="d">${esc(a.detail)}</div>` +
       (n ? `<div class="on"><b>${esc(t('pv.stillOnLabel', 'Still on'))}</b> &middot; ${a.items.map(i => esc(i.label)).join(', ')}</div>` : '') +
+      // Each area switches off on its own, for whoever wants only, say, ad tracking off.
+      (n && d.consentWritable !== false
+        ? `<div class="btn-row"><button type="button" class="btn btn-tonal" data-area="${esc(a.id)}" onclick="switchAreaOff(this)">${esc(t('pv.areaOff', 'Switch off'))}</button></div>`
+        : '') +
       `</div>`;
   }).join('');
   const go = q('ps-go');
@@ -79,6 +83,16 @@ async function switchAllOff() {
     go.classList.remove('busy');
   }
   loadPrivacy();
+}
+
+async function switchAreaOff(button) {
+  button.disabled = true;
+  button.textContent = t('pv.switchingOff', 'Switching off\u2026');
+  try {
+    await sendCommand('privacyAreaOff', button.dataset.area);
+  } finally {
+    loadPrivacy();
+  }
 }
 
 // The links carry the token, as a download cannot send a header.

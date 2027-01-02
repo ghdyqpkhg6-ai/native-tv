@@ -29,7 +29,8 @@ void Application::route(const std::string &path) {
         if (std::unique_ptr<ScreenView> screen = registry_.create(path)) {
             screen_ = std::move(screen);
             currentRoute_ = path;
-            if (origin != "pin")
+            // Leaving a PIN screen keeps where the page before it came from.
+            if (origin != "pin" && origin != "pin:set")
                 cameFrom_ = origin;
             state_.screen = Screen::Kit; // no older view draws while a registered screen does
             state_.kitComponent = path;

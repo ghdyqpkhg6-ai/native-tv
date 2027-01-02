@@ -38,7 +38,20 @@ unsigned short unusedPort() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    // app_package_tls_fixture.py: URL ROOTS downloads one package over TLS.
+    if (argc == 3) {
+        std::string body;
+        long httpStatus = 0;
+        service::AppPackageDownloadFailure refused;
+        service::AppPackageFetcher::setFallbackRoots(argv[2]);
+        const bool fetched = service::AppPackageFetcher::downloadHttps(
+            argv[1], "tvweb/4.2.0", "", 1024,
+            [&body](const char *data, size_t size) { body.append(data, size); return true; },
+            httpStatus, refused);
+        std::cerr << refused.message << "\n";
+        return fetched && body == "package" ? 0 : 1;
+    }
     const std::string package("ipk\0binary\xffpayload", 18);
     const std::string large(128, 'x');
     const std::string prefix = "https://example.org/";

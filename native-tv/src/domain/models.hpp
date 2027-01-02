@@ -48,6 +48,7 @@ struct CardRow {
     std::string key, title;
     std::string group; // the kind of the apps in an "app" row, while the apps are sorted by kind
     bool posters = false;
+    bool appsPage = false; // the apps of the Apps page's list, which hides its own apps, not Home's
     std::vector<Card> cards;
 };
 struct Tab {
@@ -58,16 +59,18 @@ struct Tab {
 // on have none. joinKindRows puts them together again; `focused`, a row's index, follows its row.
 std::vector<CardRow> wrapKindRows(const std::vector<CardRow> &rows, size_t columns);
 void joinKindRows(std::vector<CardRow> &rows, size_t &focused);
-std::vector<Tab> homeTabs(const Json &catalogue);
+// `oneScroll`: Home itself holds the apps and the inputs (a theme with a dock), so they have no tab.
+std::vector<Tab> homeTabs(const Json &catalogue, bool oneScroll = false);
 std::vector<CardRow> homeRows(const std::string &tab, const Json &catalogue, const Json &discover,
                               const Json &guide);
 // Home for a theme with no feed (no top picks, no hero): Your apps, the inputs, and the panel's
 // figures as cards when `stats` carries them (an OLED TV's). Nothing here asks TMDB or YouTube.
 std::vector<CardRow> compactHomeRows(const Json &catalogue, const Json &guide, const Json &stats);
-// Home's rows for a theme with a dock: Search (when `search`) and Settings take the last places of
-// the first six apps, and the apps then run six to a row, the first row being the dock. The rows
-// that follow them are unchanged.
-std::vector<CardRow> dockRows(std::vector<CardRow> rows, bool search);
+// Home for a theme with a dock, as one scroll. The dock is Home's first apps with Search (when
+// `search`) and Settings in the last of its six places; under it come the Apps page's rows, a kind
+// each, then the top picks, the inputs and the rest of the feed. An app that only Home shows and the
+// dock has no room for is on a row of its own, so none is out of reach.
+std::vector<CardRow> dockRows(const Json &catalogue, const Json &discover, const Json &guide, bool search);
 // The ids hidden from a list of the layout: "app" (Home's apps), "dev", "ch", or "appsTab" (the Apps
 // tab's own apps; a catalogue from before it had a list hides there what Home hides).
 Json hiddenIds(const Json &catalogue, const std::string &list);

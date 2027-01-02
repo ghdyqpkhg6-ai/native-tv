@@ -757,7 +757,8 @@ class QuickScreen final : public ScreenView {
                     output["id"].string());
         } else if (level_ == Level::Input) {
             for (const Card &card : inputs(host))
-                add(Row::Kind::Choice, card.id, "hdmi", inputTitle(card), card.id, false,
+                add(Row::Kind::Choice, card.id, card.data["port"].string().empty() ? "tv" : "hdmi",
+                    inputTitle(card), card.id, false,
                     card.data["unused"].boolean(), inputOn(card),
                     card.data["unused"].boolean() ? msg("tv.quick.nothingConnected", "Nothing connected") : "");
         } else if (level_ == Level::Rows) {

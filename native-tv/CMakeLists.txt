@@ -65,6 +65,7 @@ add_library(nativetv_daemon src/daemon/app_tile_manager.cpp
   src/daemon/daily_backup_scheduler.cpp src/daemon/game_frame_rate.cpp
   src/daemon/home_boot_manager.cpp
   src/daemon/home_crash_breaker.cpp src/daemon/home_video_player.cpp src/daemon/app_closer.cpp
+  src/daemon/usb_power.cpp
   src/daemon/home_orchestrator.cpp
   src/daemon/home_probe_gate.cpp
   src/daemon/home_restore_manager.cpp
@@ -78,6 +79,7 @@ add_library(nativetv_daemon src/daemon/app_tile_manager.cpp
   src/daemon/screensaver_manager.cpp
   src/daemon/screensaver_control.cpp
   src/daemon/backup_restore.cpp
+  src/daemon/picture_profiles.cpp
   src/daemon/stats_collector.cpp
   src/daemon/retired_files.cpp
   src/daemon/launcher_sync.cpp
@@ -103,10 +105,16 @@ target_link_libraries(nativetv_daemon PUBLIC nativetv_core nativetv_client_confi
   Threads::Threads PkgConfig::CURL)
 target_link_libraries(nativetv_daemon PUBLIC nativetv_history)
 target_compile_options(nativetv_daemon PRIVATE -Wall -Wextra -Werror)
+set(CIVETWEB_STACK_SIZE 262144)
+if(NATIVETV_SANITIZE)
+  # The sanitizer's padded frames overflow that where setControl runs inside setControl
+  # (the privacy actions).
+  set(CIVETWEB_STACK_SIZE 1048576)
+endif()
 add_library(civetweb STATIC third_party/civetweb/src/civetweb.c)
 target_include_directories(civetweb PUBLIC third_party/civetweb)
 target_compile_definitions(civetweb PRIVATE USE_IPV6 NO_SSL NO_CGI NO_WEBSOCKET
-  NO_ZLIB NO_LUA NO_DUKTAPE USE_STACK_SIZE=262144)
+  NO_ZLIB NO_LUA NO_DUKTAPE USE_STACK_SIZE=${CIVETWEB_STACK_SIZE})
 target_link_libraries(civetweb PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 add_library(nativetv_http_server src/daemon/http_auth.cpp src/daemon/http_csrf.cpp
   src/daemon/http_caps.cpp src/daemon/http_frontdoor.cpp
@@ -132,7 +140,8 @@ add_library(nativetv_tv_services src/service/control_commands.cpp
   src/service/app_package_fetcher.cpp src/service/app_package_inspector.cpp
   src/service/app_package_policy.cpp src/service/app_install_preview.cpp
   src/service/app_install_space.cpp
-  src/service/admin_pin.cpp src/service/app_icons.cpp src/service/app_kinds.cpp src/service/backup.cpp
+  src/service/admin_pin.cpp src/service/dashboard_password.cpp src/service/secret_hash.cpp
+  src/service/app_icons.cpp src/service/app_kinds.cpp src/service/backup.cpp
   src/service/quick_access.cpp src/service/release_check.cpp src/service/release_update.cpp src/service/screen_time.cpp
   src/service/volume_ceiling.cpp src/service/keyboard.cpp
   src/service/screensaver_policy.cpp
@@ -195,7 +204,7 @@ if(BUILD_TESTING)
     if(DEFINED ENV{CI})
       message(FATAL_ERROR "OpenSSL is required for the custom-CA MQTT TLS test")
     endif()
-    message(WARNING "openssl not found: native-mqtt-tls will be skipped")
+    message(WARNING "openssl not found: native-mqtt-tls and native-app-package-tls will be skipped")
     set(OPENSSL_EXECUTABLE "")
   endif()
   find_program(NODE_EXECUTABLE node)
@@ -418,6 +427,10 @@ if(BUILD_TESTING)
   target_link_libraries(native-admin-pin-tests PRIVATE nativetv_tv_services)
   target_compile_options(native-admin-pin-tests PRIVATE -Wall -Wextra -Werror)
   add_test(NAME native-admin-pin COMMAND native-admin-pin-tests)
+  add_executable(native-dashboard-password-tests tests/dashboard_password.cpp)
+  target_link_libraries(native-dashboard-password-tests PRIVATE nativetv_tv_services)
+  target_compile_options(native-dashboard-password-tests PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME native-dashboard-password COMMAND native-dashboard-password-tests)
   add_executable(native-app-icons-tests tests/app_icons.cpp)
   target_link_libraries(native-app-icons-tests PRIVATE nativetv_tv_services)
   target_compile_options(native-app-icons-tests PRIVATE -Wall -Wextra -Werror)
@@ -434,6 +447,8 @@ if(BUILD_TESTING)
   target_link_libraries(native-child-tests PRIVATE nativetv_daemon)
   target_compile_options(native-child-tests PRIVATE -Wall -Wextra -Werror)
   add_test(NAME native-child COMMAND native-child-tests)
+  # Counts context switches, which other tests running beside it add to.
+  set_tests_properties(native-child PROPERTIES RUN_SERIAL TRUE)
   add_executable(native-fake-luna-send tests/fake_luna_send.cpp)
   target_link_libraries(native-fake-luna-send PRIVATE nativetv_core Threads::Threads)
   target_compile_options(native-fake-luna-send PRIVATE -Wall -Wextra -Werror)
@@ -488,6 +503,9 @@ if(BUILD_TESTING)
   target_link_libraries(native-app-package-fetcher-tests PRIVATE nativetv_http_server)
   target_compile_options(native-app-package-fetcher-tests PRIVATE -Wall -Wextra -Werror -UNDEBUG)
   add_test(NAME native-app-package-fetcher COMMAND native-app-package-fetcher-tests)
+  add_test(NAME native-app-package-tls COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/app_package_tls_fixture.py"
+    "$<TARGET_FILE:native-app-package-fetcher-tests>" "${OPENSSL_EXECUTABLE}")
   add_executable(native-app-package-inspector-tests tests/app_package_inspector.cpp)
   target_link_libraries(native-app-package-inspector-tests PRIVATE nativetv_tv_services)
   target_compile_options(native-app-package-inspector-tests PRIVATE
@@ -733,6 +751,10 @@ if(BUILD_TESTING)
   target_link_libraries(native-game-frame-rate-tests PRIVATE nativetv_daemon)
   target_compile_options(native-game-frame-rate-tests PRIVATE -Wall -Wextra -Werror -UNDEBUG)
   add_test(NAME native-game-frame-rate COMMAND native-game-frame-rate-tests)
+  add_executable(native-picture-profiles-tests tests/picture_profiles.cpp)
+  target_link_libraries(native-picture-profiles-tests PRIVATE nativetv_daemon)
+  target_compile_options(native-picture-profiles-tests PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME native-picture-profiles COMMAND native-picture-profiles-tests)
   add_executable(native-hostname-cache-tests tests/hostname_cache.cpp)
   target_link_libraries(native-hostname-cache-tests PRIVATE nativetv_daemon)
   target_compile_options(native-hostname-cache-tests PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -757,6 +779,13 @@ if(BUILD_TESTING)
   add_test(NAME native-tvwebctl-scope COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/tvwebctl_scope_test.sh
            ${CMAKE_CURRENT_SOURCE_DIR}/lifecycle/tvwebctl)
   set_tests_properties(native-tvwebctl-scope PROPERTIES TIMEOUT 60)
+  add_executable(native-usb-power-tests tests/usb_power.cpp)
+  target_link_libraries(native-usb-power-tests PRIVATE nativetv_daemon)
+  target_compile_options(native-usb-power-tests PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME native-usb-power COMMAND native-usb-power-tests)
+  # tvwebctl's restore of the sockets, on files of its own; runs anywhere.
+  add_test(NAME native-tvwebctl-usb COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/tvwebctl_usb_test.sh
+           ${CMAKE_CURRENT_SOURCE_DIR}/lifecycle/tvwebctl)
   add_executable(native-services-keeper-tests tests/services_keeper.cpp)
   target_link_libraries(native-services-keeper-tests PRIVATE nativetv_daemon)
   target_compile_options(native-services-keeper-tests PRIVATE -Wall -Wextra -Werror)
@@ -794,6 +823,8 @@ if(BUILD_TESTING)
     NATIVETV_FAKE_LUNA_SEND="$<TARGET_FILE:native-fake-luna-send>")
   add_dependencies(native-volume-ceiling-runtime-tests native-fake-luna-send)
   add_test(NAME native-volume-ceiling-runtime COMMAND native-volume-ceiling-runtime-tests)
+  # Its checks come every 50 ms, which a loaded machine falls behind.
+  set_tests_properties(native-volume-ceiling-runtime PROPERTIES RUN_SERIAL TRUE)
   add_executable(native-mqtt-tls-probe tests/mqtt_tls_probe.cpp)
   target_link_libraries(native-mqtt-tls-probe PRIVATE nativetv_daemon)
   target_compile_options(native-mqtt-tls-probe PRIVATE -Wall -Wextra -Werror)
@@ -834,7 +865,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui/run.js")
   add_test(NAME native-service-port COMMAND ${NODE_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/service-port.js" "$<TARGET_FILE:nativetv-service>")
-  set_tests_properties(native-mqtt-tls native-process-contract native-ui-suites native-service-port
+  set_tests_properties(native-mqtt-tls native-app-package-tls native-process-contract native-ui-suites native-service-port
     PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME native-service-stuck-child-reaper COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/stuck_child_reaper_runtime.py"
@@ -972,6 +1003,9 @@ if(NATIVETV_BUILD_CLIENT)
     target_compile_definitions(native-navigation-walk-tests PRIVATE NATIVETV_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_compile_options(native-navigation-walk-tests PRIVATE -Wall -Wextra -Werror)
     add_test(NAME native-navigation-walk COMMAND native-navigation-walk-tests)
+    # The theme that lays Home and Settings out differently.
+    add_test(NAME native-navigation-walk-apple COMMAND native-navigation-walk-tests)
+    set_tests_properties(native-navigation-walk-apple PROPERTIES ENVIRONMENT "NAVWALK_THEME=n-apple-tv")
     add_executable(native-dashboard-tests tests/dashboard_screens.cpp)
     target_link_libraries(native-dashboard-tests PRIVATE nativetv_presentation)
     target_compile_definitions(native-dashboard-tests PRIVATE NATIVETV_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

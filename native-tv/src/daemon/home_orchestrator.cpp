@@ -77,6 +77,11 @@ void HomeOrchestrator::stop() {
     preloadHoldTimer_ = 0;
 }
 
+void HomeOrchestrator::cancelWake() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    cancelWakeLocked();
+}
+
 void HomeOrchestrator::cancelWakeLocked() {
     if (wakeTimer_ && deps_.cancel) deps_.cancel(wakeTimer_);
     wakeTimer_ = 0;

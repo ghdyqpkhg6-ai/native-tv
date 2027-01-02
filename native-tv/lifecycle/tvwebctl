@@ -26,6 +26,9 @@ CONFIG=${TVWEB_CONFIG:-/var/lib/tvweb/config.json}
 NATIVE_ENV=${TVWEB_NATIVE_ENV:-/var/lib/tvweb/native.env}
 ASSETS=${TVWEB_ASSETS:-/var/lib/tvweb/assets}
 PROC_ROOT=${TVWEB_PROC_ROOT:-/proc}
+# The numbers of the USB sockets' switches the server turned off, one a line.
+USB_OFF=${TVWEB_USB_OFF:-/var/run/tvweb-usb-off}
+GPIO=${TVWEB_GPIO:-/sys/class/gpio}
 # Where LG's apps are: what tells a TV from a computer (see the scope below).
 PALM_APPS=${TVWEB_PALM_APPS:-/usr/palm/applications}
 STUCK_SETTLE_MS=${TVWEB_STUCK_SETTLE_MS:-3000}
@@ -270,6 +273,23 @@ restore_remote_keys() {
     "$DAEMON" --restore-remote-keys --config "$CONFIG" --assets-root "$ASSETS" >/dev/null 2>&1
 }
 
+# Power back to the USB sockets the server turned off, which would otherwise stay
+# off until the TV restarts. In shell, so that it works whatever state the daemon
+# is in, and only for the numbers in src/daemon/usb_power.cpp: any other GPIO
+# switches something else.
+release_usb() {
+  [ -f "$USB_OFF" ] || return 0
+  left=
+  while read -r pin; do
+    case "$pin" in
+      22|44|86|90|95|97)
+        echo 1 > "$GPIO/gpio$pin/value"
+        [ "$(cat "$GPIO/gpio$pin/value" 2>/dev/null)" = 1 ] || left=1 ;;
+    esac
+  done < "$USB_OFF" 2>/dev/null
+  [ -n "$left" ] || rm -f "$USB_OFF"
+}
+
 # A daemon restarted this many times in RESTART_WINDOW seconds is not coming
 # back soon: Native Tv Home's page would wait on black, so LG's Home gets its
 # place back until a daemon stays up.
@@ -289,6 +309,9 @@ counted_restart() {
   [ "$restarts" -eq "$RESTART_LIMIT" ] &&
     echo "$(date): $restarts restarts in ${RESTART_WINDOW}s - LG's Home given back its place" >> "$RESTARTS"
   release_home
+  # The daemon waits a minute before it turns any off again, so one that keeps
+  # failing sooner leaves them on.
+  release_usb
 }
 
 # The watchdog loop. Runs as its own detached process; restarts only the app,
@@ -396,7 +419,7 @@ case "$1" in
   start)   start_app; start_watch ;;
   # Native Tv Home's page is only a wait for the server, so a server stopped
   # on purpose gives LG's Home its place back; its next start takes it again.
-  stop)    stop_watch; stop_app; release_home ;;
+  stop)    stop_watch; stop_app; release_usb; release_home ;;
   restart) stop_watch; stop_app; sleep 1; start_app; start_watch ;;
   watch)   watch_loop ;;
   # Before uninstalling: LG's Home screen layout back, and the input tiles added here off it.

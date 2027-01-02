@@ -47,6 +47,15 @@ std::string readTrimmed(const std::string &root, const std::string &path) {
     return trim(value);
 }
 
+// Whether a panel cycle runs: pnwash/state starts with 2 while one does. jobScope is read
+// only where there is no state file, as an OLED65E6V (webOS 3) keeps it at 1 with the TV on
+// and no cycle running.
+bool panelCycleRunning(const std::string &root) {
+    if (exists(rootedPath(root, "/mnt/lg/cmn_data/pnwash/state")))
+        return readTrimmed(root, "/mnt/lg/cmn_data/pnwash/state").compare(0, 1, "2") == 0;
+    return readTrimmed(root, "/mnt/lg/cmn_data/pnwash/jobScope") == "1";
+}
+
 bool parseIntPrefix(const Json &value, double &number) {
     std::string text;
     if (value.isString()) {
@@ -256,10 +265,7 @@ Json oledCareResponse(const OledCareSources &sources) {
     const bool hasGsrStatus = hasTpcMonitoring;
     const bool gsrActive = !gsrOff;
 
-    const std::string state = readTrimmed(root, "/mnt/lg/cmn_data/pnwash/state");
-    const std::string jobScope = readTrimmed(root, "/mnt/lg/cmn_data/pnwash/jobScope");
-    const bool running = (!state.empty() && state[0] == '2') || jobScope == "1";
-    const Json comp = names::compensationStatus(running);
+    const Json comp = names::compensationStatus(panelCycleRunning(root));
     const std::string displayStatus = sources.displayStatus["status"].isString()
         ? sources.displayStatus["status"].string() : "schedule";
     const Json live = sources.liveProtections;
@@ -391,10 +397,7 @@ Json oledStatsObject(const OledCareSources &sources) {
                                   exists(rootedPath(root, "/mnt/lg/cmn_data/pnwash/autoOffRsInterval"));
     const Json asbl = hasTpcMonitoring ? Json::text(tpcOff ? "Disabled" : "Active") : Json();
     const Json gsr = hasTpcMonitoring ? Json::text(gsrOff ? "Disabled" : "Active") : Json();
-    const std::string state = readTrimmed(root, "/mnt/lg/cmn_data/pnwash/state");
-    const std::string jobScope = readTrimmed(root, "/mnt/lg/cmn_data/pnwash/jobScope");
-    const bool running = (!state.empty() && state[0] == '2') || jobScope == "1";
-    const Json comp = names::compensationStatus(running);
+    const Json comp = names::compensationStatus(panelCycleRunning(root));
     const std::string rawStatus = sources.displayStatus["status"].isString() &&
                                   !sources.displayStatus["status"].string().empty()
         ? sources.displayStatus["status"].string() : "schedule";

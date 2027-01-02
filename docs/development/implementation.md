@@ -160,6 +160,13 @@ OLED65G5WUA (webOS 10) on optical showed a level of 10 that no change moved.
 So when the TV refuses a volume or mute change with "Current Scenario doesn't
 support", the volume counts as not changeable until the sound goes elsewhere.
 
+A mute on a Bluetooth output (`bt_soundbar`, `tv_speaker_bluetooth`,
+`tv_speaker_bt_surround`, by the same service's `soundOutput`) is sent as the
+remote's mute key, 113 through `com.webos.service.networkinput/test/sendKeyCode`,
+because `com.webos.audio/setMuted` leaves the speaker playing. The key toggles,
+so it is pressed only when the service's `muteStatus` differs from the state
+asked for. Other outputs, a refused key, or no `muteStatus` keep `setMuted`.
+
 The TV's DNS name in the stats, `hostname`, is a reverse lookup of its IPv4
 address on the home network, `address`. It is looked up in the background and
 never on a request: the stats carry the cached answer, and the first after a
@@ -372,6 +379,35 @@ link would. It is refused while the PIN is the default, since anyone on the
 network could try 0000 and would get the token. Onboarding sets the PIN on the
 TV-only setup route (`action: "adminPin"`), and the first PIN from the network
 needs the token, so a machine on a token-less install cannot set it first.
+While the dashboard has a password, `/api/admin/login` answers nobody, signed in
+or not: the PIN would otherwise hand out the token, which opens more than the
+password does.
+
+## Dashboard password
+
+`service/dashboard_password.{hpp,cpp}` keeps the web dashboard's optional
+password in `dashboard-password.json`, hashed as the PIN is
+(`service/secret_hash`) but with 100,000 rounds, and the browsers signed in with
+it. A browser's key is 256 random bits; the file has its SHA-256, so a restart
+signs nobody out and the file lets nobody in. A file that is there and is not
+usable counts as a password nothing matches, and only the TV can clear it.
+
+A hash is worked out without holding the lock that every request takes to check
+its cookie, one at a time, so a wrong try is counted before it is hashed:
+guesses sent at once would otherwise all pass the limit.
+
+The gate is the first thing in `HttpFrontDoor::dispatch()`. While a password is
+set, a request that is not from the TV (`loopbackRequest()`), has no valid token
+and carries no signed-in `nativetv_signin` cookie is answered by
+`answerSignedOut()` alone: the sign-in route, the static files, or a 401 with
+`"password": true`, on which `ui/core.js` raises the sign-in. Nothing falls
+through from it, so a new route is covered without being listed, and so is a
+path the static handler decodes but the routes do not.
+
+A signed-in browser passes the gate without having the token.
+`requestIsTokenHolder()` is the check where only the token will do; testing that
+a token is configured is not enough. The TV turns a forgotten password off with
+`passwordOff`, an action of the TV-only `POST /api/setup`.
 
 ## TV pages and their design system
 
@@ -728,6 +764,11 @@ the same codes as the dashboard's media buttons (OK 28, play 207, pause 119, sto
 rewind 168, fast forward 208, volume up 115, volume down 114, mute 113;
 volume repeats while the key is held). Those keys go through the chain again, and the
 filter names none of them, so they reach LG's filters and the app in front.
+`media:playPause` has no code of its own. It sends pause while the player in front is `playing` and
+play in any other state, from a `com.webos.media/getForegroundAppInfo` subscription the filter opens
+only once a key is set to it. With no player it sends OK on an HDMI input (`global.isForegroundApp`),
+which HDMI-CEC carries to the device, and play elsewhere, so it never presses what a menu has in
+focus. A subscription that ends forgets the state, and the next press opens it again.
 A key set to an action holds `action:` and its name (`action:screenOff`, `action:powerOff`) and its
 press calls `com.webos.service.tvpower` `/power/turnOffScreen` or `/power/powerOff` with `{}`, the
 two calls the daemon makes itself for the same actions. Screen off and Power off are offered only
@@ -751,6 +792,32 @@ on. OK is `media:ok`, KEY_ENTER (28), for a remote whose own OK is the scroll wh
 filter against stand-ins for the compositor's objects, which shows what the script does and not what
 the compositor allows. Only the JavaScript filter has actions: webOS 11's native key handling only
 launches apps, as it has no media controls either.
+
+What holding a key does is kept beside its press, in `holds` (`{ "guide": "com.webos.app.hdmi1" }`), with
+`holdCodes`, the Linux code of each such key that has one to send. Ported from Glasshouse (#2495, #2503, #2550).
+The filter does nothing as one of these keys goes down. Its `genericTimer` runs the hold after 600 ms; let
+go sooner, the press runs on the release. Screen off and Power off set to a hold run on its release, so the
+release does not reach a TV that has just gone dark. A key with no hold takes none of this path and acts as
+it goes down. An earlier filter ignores `holds`, and a value without them is what earlier releases wrote.
+
+A short press of a key LG still has is sent again with `networkinput/test/sendKeyCode`, and the filter lets that
+one press and release through (`nativeTvPassKey`, forgotten after 3 s if it never comes). The code is read from
+LG's key table, `/usr/share/X11/xkb/keycodes/lg`, by the key's Qt name, less the 8 xkb adds. The service refuses
+the streaming buttons' codes (Netflix is 1037), so a key above 511, or missing from the table, is offered a hold
+only once its press is set. A code the service refuses all the same costs that one press: the filter then leaves
+the key to LG, with no hold, until the keys are read again. Glasshouse has its server write those codes to the remote's input device instead;
+that would leave a short press of Netflix dead while the server is not running, so it is not done here.
+
+Where a hold cannot be timed or a press could not go back to LG, the key does what it does with no hold: every
+step is inside a `try`, and the handler still ends in `NextPolicy` on an error.
+
+A Magic Remote times some buttons itself and sends another key once for a button held: List
+(`Key_webOS_ProgramList`) for Guide, the Home Hub key (`Qt.Key_Video`) for Input. The filter does the button's hold for
+that key, at once, and leaves it to LG while the button has none. An MR21N sends List pressed and Guide held.
+While the pairing file names one, `swapped` is written beside a Guide hold and the filter takes the two the other way
+round. The daemon reads the pairing file when a key is set and at each start, so a remote paired later counts
+from the next start. The filter is not told which remote a key came from.
+
 LG's files are never written. configd has no way to
 delete a value, so **As LG has it** on every key leaves the filter in the
 chain, passing every key on, and `tvwebctl restore-keys` takes it out, deletes
@@ -767,7 +834,11 @@ sees them, so there is nothing to change.
 The compositor reloads only on a change of the key's value: configd says
 nothing to a subscriber when the same list is written again. When an update
 changes the filter file, the entry is taken out and put back, two writes, the
-only time the chain is written while a key is set.
+only time the chain is written while a key is set. The daemon does this at its
+start (the Home orchestrator's, whether Native Tv Home is on or off, once it has
+read the settings an earlier build may have left) and again whenever a key is
+set: it compares `native/remotekeys-filter.js`, which the update brought, with the
+installed copy.
 
 A file with a syntax error costs only its own entry: the loader catches the
 exception and logs it, and LG's filters still load. The filter's own console
@@ -987,7 +1058,9 @@ both tiers. It is a manually selected subset verified against
 (18 October 2026); its MIT notice is carried in the module. The set includes
 Google/DoubleClick, Amazon, Microsoft/Xandr, advertising exchanges and app
 analytics. Playback, authentication, shared CDN and LG platform domains are
-left out of this expansion.
+left out of this expansion. Two more ad companies, `eu-ssp-pix.adstk.io` and
+`media.bidr.io`, come from upstream Glasshouse's capture of a B8 (webOS 4.4.3) opening
+the Content Store.
 
 The TV scans the hosts file during resolution, so this is deliberately a
 small selection rather than the upstream list's tens of thousands of names.
@@ -1427,7 +1500,9 @@ to each release's draft, before it is published (a pre-release is never "latest"
 name Native Tv's app id, an `x.y.z` version and a 64-digit SHA-256; the release
 and `.ipk` links are then built from that version, not read from the file. The
 request is libcurl through `AppPackageFetcher`, cancelled after 20 seconds, and
-the manifest is read to 64 KB. A server built from a clone reports its version
+the manifest is read to 64 KB. A download whose certificate check fails is tried
+once more with the roots in `assets/ca-roots.pem`, still verified: GitHub's release
+files chain to ISRG Root X1, which a webOS 4.9.5 TV's own list lacks. A server built from a clone reports its version
 without the `+commit` suffix, and says it was built from source.
 
 The result is reported in `/api/update`'s `release` block (the route is the
@@ -1519,7 +1594,7 @@ restart checks again, once.
 ## Settings backups
 
 `service/backup` makes a JSON file of the LG settings `lg_settings`
-has rows for, in its promotions, sound, devices and hdmi sections, and of an
+has rows for, in its promotions, sound, devices, hdmi and timers sections, and of an
 allowlist of Native Tv's own settings. A restore reads the TV's rows first and
 sets, through `lgsettings.set`, only those this TV has, that differ, whose
 value it offers (its choices and ranges are narrowed per TV) and that LG does
