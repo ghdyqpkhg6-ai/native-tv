@@ -378,6 +378,7 @@ class HttpFrontDoor {
                                 bool closeConnection = false, const std::string &code = "") const;
     void handleHomeWallpaperUpload(HttpExchange &exchange) const;
     void sendGallery(HttpExchange &exchange) const;
+    Json photoSaverSettings() const;
     void sendGalleryError(HttpExchange &exchange, service::GalleryResult result, const std::string &error) const;
     void handleGalleryUpload(HttpExchange &exchange) const;
     void handleGalleryChange(HttpExchange &exchange) const;

@@ -655,7 +655,8 @@ void options(Rows &rows, const Json &data, const Json &caps) {
                 if (minutes == now)
                     at = options.size();
                 options.push_back({word(minutes), saverWritable ? post(Operation::SetScreenTime,
-                                                                        fields({{"saverMinutes", choice}}))
+                                                                        fields({{"saverMinutes", choice},
+                                                                                {"saverSource", Json::text("video")}}))
                                                                  : Command()});
             }
             if (!options.empty())

@@ -209,6 +209,25 @@ def main():
 
             assert saver() == "clock", "the live wallpapers are off"
 
+            # Its settings: a time and what it shows are saved together, the seconds alone.
+            def save(body):
+                status, _, answer = request(tv.port, "/api/screentime", TOKEN, {"Content-Type": "application/json"},
+                                            "POST", json.dumps(body).encode())
+                return status, answer
+
+            shown = lambda: tv.read("/api/home/catalogue?view=1")["saver"]
+            assert shown() == {"source": "clock", "minutes": 0, "seconds": 20}
+            assert save({"saverMinutes": 5, "saverSource": "aurelle"})[0] == 200
+            assert save({"saverSeconds": 30})[0] == 200
+            assert shown() == {"source": "aurelle", "minutes": 5, "seconds": 30} and saver() == "aurelle"
+            photos = tv.read("/api/screensaver")["photos"]
+            assert photos["sources"] == [{"id": "aurelle", "count": 1}, {"id": "gallery", "count": 2}], photos
+            assert photos["writable"] is True and photos["minutes"] == 5 and photos["source"] == "aurelle"
+            assert photos["seconds"] in photos["secondChoices"] and photos["minutes"] in photos["choices"]
+            for bad in ({"saverSeconds": 4}, {"saverSeconds": 601}, {"saverSeconds": 20.5}, {"saverSource": "clock"}):
+                assert save(bad)[0] == 400, bad
+            assert shown() == {"source": "aurelle", "minutes": 5, "seconds": 30}
+
         for source, expected in (("aurelle", "aurelle"), ("gallery", "gallery")):
             with Tv(binary, fake_luna, root, screenTime={"saverMinutes": 5, "saverSource": source}) as tv:
                 status, _, body = request(tv.port, "/api/home/beat", TOKEN, {"Content-Type": "application/json"},

@@ -164,6 +164,7 @@ bool validSetting(const std::string &section, const std::string &key,
             return false;
         }
         if (key == "saverSource") return screenTimeSaverSource(value);
+        if (key == "saverSeconds") return screenTimeSaverSeconds(value);
         if (key == "saverVideo")
             return value.isString() && value.string().size() <= 255 && value.string().find("..") == std::string::npos;
         if (key == "bedtimeStart" || key == "bedtimeEnd") return validClock(value);
@@ -182,7 +183,7 @@ std::vector<std::string> backupSettingKeys(const std::string &section) {
     if (section == "history") return {"enabled"};
     if (section == "backup") return {"daily"};
     if (section == "screenTime")
-        return {"enabled", "dailyMinutes", "idleMinutes", "saverMinutes", "saverVideo", "saverSource",
+        return {"enabled", "dailyMinutes", "idleMinutes", "saverMinutes", "saverVideo", "saverSource", "saverSeconds",
                 "bedtimeStart", "bedtimeEnd", "action", "appAction", "apps"};
     if (section == "volumeCeiling")
         return {"enabled", "maxVolume", "nightMaxVolume", "nightStart", "nightEnd",

@@ -103,6 +103,8 @@ bool validField(const std::string &key, const Json &value) {
     }
     if (key == "saverSource")
         return screenTimeSaverSource(value);
+    if (key == "saverSeconds")
+        return screenTimeSaverSeconds(value);
     if (key == "saverVideo")
         return value.isString() && value.string().size() <= 255 && value.string().find("..") == std::string::npos &&
                value.string().find('\\') == std::string::npos && (value.string().empty() || value.string()[0] != '/');
@@ -124,7 +126,8 @@ bool validField(const std::string &key, const Json &value) {
 bool knownField(const std::string &key) {
     return key == "enabled" || key == "dailyMinutes" || key == "idleMinutes" || key == "bedtimeStart" ||
            key == "bedtimeEnd" || key == "action" || key == "appAction" || key == "apps" ||
-           key == "saverMinutes" || key == "saverVideo" || key == "saverSource";
+           key == "saverMinutes" || key == "saverVideo" || key == "saverSource" ||
+           key == "saverSeconds";
 }
 
 std::vector<std::string> patchKeys(const Json &patch) {
@@ -166,6 +169,14 @@ bool screenTimeSaverSource(const Json &value) {
     const std::string source = value.string();
     return value.isString() && (source == "video" || source == "gallery" || source == "aurelle");
 }
+const std::vector<int> &screenTimeSaverSecondChoices() {
+    static const std::vector<int> choices = {10, 20, 30, 60, 300};
+    return choices;
+}
+bool screenTimeSaverSeconds(const Json &value) {
+    return value.isNumber() && value.number() >= 5 && value.number() <= 600 &&
+           value.number() == static_cast<int>(value.number());
+}
 bool screenTimeValidClock(const Json &value) { return validClock(value); }
 
 bool validateScreenTimePatch(const Json &patch, Json &value, std::string &error) {
@@ -194,6 +205,7 @@ Json screenTimeSettings(const Json &configDocument, bool allowPower, bool hasHom
     settings.set("saverMinutes", Json::numeric(0));
     settings.set("saverVideo", Json::text(""));
     settings.set("saverSource", Json::text("video"));
+    settings.set("saverSeconds", Json::numeric(20));
     settings.set("bedtimeStart", Json::text(""));
     settings.set("bedtimeEnd", Json::text(""));
     settings.set("action", Json::text("off"));

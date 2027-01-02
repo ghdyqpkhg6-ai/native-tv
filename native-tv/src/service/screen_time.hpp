@@ -30,6 +30,9 @@ const std::vector<int> &screenTimeSaverChoices();
 // What it shows: "video", a live wallpaper; "gallery", the wallpaper gallery's pictures; "aurelle", only the
 // photographs sent from Aurelle (service/home_gallery.hpp).
 bool screenTimeSaverSource(const Json &value);
+// How long a photograph stays, in seconds: 5 to 600. The choices are what the pages offer.
+const std::vector<int> &screenTimeSaverSecondChoices();
+bool screenTimeSaverSeconds(const Json &value);
 
 // Whether a value is a clock time as the settings hold one: "HH:MM", or "" for none.
 bool screenTimeValidClock(const Json &value);

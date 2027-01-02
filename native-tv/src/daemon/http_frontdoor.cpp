@@ -2281,7 +2281,42 @@ void HttpFrontDoor::sendScreensaverList(HttpExchange &exchange) const {
     response.set("lgSettings", screensaverTimerRows(service::lgSettingsResponse(
         {"screensaver"}, settingsData["settings"], settingsData["descriptions"],
         settingsData["dimensions"], Json::object())["rows"]));
+    response.set("photos", photoSaverSettings());
     sendMetricsJson(exchange, response.dump());
+}
+
+// Fork: the photo screen saver, for its page in Settings (domain/dashboard.cpp): what is chosen, what can be,
+// and how many pictures each source has. The gallery's count includes the photographs sent from Aurelle.
+Json HttpFrontDoor::photoSaverSettings() const {
+    Json document = Json::object();
+    document.set("screenTime", currentConfigDocument()["screenTime"]);
+    const Json settings = service::screenTimeSettings(document, config_.allowPower, true);
+    const service::GalleryCounts pictures =
+        service::galleryCounts(service::homeWallpaperStatus(dataRoot_)["gallery"]);
+    const auto numbers = [](const std::vector<int> &values) {
+        Json list = Json::array();
+        for (int value : values)
+            list.add(Json::numeric(value));
+        return list;
+    };
+    const auto source = [](const char *id, size_t count) {
+        Json entry = Json::object();
+        entry.set("id", Json::text(id));
+        entry.set("count", Json::integer(static_cast<long long>(count)));
+        return entry;
+    };
+    Json sources = Json::array();
+    sources.add(source("aurelle", pictures.sent));
+    sources.add(source("gallery", pictures.all));
+    Json photos = Json::object();
+    photos.set("writable", Json::flag(config_.allowControl));
+    photos.set("minutes", settings["saverMinutes"]);
+    photos.set("choices", numbers(service::screenTimeSaverChoices()));
+    photos.set("source", settings["saverSource"]);
+    photos.set("sources", sources);
+    photos.set("seconds", settings["saverSeconds"]);
+    photos.set("secondChoices", numbers(service::screenTimeSaverSecondChoices()));
+    return photos;
 }
 
 Json HttpFrontDoor::screensaverTimerRows(const Json &rows) const {
@@ -11751,7 +11786,7 @@ bool HttpFrontDoor::createBackup(Json &backup, const Json *settingsContext) cons
         fill("ntp", "{\"port\":123,\"server\":\"\"}");
         fill("screenTime", "{\"action\":\"off\",\"appAction\":\"home\",\"apps\":{},"
                            "\"bedtimeEnd\":\"\",\"bedtimeStart\":\"\",\"dailyMinutes\":0,"
-                           "\"enabled\":false,\"idleMinutes\":0,\"saverMinutes\":0,\"saverVideo\":\"\",\"saverSource\":\"video\"}");
+                           "\"enabled\":false,\"idleMinutes\":0,\"saverMinutes\":0,\"saverVideo\":\"\",\"saverSource\":\"video\",\"saverSeconds\":20}");
         fill("volumeCeiling", service::volumeCeilingSettings(Json::object()).dump().c_str());
         fill("syslog", "{\"port\":514,\"redact\":true,\"server\":\"\","
                        "\"sources\":[\"system\",\"nativetv\"]}");
@@ -16680,6 +16715,15 @@ Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
     // The theme is the TV's, not a profile's. The catalogue is what the client keeps asking for, so
     // a change made from the phone or the dashboard reaches an open client through it.
     const Json settings = currentConfigDocument();
+    // Fork: what the screen saver shows, when and for how long each (ui/photo_saver_screen.cpp).
+    const Json screenTime = service::screenTimeSettings(settings, config_.allowPower, true);
+    Json saver = Json::object();
+    saver.set("source", Json::text(service::shownSaverSource(screenTime["saverSource"].string(),
+                                                             service::galleryCounts(wallpaperStatus["gallery"]),
+                                                             service::liveWallpapersOn(settings))));
+    saver.set("minutes", screenTime["saverMinutes"]);
+    saver.set("seconds", screenTime["saverSeconds"]);
+    response.set("saver", saver);
     response.set("tvTheme", Json::text(tvThemeId(settings)));
     if (suggestTvTheme(settings))
         response.set("suggestTvTheme", Json::flag(true));
@@ -19265,19 +19309,12 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                     offered.add(Json::numeric(minutes));
                 idle.set("choices", offered);
                 idle.set("writable", Json::flag(config_.allowControl && config_.allowPower));
-                // Fork: the screen saver's idle time and what it shows, beside the idle power-off.
+                // Fork: the live wallpaper screen saver's idle time, beside the idle power-off. Not while
+                // the photographs have the saver: their page is photoSaverSettings().
                 const Json screenTime = service::screenTimeSettings(document, config_.allowPower, true);
                 const bool live = service::liveWallpapersOn(currentConfigDocument());
-                const service::GalleryCounts pictures =
-                    service::galleryCounts(service::homeWallpaperStatus(dataRoot_)["gallery"]);
                 Json saver = Json::object();
                 saver.set("minutes", screenTime["saverMinutes"]);
-                saver.set("source", screenTime["saverSource"]);
-                Json sources = Json::array();
-                if (pictures.sent) sources.add(Json::text("aurelle"));
-                if (pictures.all) sources.add(Json::text("gallery"));
-                if (live) sources.add(Json::text("video"));
-                saver.set("sources", sources);
                 Json saverOffered = Json::array();
                 for (int minutes : service::screenTimeSaverChoices())
                     saverOffered.add(Json::numeric(minutes));
@@ -19286,7 +19323,8 @@ void HttpFrontDoor::dispatch(HttpExchange &exchange) const {
                 Json copy = Json::object();
                 for (const std::string &key : stats.keys()) copy.set(key, stats[key]);
                 copy.set("idlePowerOff", idle);
-                if (sources.size() > 0)
+                if (live && (screenTime["saverSource"].string() == "video" ||
+                             screenTime["saverMinutes"].number() == 0))
                     copy.set("saverIdle", saver);
                 stats = copy;
             }
