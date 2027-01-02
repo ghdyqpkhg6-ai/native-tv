@@ -1,4 +1,5 @@
 #include "service/home_wallpapers.hpp"
+#include "service/home_gallery.hpp"
 #include "domain/say.hpp"
 #include "core/json.hpp"
 #include <cerrno>
@@ -23,22 +24,9 @@ bool validSlot(const std::string &slot) {
 }
 
 // Fork: the gallery's files, written by fork-tools/prepare-wallpapers.py and copied to
-// home-wallpaper-uploads/gallery/ over SSH: "g07" (Fill), "g07-fit", "g07-blur", "g07-thumb".
-bool galleryId(const std::string &id) {
-    return id.size() >= 2 && id.size() <= 4 && id[0] == 'g' &&
-           id.find_first_not_of("0123456789", 1) == std::string::npos;
-}
-bool galleryName(const std::string &name) {
-    const size_t dash = name.find('-');
-    if (!galleryId(name.substr(0, dash)))
-        return false;
-    if (dash == std::string::npos)
-        return true;
-    const std::string suffix = name.substr(dash);
-    return suffix == "-fit" || suffix == "-blur" || suffix == "-thumb";
-}
+// home-wallpaper-uploads/gallery/ over SSH ("g07" is Fill, then "g07-fit", "g07-blur", "g07-thumb"),
+// and the photographs sent from Aurelle beside them (home_gallery.hpp).
 const size_t MAX_GALLERY_JSON_BYTES = 256 * 1024;
-const size_t MAX_GALLERY_ITEMS = 200;
 
 uint16_t readBigEndian16(const std::string &bytes, size_t offset) {
     return static_cast<uint16_t>(
@@ -71,9 +59,8 @@ void setErrnoError(std::string *error) {
 std::string wallpaperPath(const std::string &slot, const std::string &dataRoot) {
     const std::string root = dataRoot.empty() ? "/var/lib/tvweb" : dataRoot;
     const char *separator = !root.empty() && root[root.size() - 1] == '/' ? "" : "/";
-    if (galleryName(slot))
-        return root + separator + "home-wallpaper-uploads/gallery/" + slot + ".jpg";
-    return root + separator + "home-wallpaper-uploads/" + slot + ".jpg";
+    const std::string photo = galleryPhotoFile(slot);
+    return root + separator + "home-wallpaper-uploads/" + (photo.empty() ? slot + ".jpg" : photo);
 }
 
 // The gallery's index, read whole (it is small) with the same care as the pictures.
@@ -104,8 +91,9 @@ bool readGalleryIndex(const std::string &dataRoot, std::string &text) {
     return !text.empty();
 }
 
-// What the client needs of each picture: id, name, orientation and the Fit picture's size.
-Json galleryStatus(const std::string &dataRoot, std::string &revision) {
+// What the client needs of each picture of the copied gallery: id, name, orientation and the Fit
+// picture's size.
+Json copiedGallery(const std::string &dataRoot, std::string &revision) {
     Json items = Json::array();
     std::string text;
     if (!readGalleryIndex(dataRoot, text))
@@ -118,12 +106,12 @@ Json galleryStatus(const std::string &dataRoot, std::string &revision) {
         declared.find_first_not_of("0123456789abcdef") == std::string::npos)
         revision = declared;
     for (const Json &item : index["items"].items()) {
-        if (items.size() >= MAX_GALLERY_ITEMS)
+        if (items.size() >= kGalleryLimit)
             break;
         const std::string id = item["id"].string();
         const std::string kind = item["orientation"].string();
         const double fitW = item["fitW"].number(), fitH = item["fitH"].number();
-        if (!galleryId(id) || (kind != "landscape" && kind != "portrait" && kind != "square") ||
+        if (sentPhotoId(id) || !galleryPhotoId(id) || (kind != "landscape" && kind != "portrait" && kind != "square") ||
             fitW < 1 || fitW > 1920 || fitH < 1 || fitH > 1080)
             continue;
         std::string name = item["name"].string();
@@ -140,6 +128,19 @@ Json galleryStatus(const std::string &dataRoot, std::string &revision) {
         entry.set("tone", Json::text(tone == "day" || tone == "evening" || tone == "night" ? tone : ""));
         items.add(entry);
     }
+    return items;
+}
+
+// The copied gallery, then the photographs sent from Aurelle. One revision for both, so the client reads
+// a picture again when either changed.
+Json galleryStatus(const std::string &dataRoot, std::string &revision) {
+    Json items = copiedGallery(dataRoot, revision);
+    const Json sent = sentPhotos(dataRoot);
+    for (const Json &item : sent.items())
+        if (items.size() < kGalleryLimit)
+            items.add(item);
+    if (sent.size() > 0)
+        revision = revision.substr(0, 8) + sentPhotosRevision(dataRoot).substr(0, 8);
     return items;
 }
 
@@ -177,7 +178,7 @@ std::string makeEtag(size_t size, const struct stat &info) {
 HomeWallpaperFile readHomeWallpaper(const std::string &slot,
                                     const std::string &dataRoot) {
     HomeWallpaperFile result;
-    if (!validSlot(slot) && !galleryName(slot))
+    if (!validSlot(slot) && galleryPhotoFile(slot).empty())
         return result;
     result.validSlot = true;
 
@@ -377,6 +378,51 @@ bool removeHomeWallpapers(const std::string &dataRoot, std::string *error) {
     return true;
 }
 
+bool writeWallpaperFile(int directory, const std::string &destination, const std::string &bytes,
+                        std::string *error) {
+    const std::string staging = destination + ".part";
+    const int output = openat(directory, staging.c_str(),
+                              O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW,
+                              0600);
+    if (output < 0) {
+        setErrnoError(error);
+        return false;
+    }
+    struct stat stagingInfo = {};
+    bool saved = fstat(output, &stagingInfo) == 0;
+    int operationError = saved ? 0 : errno;
+    if (saved && !S_ISREG(stagingInfo.st_mode)) {
+        saved = false;
+        operationError = EINVAL;
+    }
+    if (saved && fchmod(output, 0600) != 0) {
+        saved = false;
+        operationError = errno;
+    }
+    if (saved && !writeAll(output, bytes)) {
+        saved = false;
+        operationError = errno ? errno : EIO;
+    }
+    if (saved && fsync(output) != 0) {
+        saved = false;
+        operationError = errno;
+    }
+    close(output);
+    if (saved && renameat(directory, staging.c_str(), directory,
+                          destination.c_str()) != 0) {
+        saved = false;
+        operationError = errno;
+    }
+    if (saved)
+        (void)fsync(directory);
+    if (!saved) {
+        (void)unlinkat(directory, staging.c_str(), 0);
+        errno = operationError ? operationError : EIO;
+        setErrnoError(error);
+    }
+    return saved;
+}
+
 HomeWallpaperSaveResult saveHomeWallpaper(const std::string &slot,
                                           const std::string &dataRoot,
                                           const std::string &bytes,
@@ -421,48 +467,8 @@ HomeWallpaperSaveResult saveHomeWallpaper(const std::string &slot,
         return HomeWallpaperSaveResult::insufficientSpace;
     }
 
-    const std::string staging = slot + ".jpg.part";
-    const std::string destination = slot + ".jpg";
-    const int output = openat(directory, staging.c_str(),
-                              O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW,
-                              0600);
-    if (output < 0) {
+    if (!writeWallpaperFile(directory, slot + ".jpg", bytes, error)) {
         close(directory);
-        setErrnoError(error);
-        return HomeWallpaperSaveResult::ioError;
-    }
-    struct stat stagingInfo = {};
-    bool saved = fstat(output, &stagingInfo) == 0;
-    int operationError = saved ? 0 : errno;
-    if (saved && !S_ISREG(stagingInfo.st_mode)) {
-        saved = false;
-        operationError = EINVAL;
-    }
-    if (saved && fchmod(output, 0600) != 0) {
-        saved = false;
-        operationError = errno;
-    }
-    if (saved && !writeAll(output, bytes)) {
-        saved = false;
-        operationError = errno ? errno : EIO;
-    }
-    if (saved && fsync(output) != 0) {
-        saved = false;
-        operationError = errno;
-    }
-    close(output);
-    if (saved && renameat(directory, staging.c_str(), directory,
-                          destination.c_str()) != 0) {
-        saved = false;
-        operationError = errno;
-    }
-    if (saved)
-        (void)fsync(directory);
-    if (!saved) {
-        (void)unlinkat(directory, staging.c_str(), 0);
-        close(directory);
-        errno = operationError ? operationError : EIO;
-        setErrnoError(error);
         return HomeWallpaperSaveResult::ioError;
     }
     close(directory);

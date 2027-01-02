@@ -35,7 +35,7 @@ struct ScreenTimeTimings {
     std::function<double()> steadyNowMs; // for the idle power-off; the steady clock when unset
     std::function<bool()> idleSaverInputAvailable;
     std::function<bool()> idleSaverStateLive;
-    bool saverAllowed = true; // fork: false keeps the live wallpaper screen saver from starting
+    bool saverAllowed = true; // fork: false keeps the screen saver from starting with a live wallpaper
 };
 
 // Runs the screen-time policy on the daemon loop using the native state and
@@ -65,6 +65,7 @@ class ScreenTimeEnforcer {
     bool saverShowing() const;
     bool saverEnabled() const; // a saver time is set
     std::string saverVideo() const;
+    std::string saverSource() const; // "video", "gallery" or "aurelle" (service/screen_time.hpp)
     // The TV app closed the saver (a key was pressed): the app that was open before it comes back.
     void closeSaver();
     bool idleScreensaverAvailable() const;
@@ -181,7 +182,7 @@ class ScreenTimeEnforcer {
     double saverStartedMs_ = 0;
     std::string saverPreviousApp_;
     mutable std::mutex saverMutex_;
-    std::string saverVideo_;
+    std::string saverVideo_, saverSource_;
     // The power state before the latest change, compacted ("screensaver").
     std::string lastPowerState_;
     int keyFd_ = -1;

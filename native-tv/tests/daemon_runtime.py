@@ -5419,7 +5419,8 @@ class DaemonRuntimeTests(unittest.TestCase):
                                    "bedtimeEnd": "", "bedtimeStart": "",
                                    "enabled": True, "dailyMinutes": 90, "idleMinutes": 0,
                                    # Fork: the live wallpaper screen saver.
-                                   "saverMinutes": 0, "saverVideo": ""},
+                                   "saverMinutes": 0, "saverVideo": "",
+                                   "saverSource": "video"},
                     "volumeCeiling": {"enabled": False, "maxVolume": 100, "nightMaxVolume": 100,
                                       "nightStart": "", "nightEnd": "", "startupVolume": -1},
                     "update": {"check": False}

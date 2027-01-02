@@ -153,7 +153,7 @@ add_library(nativetv_tv_services src/service/control_commands.cpp
   src/service/background_services.cpp src/service/saved_pages.cpp
   src/service/home_profiles.cpp src/service/home_channels.cpp
   src/service/home_status.cpp
-  src/service/home_guide.cpp src/service/home_wallpapers.cpp
+  src/service/home_guide.cpp src/service/home_wallpapers.cpp src/service/home_gallery.cpp
   src/service/home_catalogue.cpp src/service/home_recent_apps.cpp
   src/service/home_recent_history.cpp
   src/service/home_picture.cpp src/service/home_now.cpp
@@ -466,6 +466,11 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_wallpapers_runtime.py")
   add_test(NAME native-home-wallpapers-runtime COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_wallpapers_runtime.py"
+    "$<TARGET_FILE:nativetv-daemon>" "$<TARGET_FILE:native-fake-luna-send>")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_gallery_runtime.py")
+  add_test(NAME native-home-gallery-runtime COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_gallery_runtime.py"
     "$<TARGET_FILE:nativetv-daemon>" "$<TARGET_FILE:native-fake-luna-send>")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/home_content_runtime.py")

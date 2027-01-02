@@ -27,6 +27,9 @@ struct ScreenTimeBedtime {
 const std::vector<int> &screenTimeIdleChoices();
 // Fork: the times the live wallpaper screen saver offers, in minutes (0 is off).
 const std::vector<int> &screenTimeSaverChoices();
+// What it shows: "video", a live wallpaper; "gallery", the wallpaper gallery's pictures; "aurelle", only the
+// photographs sent from Aurelle (service/home_gallery.hpp).
+bool screenTimeSaverSource(const Json &value);
 
 // Whether a value is a clock time as the settings hold one: "HH:MM", or "" for none.
 bool screenTimeValidClock(const Json &value);

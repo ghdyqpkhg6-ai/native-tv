@@ -41,6 +41,8 @@ The TV app's **System** section, under **Timers**, has **Live wallpaper screen s
 
 Idle means what it does for [Switch off when idle](advanced.md#switch-off-when-idle): no key pressed and no app, input or volume changed. It never starts while anything is playing, on an HDMI input or on Live TV, or over LG's own screen saver; a film paused for good gets it within half a minute of the time. It needs Native Tv Home and `allowControl`. The saver's own video does not keep the TV on: Switch off when idle still switches it off.
 
+What it shows is `screenTime.saverSource`: `video`, a live wallpaper (the default), `gallery`, the pictures of the wallpaper gallery, or `aurelle`, only the photographs sent from Aurelle. Without sent photographs the gallery stands in, and without a gallery the live wallpaper, or the time alone while live wallpapers are off. Photographs need no live wallpapers.
+
 The video is `screenTime.saverVideo` in `config.json`, the name of one of the videos in the live wallpaper list (for example `black-hole.mp4`); without one, or when it is missing, the first of the TV's own videos plays, never one from a USB drive. The time is `screenTime.saverMinutes`.
 
 ## Starting it from the dashboard
