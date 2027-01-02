@@ -161,6 +161,12 @@ def search(query):
 GALLERY = os.environ.get("NATIVETV_FIXTURE_GALLERY", "")
 
 
+# The picture profiles the stand-in TV has (/api/picture-profiles).
+PICTURES = [{"id": "p1", "called": "Evening", "detail": "Cinema, backlight 45", "range": "SDR", "on": False,
+             "fits": True},
+            {"id": "p2", "called": "Film", "detail": "HDR Filmmaker", "range": "HDR", "on": False, "fits": False}]
+
+
 def wallpapers():
     if not GALLERY:
         return {"available": False, "slots": {}, "revision": ""}
@@ -257,6 +263,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.json({"ok": False}, 404)
         elif url.path == "/api/stats":
             self.json(stats())
+        elif url.path == "/api/picture-profiles":
+            self.json({"ok": True, "writable": True, "profiles": PICTURES, "undo": None})
         elif url.path == "/api/home/details":
             self.json(details(int(query.get("id", ["100"])[0]) - 100))
         elif url.path == "/api/home/search":

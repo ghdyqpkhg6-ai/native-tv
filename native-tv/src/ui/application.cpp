@@ -5,6 +5,7 @@
 #include "ui/kit/entry.hpp"
 #include "ui/kit/tuning.hpp"
 #include "ui/home_layout.hpp"
+#include "ui/overlay_routes.hpp"
 #include "ui/splash.hpp"
 #include <algorithm>
 #include <dlfcn.h>
@@ -22,10 +23,15 @@ std::string wallpaperBackdrop(const std::string &asset) {
     return backdrop;
 }
 std::string wallpaperSoft(const std::string &asset) {
-    // Gallery ids are "g" and digits, with an optional "-fit", before "@<revision>".
-    if (asset.compare(0, 11, "wallpaper:g") != 0)
+    // A gallery picture's id ("g" and digits, or one sent from Aurelle) stands before an optional "-fit" and
+    // "@<revision>". The pictures of the times of day have no softened copy.
+    if (asset.compare(0, 10, "wallpaper:") != 0)
         return "";
-    const size_t end = std::min(asset.size(), asset.find_first_of("-@", 11));
+    const size_t end = std::min(asset.size(), asset.find_first_of("-@", 10));
+    const std::string id = asset.substr(10, end - 10);
+    if (!sentPicture(id) &&
+        (id.size() < 2 || id[0] != 'g' || id.find_first_not_of("0123456789", 1) != std::string::npos))
+        return "";
     const size_t revision = asset.find('@');
     return asset.substr(0, end) + "-blur" + (revision == std::string::npos ? "" : asset.substr(revision));
 }
@@ -153,6 +159,14 @@ std::string wallpaperSlot(const std::string &asset) {
     return asset.substr(10, end == std::string::npos ? std::string::npos : end - 10);
 }
 } // namespace
+// Fork: one of the two screen savers, the live wallpaper's video or the photos.
+static bool isSaver(const ScreenView *screen) {
+    return screen && screen->name().compare(0, 5, "saver") == 0;
+}
+bool Application::pictureReady(const std::string &asset) {
+    return !pictures_ ||
+           pictures_->view(asset, kWallpaperWidth, kWallpaperHeight, ImageFit::Cover, now_).texture != 0;
+}
 void Application::wallClock(int hour, int minute, int weekday, int day, int month) {
     if (weekday < 0)
         weekday = state_.weekday;
@@ -224,7 +238,7 @@ void Application::active(bool value) {
         clearPicture();
         // Fork: the screen saver ends when the app leaves the front (Home or another app on the
         // remote): it is not shown again over nothing when the app comes back.
-        if (screen_ && screen_->name() == "saver")
+        if (isSaver(screen_.get()))
             route("home");
     }
     dirty_ = true;
@@ -289,7 +303,7 @@ bool Application::update(uint32_t now) {
 void Application::idleUpdate() {
     // Fork: the screen saver is itself what an idle screen shows: it never dims, and the first key
     // closes it rather than only waking it.
-    if (screen_ && screen_->name() == "saver") {
+    if (isSaver(screen_.get())) {
         flow_.lastKeyAt = now_;
         return;
     }
@@ -596,8 +610,8 @@ void Application::homeVideoTick() {
     if (!active_)
         return;
     // Fork: the screen saver plays its own video, silent, whatever Home's live wallpaper is.
-    const bool saver = screen_ && screen_->name() == "saver";
-    const bool wanted = saver || (state_.screen != Screen::Splash && state_.screen != Screen::Setup &&
+    const bool saver = screen_ && screen_->name() == "saver", photos = isSaver(screen_.get()) && !saver;
+    const bool wanted = saver || (!photos && state_.screen != Screen::Splash && state_.screen != Screen::Setup &&
                                   home::liveWallpaper(state_.catalogue).valid());
     // Asked again every 5 s: the server unloads a video nobody has asked for in 20 s. A change of
     // the sound switch, or between Home's video and the saver's, is passed on at once.

@@ -1055,9 +1055,10 @@ void settingsRow(Paint paint, const SettingsRow &item) {
     } else {
         // A stepper's value sits between two chevrons, so the owner can see it has others to go to.
         const float chevron = item.stepper ? 34.0f : 0.0f;
-        const float width = settingsValueWidth(paint.glyphs, box.w, item.title,
+        const float mark = item.mark >= 0 ? 28 + space::x16 : 0; // the page draws its radio there
+        const float width = settingsValueWidth(paint.glyphs, box.w - mark, item.title,
                                                 item.value, item.stepper);
-        const float right = box.x + box.w - layout::srowPadRight;
+        const float right = box.x + box.w - layout::srowPadRight - mark;
         const Color ink = focus::inkAt(color::onSurface2, color::onFocus, item.focus);
         text(paint, {right - chevron - width, box.y + (box.h - type::labelL.line) / 2, width, type::labelL.line},
              item.value, type::labelL, ink, Node::Align::Right);

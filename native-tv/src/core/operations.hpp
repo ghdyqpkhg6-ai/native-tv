@@ -53,6 +53,7 @@ enum class Operation {
     YouTubeUnlink,  // POST /api/youtube/account/unlink
     YouTubeUse,     // POST /api/youtube/account/use: the profile's account, by id or the next one
     HomeVideo,      // POST /api/home/video: fork, Home's live wallpaper ({play}, or {play, saver})
-    HomeSaver       // POST /api/home/saver: fork, the live wallpaper screen saver was closed
+    HomeSaver,      // POST /api/home/saver: fork, the live wallpaper screen saver was closed
+    PictureProfiles // GET /api/picture-profiles: the picture settings kept under a name
 };
 }

@@ -248,6 +248,7 @@ class Application : private ScreenHost {
     void invalidate() override {
         dirty_ = true;
     }
+    bool pictureReady(const std::string &asset) override;
     std::string cameFrom() const override {
         return cameFrom_;
     }

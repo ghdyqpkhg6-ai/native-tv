@@ -251,6 +251,70 @@ void failureChecks() {
     check(!mute.snapshot()["muted"].boolean(), "A refusal takes it back");
 }
 
+// ---- Saved pictures (the server's picture profiles) ---------------------------------------------
+
+void savedPictureChecks() {
+    const char *const two =
+        R"({"ok":true,"writable":true,"profiles":[{"id":"p1","called":"Night","detail":"Cinema","range":"SDR","on":false,"fits":true},{"id":"p2","called":"Film","detail":"Cinema","range":"HDR","on":false,"fits":false}],"undo":null})";
+    // A server without them: the modes alone, as before.
+    Quick none;
+    none.press({Key::Down, Key::Ok});
+    check(none.transport.count("quick:saved") == 1, "Opening the picture list asks for the saved pictures");
+    none.reply("quick:saved", R"({"ok":false})", 404);
+    none.settle(300);
+    check(none.snapshot()["rows"].number() == 3 && !none.app.shows("Save this picture"),
+          "A server without saved pictures leaves the list of modes");
+    // None saved yet: the modes, then the way to save the first.
+    Quick first;
+    first.press({Key::Down, Key::Ok});
+    first.reply("quick:saved", R"({"ok":true,"writable":true,"profiles":[],"undo":null})");
+    first.settle(300);
+    check(first.snapshot()["rows"].number() == 4 && first.snapshot()["focus"].string() == "Cinema",
+          "The list fills behind the focus, which stays on the mode in force");
+    first.press({Key::Down, Key::Down, Key::Ok});
+    first.settle(300);
+    check(first.screen() == "quick:keep" && first.snapshot()["focus"].string() == "Day" && first.app.shows("Night"),
+          "Saving offers names");
+    first.press({Key::Down, Key::Down, Key::Ok});
+    check(first.on("w:quick.keep").size() == 1 && first.on("w:quick.keep")[0].body["action"].string() == "pictureSave" &&
+              first.on("w:quick.keep")[0].body["value"].string() == "Night",
+          "The chosen name is posted with the save");
+    check(first.screen() == "quick:picture" && first.snapshot()["focus"].string() == "Save this picture",
+          "and the list is back");
+    first.answer(first.on("w:quick.keep")[0]);
+    first.settle(300);
+    check(first.toasted("The picture is saved as Night"), "The TV's answer is said");
+    // Two saved: they stand first, and the one in force has the focus.
+    Quick saved;
+    saved.press({Key::Down, Key::Ok});
+    saved.reply("quick:saved", two);
+    saved.settle(300);
+    check(saved.app.shows("Saved") && saved.app.shows("Picture modes") && saved.app.shows("Only for HDR") &&
+              saved.snapshot()["rows"].number() == 8,
+          "The saved pictures stand over the modes, each with what it is for");
+    saved.press({Key::Up, Key::Up, Key::Up, Key::Up, Key::Up, Key::Up});
+    check(saved.snapshot()["focus"].string() == "Night", "The headings are passed over");
+    saved.press({Key::Down, Key::Ok});
+    check(saved.screen() == "quick:picture" && saved.on("w:quick.saved").empty(),
+          "A picture of another range does nothing");
+    saved.press({Key::Up, Key::Ok});
+    check(saved.screen() == "quick" && saved.on("w:quick.saved").size() == 1 &&
+              saved.on("w:quick.saved")[0].body["action"].string() == "pictureApply" &&
+              saved.on("w:quick.saved")[0].body["value"].string() == "p1",
+          "OK uses the saved picture and returns to the main list");
+    saved.press(Key::Ok);
+    check(saved.snapshot()["focus"].string() == "Night", "The next opening starts on the picture in force");
+    // Back from the names goes to the list they were opened from, then to the main one.
+    saved.press({Key::Down, Key::Down, Key::Ok});
+    saved.settle(300);
+    check(saved.screen() == "quick:keep", "Save this picture opens the names");
+    check(saved.app.shows("Replaces the saved one"), "A name that is taken says so");
+    saved.press(Key::Back);
+    check(saved.screen() == "quick:picture", "Back returns to the picture list");
+    saved.press(Key::Back);
+    check(saved.screen() == "quick", "and then to the main one");
+}
+
 // ---- Choices and switches -----------------------------------------------------------------------
 
 void choiceChecks() {
@@ -510,6 +574,7 @@ int main() {
         heldChecks(true, true);
         heldChecks(true, false);
         failureChecks();
+        savedPictureChecks();
         choiceChecks();
         switchChecks();
         actionChecks();

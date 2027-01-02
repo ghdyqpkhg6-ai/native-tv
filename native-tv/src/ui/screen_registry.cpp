@@ -26,5 +26,6 @@ void registerScreens(ScreenRegistry &registry) {
     registry.add(makeWallpaperScreen);
     registry.add(makeYouTubeScreen);
     registry.add(makeSaverScreen);
+    registry.add(makePhotoSaverScreen);
 }
 } // namespace nativetv

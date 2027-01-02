@@ -164,6 +164,8 @@ std::string legacyRoute(Operation operation, const Json &arguments) {
         return "/api/home/video";
     case Operation::HomeSaver:
         return "/api/home/saver";
+    case Operation::PictureProfiles:
+        return "/api/picture-profiles";
     case Operation::None:
         break;
     }

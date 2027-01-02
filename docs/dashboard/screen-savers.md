@@ -43,6 +43,17 @@ Idle means what it does for [Switch off when idle](advanced.md#switch-off-when-i
 
 The video is `screenTime.saverVideo` in `config.json`, the name of one of the videos in the live wallpaper list (for example `black-hole.mp4`); without one, or when it is missing, the first of the TV's own videos plays, never one from a USB drive. The time is `screenTime.saverMinutes`.
 
+## Photo screen saver
+
+The TV app's **Screen Saver** section has a **Photos** page once the TV's [wallpaper gallery](home.md) holds pictures:
+
+* **Photo screen saver**: Off (the default) or after 1 to 30 minutes of idle time. Idle means the same as for the live wallpaper screen saver above, and it has the same limits; only one of the two is in use. It does not need live wallpapers to be on.
+* **Pictures**: the ones sent from Aurelle, or every picture of the gallery.
+* **Each photo stays**: how long a photo shows.
+* **Show it now**: the same page straight away. While the photo screen saver is in use, **Screensaver** in Quick settings opens it too.
+
+Each photo fills the screen, moves very slowly and gives way to the next in a soft change. Every photo comes once before any comes again, in a new order each time. A portrait or square photo is shown whole. The time and date stand at the foot with the photo's name, if it has one, across from them; they move a few pixels each minute and change sides every ten minutes. From ten in the evening to six in the morning the photos are shown darker. Any key on the remote, or a click, closes it, and the app that was open before comes back.
+
 ## Starting it from the dashboard
 
 **Start screen saver** asks the TV for its screen saver. It is greyed out, with the reason, on an HDMI input or Live TV, and while the screen is off, the TV is in standby or the panel is being compensated, where the TV refuses it. Some TVs accept the request and then refuse it; a G3 on webOS 9.2.2 refused every one, its own idle screen saver included. There the dashboard opens the screen saver itself, unless something is playing full screen or playback cannot be checked. Any key on the remote, including Home and the coloured buttons, or a second press of the button closes it. A failed close leaves it tracked so another press can retry. The TV does not know about a screen saver opened this way: its power state stays On, in the dashboards and in Home Assistant, and watch time counts the app beneath it. The Screen Saver sensor does show it.
