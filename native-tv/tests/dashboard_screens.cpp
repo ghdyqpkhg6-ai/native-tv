@@ -1014,6 +1014,30 @@ void writes() {
     reply(web, "settings:wait", section("setup"));
     check(!web.snapshot()["busy"].boolean() && network.count("settings:data:settings") == asked + 1,
           "…and reads the section when it does");
+    // Fork: the photo screen saver's own page, for a server that sends its part.
+    {
+        FakeTransport photoNetwork;
+        Application photos(photoNetwork, "dashboard:saver");
+        Json data = section("saver");
+        data.set("photos", Json::parse(
+                               R"({"writable":true,"minutes":0,"choices":[0,1,5,10],"source":"video","sources":[{"id":"aurelle","count":12},{"id":"gallery","count":40}],"seconds":20,"secondChoices":[10,20,60]})"));
+        reply(photos, "settings:data:saver", data);
+        uint32_t ph = run(photos, 16, 700);
+        photos.key(Key::Up);
+        for (int i = 0; i < 4 && photos.snapshot()["page"].string() != "Photos"; ++i)
+            photos.key(Key::Right);
+        check(photos.snapshot()["page"].string() == "Photos", "The saver has a page for photos");
+        photos.key(Key::Down);
+        check(photos.snapshot()["focus"].string() == "Photo screen saver" && photos.snapshot()["focusValue"].string() == "Off",
+              "which starts Off");
+        photos.key(Key::Ok);
+        ph = run(photos, ph, 300);
+        check(photoNetwork.writes().size() == 1 && photoNetwork.writes()[0]->operation == Operation::SetScreenTime &&
+                  photoNetwork.writes()[0]->body["saverMinutes"].number() == 1 &&
+                  photoNetwork.writes()[0]->body["saverSource"].string() == "aurelle",
+              "Choosing a time writes it with the photos to show");
+        check(photos.shows("From Aurelle (12)") && photos.shows("20 seconds"), "Its pictures and its seconds are rows");
+    }
     // A screen saver choice steps at once, and starting one waits for the OK to be let go.
     FakeTransport savers;
     Application saver(savers, "dashboard:saver");

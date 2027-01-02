@@ -16,6 +16,10 @@ std::unique_ptr<ScreenView> makeWallpaperScreen(const std::string &route);
 std::unique_ptr<ScreenView> makeYouTubeScreen(const std::string &route);
 // Fork: the live wallpaper screen saver (saver_screen.cpp), which the server's heartbeat opens.
 std::unique_ptr<ScreenView> makeSaverScreen(const std::string &route);
+// Fork: the photo screen saver (photo_saver_screen.cpp), which the heartbeat or Settings opens.
+std::unique_ptr<ScreenView> makePhotoSaverScreen(const std::string &route);
+// Fork: a picture sent from Aurelle, by its id: "a" and eight hexadecimal digits ("afternoon" is a time of day).
+bool sentPicture(const std::string &id);
 
 // Where closing a screen goes: back to Home as it was when Home (or one of these screens, which
 // were reached from Home) opened it, otherwise to the page it came from.

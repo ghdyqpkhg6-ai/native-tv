@@ -37,8 +37,10 @@ constexpr int kLightStep = 5;
 constexpr double kRetryMs = 3000;
 // The panel's own spring: quicker than a page's, still without overshoot.
 constexpr kit::SpringTuning kSlide = {420, 1};
-constexpr const char *kStats = "quick:stats", *kNow = "quick:now";
-constexpr const char *kStatsMemory = "quick.stats", *kNowMemory = "quick.now";
+constexpr const char *kStats = "quick:stats", *kNow = "quick:now", *kSaved = "quick:saved";
+constexpr const char *kStatsMemory = "quick.stats", *kNowMemory = "quick.now", *kSavedMemory = "quick.saved";
+// A saved picture is written setting by setting, after its mode has settled.
+constexpr double kSavedMs = 20000;
 
 // In a theme with look::grouped the panel is a card that floats clear of the screen's edges.
 constexpr float kCardW = 640, kCardMargin = 40, kCardTravel = 72;
@@ -48,11 +50,14 @@ constexpr float kCardViewTop = 150, kCardFoot = 68; // the first row's edge, and
 // The most of the list the card shows.
 constexpr float kCardView = kCard.y + kCard.h - kCardFoot - kCardViewTop;
 
-enum class Level { Main, Picture, Sound, Input, Sleep, Layout, Rows };
+// Keep: the names offered for the picture of now, opened from Picture.
+enum class Level { Main, Picture, Sound, Input, Sleep, Layout, Rows, Keep };
 const char *levelName(Level level) {
     switch (level) {
     case Level::Rows:
         return "rows";
+    case Level::Keep:
+        return "keep";
     case Level::Picture:
         return "picture";
     case Level::Sound:
@@ -89,6 +94,11 @@ const LayoutSwitch kSwitches[] = {{"clockFormat", "clock"}, {"appNames", "apps"}
                                   {"showLive", "tv"},       {"showInputs", "hdmi"},
                                   {"showLgHome", "home"},   {"picture", "display"}};
 const char *kSleep[] = {"off", "10", "30", "60", "90", "120"};
+// The names a picture can be saved under without typing; others are given on the dashboard.
+std::vector<std::string> pictureNames() {
+    return {msg("tv.quick.day", "Day"),   msg("tv.quick.evening", "Evening"), msg("tv.quick.night", "Night"),
+            msg("tv.quick.film", "Film"), msg("tv.quick.sport", "Sport"),     msg("tv.quick.gaming", "Gaming")};
+}
 // Fork: Home settings rows that step through a list of values (Left and Right, or OK for the next
 // one), saved in the Home layout like the switches.
 struct LayoutChoice {
@@ -229,6 +239,8 @@ class QuickScreen final : public ScreenView {
         }
         if (memory.count(kNowMemory) && memory[kNowMemory].isObject())
             nowPort_ = memory[kNowMemory]["port"].string();
+        if (memory.count(kSavedMemory))
+            saved_ = memory[kSavedMemory];
         statsGeneration_ = host.services().read(kStats, Operation::Metrics);
         nowGeneration_ = host.services().read(kNow, Operation::HomeNow);
         syncShown(host);
@@ -238,7 +250,7 @@ class QuickScreen final : public ScreenView {
     }
     void leave(ScreenHost &host) override {
         // Writes in flight are the layer's and finish without this page.
-        for (const char *channel : {kStats, kNow})
+        for (const char *channel : {kStats, kNow, kSaved})
             host.services().cancel(channel);
         host.motion().erasePrefix("quick:");
     }
@@ -318,7 +330,9 @@ class QuickScreen final : public ScreenView {
                 if (rows_[i].id == "feedRows")
                     focus_ = i;
             focusMoved(host, true);
-        } else if (level_ != Level::Main)
+        } else if (level_ == Level::Keep)
+            toPicture(host);
+        else if (level_ != Level::Main)
             toMain(host);
         else
             close(host, returnRoute(host.cameFrom()));
@@ -359,6 +373,9 @@ class QuickScreen final : public ScreenView {
                 readFailed_ = false;
                 retryAt_ = 0;
                 needsRebuild_ = true;
+                // What was written may have made another saved picture the one on screen.
+                if (level_ == Level::Picture || level_ == Level::Keep)
+                    readSaved(host);
             } else if (!loaded_) {
                 // Nothing to show yet and the TV did not answer: dashes, and another try.
                 loaded_ = true;
@@ -366,6 +383,12 @@ class QuickScreen final : public ScreenView {
                 retryAt_ = host.nowMs() + kRetryMs;
                 needsRebuild_ = true;
             }
+        } else if (channel == kSaved && response.generation >= savedGeneration_) {
+            // A server without saved pictures leaves the list of modes as it was.
+            saved_ = ok ? data : Json();
+            host.memory()[kSavedMemory] = saved_;
+            if (level_ == Level::Picture || level_ == Level::Keep)
+                refill(host);
         } else if (channel == kNow && response.generation >= nowGeneration_) {
             nowPort_ = ok && data["kind"].string() == "input" ? data["port"].string() : "";
             if (ok)
@@ -465,6 +488,42 @@ class QuickScreen final : public ScreenView {
     std::string pictureValue(ScreenHost &host) {
         return host.optimistic().text("quick.picture", stats_["picture"]["mode_raw"].string());
     }
+    // ---- Saved pictures (the server's picture profiles): the mode and its settings under a name ----
+    void readSaved(ScreenHost &host) {
+        savedGeneration_ = host.services().read(kSaved, Operation::PictureProfiles);
+    }
+    std::string savedOn(ScreenHost &host) {
+        std::string server;
+        for (const Json &picture : saved_["profiles"].items())
+            if (picture["on"].boolean())
+                server = picture["id"].string();
+        return host.optimistic().text("quick.saved", server);
+    }
+    static Write savedWrite(const char *action) {
+        Write write = controlWrite(action);
+        write.timeoutMs = kSavedMs;
+        return write;
+    }
+    void keepPicture(ScreenHost &host, const std::string &name) {
+        Write write = savedWrite("pictureSave");
+        write.body = [name](const Json &) {
+            Json body = Json::object();
+            body.set("action", Json::text("pictureSave"));
+            body.set("value", Json::text(name));
+            return body;
+        };
+        ScreenHost *const page = &host;
+        write.done = [page, name](bool ok, const Json &) {
+            if (ok)
+                page->toast(msg("tv.quick.kept", "The picture is saved as {name}", fields({{"name", Json::text(name)}})));
+        };
+        host.optimistic().run("quick.keep", write);
+    }
+    void undoPicture(ScreenHost &host) {
+        Write write = savedWrite("pictureUndo");
+        write.body = [](const Json &) { return fields({{"action", Json::text("pictureUndo")}}); };
+        host.optimistic().run("quick.undo", write);
+    }
     std::string soundValue(ScreenHost &host) {
         return host.optimistic().text("quick.sound", stats_["sound"]["output_raw"].string());
     }
@@ -557,6 +616,12 @@ class QuickScreen final : public ScreenView {
                               Json::text(layoutServerText(host, choice)), layoutWrite(choice.key));
         host.invalidate();
     }
+    // Fork: the photo screen saver is the one in use.
+    static bool photoSaver(const ScreenHost &host) {
+        const Json saver = host.view().catalogue["saver"];
+        const std::string source = saver["source"].string();
+        return saver["minutes"].number() > 0 && (source == "gallery" || source == "aurelle");
+    }
     // The gallery's pictures are listed with the wallpapers once the TV has some.
     static bool hasGallery(const ScreenHost &host) {
         return host.view().catalogue["wallpapers"]["gallery"].size() > 0;
@@ -638,6 +703,8 @@ class QuickScreen final : public ScreenView {
             return msg("tv.quick.settings", "Home settings");
         case Level::Rows:
             return msg("tv.quick.rows", "Home rows");
+        case Level::Keep:
+            return msg("tv.quick.keep", "Save this picture");
         default:
             return msg("tv.quick.title", "Quick settings");
         }
@@ -682,6 +749,10 @@ class QuickScreen final : public ScreenView {
         }
         if (readFailed_ && readsStats(row.id))
             return "—";
+        if (level_ == Level::Keep)
+            return row.on ? msg("tv.quick.replaces", "Replaces the saved one") : "";
+        if (row.id == "pictureUndo")
+            return saved_["undo"]["detail"].string();
         if (row.id == "picture") {
             std::string raw = pictureValue(host);
             return raw.empty() ? "—" : modeLabel(raw);
@@ -708,7 +779,7 @@ class QuickScreen final : public ScreenView {
         if (row.kind == Row::Kind::Switch)
             return layoutFlag(host, row.id);
         if (level_ == Level::Picture)
-            return row.raw == pictureValue(host);
+            return row.id.compare(0, 6, "saved:") == 0 ? row.raw == savedOn(host) : row.raw == pictureValue(host);
         if (level_ == Level::Sound)
             return row.raw == soundValue(host);
         if (level_ == Level::Sleep)
@@ -748,9 +819,39 @@ class QuickScreen final : public ScreenView {
             add(Row::Kind::Plain, "profile", "profile", msg("tv.quick.profile", "Profile"), "", true);
             add(Row::Kind::Plain, "layout", "gear", msg("tv.quick.settings", "Home settings"), "", true);
         } else if (level_ == Level::Picture) {
+            const Json pictures = saved_["profiles"];
+            const bool writable = saved_["writable"].boolean();
+            const bool grouped = pictures.size() > 0;
+            if (grouped)
+                add(Row::Kind::Heading, "", "", msg("tv.quick.savedPictures", "Saved"));
+            for (const Json &picture : pictures.items()) {
+                // LG keeps the settings of SDR, HDR and Dolby Vision apart, so a picture fits one of them.
+                const bool fits = picture["fits"].boolean() && writable;
+                add(Row::Kind::Choice, "saved:" + picture["id"].string(), "picture", picture["called"].string(),
+                    picture["id"].string(), false, !fits, false,
+                    picture["fits"].boolean() ? picture["detail"].string()
+                                              : msg("tv.quick.onlyFor", "Only for {range}", fields({{"range", picture["range"]}})));
+            }
+            if (grouped && writable && saved_["undo"].isObject())
+                add(Row::Kind::Plain, "pictureUndo", "refresh",
+                    msg("tv.quick.undoPicture", "Undo {name}", fields({{"name", saved_["undo"]["called"]}})));
+            if (grouped && writable)
+                add(Row::Kind::Plain, "pictureKeep", "add", msg("tv.quick.keep", "Save this picture"), "", true);
+            if (grouped)
+                add(Row::Kind::Heading, "", "", msg("tv.quick.modes", "Picture modes"));
             for (const auto &mode : s["picture"]["modes"].items())
                 add(Row::Kind::Choice, mode["value"].string(), "picture", mode["label"].string(),
                     mode["value"].string());
+            if (!grouped && writable)
+                add(Row::Kind::Plain, "pictureKeep", "add", msg("tv.quick.keep", "Save this picture"), "", true);
+        } else if (level_ == Level::Keep) {
+            for (const std::string &name : pictureNames()) {
+                bool taken = false;
+                for (const Json &picture : saved_["profiles"].items())
+                    taken = taken || picture["called"].string() == name;
+                add(Row::Kind::Plain, "keep:" + name, "picture", name, name, false, false, false, "");
+                rows.back().on = taken;
+            }
         } else if (level_ == Level::Sound) {
             for (const auto &output : s["sound"]["outputs"].items())
                 add(Row::Kind::Choice, output["id"].string(), "speaker", output["name"].string(),
@@ -850,6 +951,10 @@ class QuickScreen final : public ScreenView {
             return msg("tv.quick.rowsHint", "OK shows or hides it. Left and Right move it.");
         if (level_ == Level::Layout)
             return msg("tv.quick.switchHint", "OK switches. Left or Back returns.");
+        if (row.id == "pictureKeep")
+            return msg("tv.quick.keepHint", "Keeps the mode, light and colours of now.");
+        if (level_ == Level::Keep)
+            return msg("tv.quick.nameHint", "Choose a name. Back returns.");
         if (level_ != Level::Main)
             return msg("tv.quick.levelHint", "OK chooses. Left or Back returns.");
         return "";
@@ -1014,6 +1119,8 @@ class QuickScreen final : public ScreenView {
                 item.value = row.id == "volume" ? volumeText() : lightKnown() ? std::to_string(static_cast<int>(shownLight_)) : "—";
         } else if (!waiting) {
             item.value = trail(host, row);
+            if (row.kind == Row::Kind::Choice)
+                item.mark = rowOn(host, row) ? 1 : 0;
             // The rows Left and Right step through the values of show a chevron on each side.
             item.stepper = (level_ == Level::Main && steps(row.id) && loaded_ && !dim) ||
                            (level_ == Level::Layout &&
@@ -1090,14 +1197,35 @@ class QuickScreen final : public ScreenView {
         rebuild(host, true);
         // A list of choices opens on the one in force; a list of switches, on its first.
         for (size_t i = 0; i < rows_.size(); ++i)
-            if (rows_[i].kind == Row::Kind::Choice && rowOn(host, rows_[i]))
+            if (rows_[i].kind == Row::Kind::Choice && rowOn(host, rows_[i])) {
                 focus_ = i;
+                break;
+            }
         // Never on a group's heading: the first row under it.
         while (focus_ + 1 < rows_.size() && rows_[focus_].kind == Row::Kind::Heading)
             ++focus_;
         host.motion().erasePrefix("quick:f:");
         focusMoved(host, true);
         playEntrance(host);
+    }
+    // The list of a level filled again behind the focus, which stays on its row or the row in force.
+    void refill(ScreenHost &host) {
+        const std::string id = focus_ < rows_.size() ? rows_[focus_].id : "";
+        rebuild(host, true);
+        for (size_t i = 0; i < rows_.size(); ++i)
+            if (rows_[i].id == id)
+                focus_ = i;
+        while (focus_ + 1 < rows_.size() && rows_[focus_].kind == Row::Kind::Heading)
+            ++focus_;
+        focusMoved(host, true);
+    }
+    // From the names back to the list they were opened from, on the row that opened them.
+    void toPicture(ScreenHost &host) {
+        openLevel(host, Level::Picture);
+        for (size_t i = 0; i < rows_.size(); ++i)
+            if (rows_[i].id == "pictureKeep")
+                focus_ = i;
+        focusMoved(host, true);
     }
     void toMain(ScreenHost &host) {
         std::string opener = rowOpening(level_);
@@ -1145,7 +1273,9 @@ class QuickScreen final : public ScreenView {
                     stepChoice(host, *choice, direction);
                     return;
                 }
-            if (direction < 0)
+            if (direction < 0 && level_ == Level::Keep)
+                toPicture(host);
+            else if (direction < 0)
                 toMain(host);
             return;
         }
@@ -1244,8 +1374,10 @@ class QuickScreen final : public ScreenView {
                                   controlWrite("mute"));
             syncShown(host);
             host.invalidate();
-        } else if (row.id == "picture")
+        } else if (row.id == "picture") {
             openLevel(host, Level::Picture);
+            readSaved(host);
+        }
         else if (row.id == "sound")
             openLevel(host, Level::Sound);
         else if (row.id == "input")
@@ -1254,6 +1386,8 @@ class QuickScreen final : public ScreenView {
             openLevel(host, Level::Sleep);
         else if (row.id == "layout")
             openLevel(host, Level::Layout);
+        else if (row.id == "saver" && photoSaver(host))
+            close(host, "saver:try"); // what an idle screen shows
         else if (row.id == "saver" || row.id == "off") {
             // The TV acts; the drawer is already gone, and a refusal is said by the layer.
             host.optimistic().run("quick.act", controlWrite(row.id == "saver" ? "screensaver" : "screenOff"));
@@ -1322,7 +1456,23 @@ class QuickScreen final : public ScreenView {
             close(host, returnRoute(host.cameFrom()));
             return;
         }
-        if (level_ == Level::Picture)
+        if (row.id == "pictureKeep") {
+            openLevel(host, Level::Keep);
+            return;
+        }
+        if (level_ == Level::Keep) {
+            keepPicture(host, row.raw);
+            toPicture(host); // where its name appears once the TV has read its settings
+            return;
+        }
+        if (row.id == "pictureUndo") {
+            undoPicture(host);
+            host.invalidate();
+            return;
+        }
+        if (level_ == Level::Picture && row.id.compare(0, 6, "saved:") == 0)
+            host.optimistic().set("quick.saved", Json::text(row.raw), Json::text(savedOn(host)), savedWrite("pictureApply"));
+        else if (level_ == Level::Picture)
             host.optimistic().set("quick.picture", Json::text(row.raw),
                                   Json::text(stats_["picture"]["mode_raw"].string()), controlWrite("pictureMode"));
         else if (level_ == Level::Sound)
@@ -1337,12 +1487,13 @@ class QuickScreen final : public ScreenView {
 
     Level level_;
     Json stats_ = Json::object();
+    Json saved_; // the saved pictures; no object until the server has answered with some
     std::string nowPort_;
     std::vector<Row> rows_;
     size_t focus_ = 0;
     bool loaded_ = false, readFailed_ = false, needsRebuild_ = false, closing_ = false, closed_ = false;
     double retryAt_ = 0;
-    unsigned statsGeneration_ = 0, nowGeneration_ = 0;
+    unsigned statsGeneration_ = 0, nowGeneration_ = 0, savedGeneration_ = 0;
     std::string destination_;
     // What is shown, for the snapshot and the held-key counts.
     double shownVolume_ = 0, shownLight_ = 0;

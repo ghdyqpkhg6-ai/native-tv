@@ -35,6 +35,8 @@ The **Live** tab is the TV's own readings as cards: the processor's load with a 
 
 Under **Screen Saver → Options**, **Start after** includes **1 minute** and **2 minutes** where Native Tv can watch remote input. The [Screen savers page](../dashboard/screen-savers.md) describes when those timers run.
 
+In **Quick settings → Picture mode**, the [picture profiles](../dashboard/control.md#picture-profiles) saved on the TV stand above the TV's own modes. OK uses one. One made for another range, such as HDR while SDR plays, is greyed out and says so. **Save this picture** keeps the mode, light and colours of now under one of six names, from Day to Gaming; the same name again replaces the saved one. The dashboard can rename and remove them.
+
 * **Up / Down**, or the Magic Remote's wheel: in the list, another section; in the page, through the rows, skipping section headings; from the first row, up to the subsection pills.
 * **Right** or **OK** in the list: into the page. **Left** or **Back** in the page: back to the list. **Back** in the list: close Settings. **Left** and **Right** never change the section. On a row whose value has a chevron on each side, **Left** and **Right** step to the previous and the next value (the way back to the list is **Back**).
 * **Left / Right** on the pills: the previous or next subsection; **Down** returns to the rows. A section opens on the subsection it was left on.

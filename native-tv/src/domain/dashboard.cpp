@@ -969,6 +969,85 @@ void saver(Rows &rows, const Json &data) {
     }
 }
 
+// Fork: the photo screen saver (ui/photo_saver_screen.cpp): when it starts, which photos it shows and for how long.
+void photoSaver(Rows &rows, const Json &data) {
+    const Json photos = data["photos"];
+    if (!photos.valid())
+        return;
+    page(rows, say::msg("tv.saver.photos", "Photos"));
+    std::map<std::string, int> counts;
+    for (const auto &source : photos["sources"].items())
+        counts[source["id"].string()] = static_cast<int>(source["count"].number());
+    if (!counts["aurelle"] && !counts["gallery"]) {
+        row(rows, say::msg("tv.saver.noPhotos", "No photos yet"), "", Command(),
+            say::msg("tv.saver.noPhotos.hint",
+                     "Send photos to the TV from Aurelle on the computer or the iPhone, and they can be shown here."));
+        return;
+    }
+    const bool writable = photos["writable"].boolean();
+    std::string source = photos["source"].string();
+    const bool inUse = source == "aurelle" || source == "gallery";
+    if (!inUse || !counts[source])
+        source = counts["aurelle"] ? "aurelle" : "gallery";
+    const auto set = [writable](std::initializer_list<std::pair<std::string, Json>> values) {
+        return writable ? post(Operation::SetScreenTime, fields(values)) : Command();
+    };
+    const auto chosen = [&rows](const std::string &title, const Choices &options, size_t at, const std::string &hint) {
+        if (!options.empty())
+            row(rows, title, options[at].first, options[(at + 1) % options.size()].second, hint,
+                say::msg("tv.settings.change", "Change"))
+                .choices = options;
+    };
+    Choices times;
+    size_t at = 0;
+    for (const auto &choice : photos["choices"].items()) {
+        const int minutes = static_cast<int>(choice.number());
+        if (inUse && minutes == static_cast<int>(photos["minutes"].number()))
+            at = times.size();
+        const Json n = vars({{"n", std::to_string(minutes)}});
+        times.push_back({minutes == 0   ? say::msg("common.off", "Off")
+                         : minutes == 1 ? say::msg("tv.saver.afterOne", "After 1 minute")
+                                        : say::msg("tv.saver.after", "After {n} minutes", n),
+                         set({{"saverMinutes", choice}, {"saverSource", Json::text(source)}})});
+    }
+    chosen(say::msg("tv.saver.photosStart", "Photo screen saver"), times, at,
+           say::msg("tv.saver.photosStart.hint",
+                    "Shows your photos one after the other when no key has been pressed for this long and nothing is "
+                    "playing. Never over an HDMI input or Live TV. Any key closes it, and the app that was open comes "
+                    "back."));
+    Choices kinds;
+    at = 0;
+    for (const char *id : {"aurelle", "gallery"}) {
+        if (!counts[id])
+            continue;
+        if (source == id)
+            at = kinds.size();
+        const Json n = vars({{"n", std::to_string(counts[id])}});
+        kinds.push_back({std::string(id) == "aurelle" ? say::msg("tv.saver.fromAurelle", "From Aurelle ({n})", n)
+                                                      : say::msg("tv.saver.allPictures", "All wallpapers ({n})", n),
+                         set({{"saverSource", Json::text(id)}})});
+    }
+    chosen(say::msg("tv.saver.pictures", "Pictures"), kinds, at,
+           say::msg("tv.saver.pictures.hint", "The photos sent from Aurelle, or every picture in the TV's gallery."));
+    Choices lengths;
+    at = 0;
+    for (const auto &choice : photos["secondChoices"].items()) {
+        const int seconds = static_cast<int>(choice.number());
+        if (seconds == static_cast<int>(photos["seconds"].number()))
+            at = lengths.size();
+        const Json n = vars({{"n", std::to_string(seconds < 60 ? seconds : seconds / 60)}});
+        lengths.push_back({seconds < 60    ? say::msg("tv.saver.seconds", "{n} seconds", n)
+                           : seconds == 60 ? say::msg("adv.saver.minute", "1 minute")
+                                           : say::msg("adv.idle.minutes", "{n} minutes", n),
+                           set({{"saverSeconds", choice}})});
+    }
+    chosen(say::msg("tv.saver.each", "Each photo stays"), lengths, at,
+           say::msg("tv.saver.each.hint", "How long a photo shows before the next one takes its place."));
+    row(rows, say::msg("tv.saver.try", "Show it now"), "", navigate("saver:try"),
+        say::msg("tv.saver.try.hint", "Shows the photos straight away, to see how it looks. Any key comes back here."),
+        say::msg("tv.settings.open", "Open"));
+}
+
 // ---- Privacy ---------------------------------------------------------------------------------
 
 std::string adBlockWord(const std::string &mode) {
@@ -1732,9 +1811,10 @@ std::vector<MenuRow> dashboardRows(const std::string &tab, const Json &data, con
         else {
             gameRows(rows, data["rows"], data["writable"].boolean(true));
         }
-    } else if (tab == "saver")
+    } else if (tab == "saver") {
         saver(rows, data);
-    else if (tab == "privacy")
+        photoSaver(rows, data);
+    } else if (tab == "privacy")
         privacy(rows, data, sub);
     else if (tab == "home")
         homeSettings(rows, data, sub);

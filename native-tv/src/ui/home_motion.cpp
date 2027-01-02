@@ -948,9 +948,12 @@ void Application::homeBeat(const Response *reply) {
         return;
     }
     flow_.beatFails = 0;
-    // Fork: the server's word that the live wallpaper screen saver is due (ui/saver_screen.cpp).
-    if (data["saver"].boolean() && !(screen_ && screen_->name() == "saver"))
-        route("saver");
+    // Fork: the server's word that a screen saver is due: the live wallpaper's video (ui/saver_screen.cpp) or
+    // the photos (ui/photo_saver_screen.cpp).
+    if (data["saver"].boolean() && !(screen_ && screen_->name().compare(0, 5, "saver") == 0)) {
+        const std::string source = data["saverSource"].string();
+        route(source.empty() || source == "video" ? "saver" : "saver:photos"); // "clock": the time on black
+    }
     saverOn_ = data["saverOn"].boolean();
     bool changed = false;
     if (state_.serverSilent) {

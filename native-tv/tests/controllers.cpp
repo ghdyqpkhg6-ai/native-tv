@@ -1684,6 +1684,71 @@ int main() {
             app.active(false);
             check(app.screenName() == "home", "The screen saver ends when the app leaves the front");
         }
+        // ---- Fork: the photo screen saver (photo_saver_screen.cpp) ------------------------------
+        {
+            const char *const photos =
+                R"({"ok":true,"apps":[{"id":"a1","title":"A1"}],"saver":{"source":"aurelle","minutes":5,"seconds":10},"wallpapers":{"galleryRevision":"r1","gallery":[{"id":"a0000000b","name":"12 May 2026","orientation":"portrait"},{"id":"a0000000c","name":"IMG_2044","orientation":"landscape"},{"id":"g01","name":"Lake","orientation":"landscape"}]}})";
+            const std::string tall = "wallpaper:a0000000b-fit@r1", wide = "wallpaper:a0000000c@r1", lake = "wallpaper:g01@r1";
+            const auto shown = [](const Application &app) { return app.snapshot()["shown"].string(); };
+            FakeTransport transport;
+            Application app(transport);
+            FakePictures pictures;
+            app.attach(pictureGlyphs, pictures);
+            app.update(0);
+            reply(app, "catalogue", photos);
+            reply(app, "discover", fullFeed);
+            uint32_t at = run(app, 16, 5600);
+            reply(app, "beat", R"({"ok":true,"build":"one","layoutVersion":"1","saver":true,"saverSource":"aurelle"})");
+            at = run(app, at, 500);
+            check(app.screenName() == "saver:photos" && app.snapshot()["photos"].number() == 2,
+                  "The beat's word opens the photo saver with the photos from Aurelle alone");
+            check(shown(app).empty() && hasHit(app.scene(), "saver:close"), "Nothing shows before a photo is there");
+            pictures.ready[tall] = 5;
+            pictures.ready[wide] = 6;
+            pictures.ready[lake] = 7;
+            at = run(app, at, 3000);
+            const std::string first = shown(app);
+            check(first == tall || first == wide, "A portrait stands on its own canvas, a landscape fills the screen");
+            check(app.scene().background.a == 1, "The photos stand on black, not on the video");
+            bool video = false;
+            for (const auto &request : transport.requests)
+                video = video || (request.operation == Operation::HomeVideo && request.body["saver"].boolean());
+            check(!video, "The photo saver asks for no video");
+            at = run(app, at, 12000);
+            const std::string second = shown(app);
+            check(second != first && (second == tall || second == wide), "After its seconds the next photo takes its place");
+            at = run(app, at, 200000);
+            check(app.screenName() == "saver:photos" && app.animation().value("dim") < .01,
+                  "The photo saver never dims, however long it shows");
+            app.key(Key::Down);
+            app.key(Key::Down);
+            check(transport.count("saver") == 1, "The first key closes the photo saver and tells the server once");
+            at = run(app, at, 600);
+            check(app.screenName() == "home", "Closing it goes back to Home");
+            // A photo the server does not give is passed over.
+            pictures.ready.erase(tall);
+            reply(app, "beat", R"({"ok":true,"build":"one","layoutVersion":"1","saver":true,"saverSource":"aurelle"})");
+            at = run(app, at, 40000);
+            check(shown(app) == wide, "A photo that never arrives is passed over");
+            app.active(false);
+            check(app.screenName() == "home", "The photo saver ends when the app leaves the front");
+            check(wallpaperSoft("wallpaper:a0000000b-fit@r1") == "wallpaper:a0000000b-blur@r1" &&
+                      wallpaperSoft("wallpaper:g07@r1") == "wallpaper:g07-blur@r1" &&
+                      wallpaperSoft("wallpaper:afternoon@r1").empty() && wallpaperSoft("wallpaper:night@r1").empty(),
+                  "A sent picture has a softened copy as the gallery's have, a time of day has none");
+            // Without a picture and without live wallpapers the time shows on black.
+            FakeTransport clockTransport;
+            Application clock(clockTransport);
+            clock.update(0);
+            clock.wallClock(17, 5, 0, 25, 9);
+            reply(clock, "catalogue", fullCatalogue);
+            reply(clock, "discover", fullFeed);
+            at = run(clock, 16, 5600);
+            reply(clock, "beat", R"({"ok":true,"build":"one","layoutVersion":"1","saver":true,"saverSource":"clock"})");
+            run(clock, at, 500);
+            check(clock.screenName() == "saver:photos" && textNode(clock.scene(), "17:05") && clock.scene().background.a == 1,
+                  "With nothing to show the saver is the time on black");
+        }
         std::printf("%d native controller checks passed\n", checks);
         return 0;
     } catch (const std::exception &error) {

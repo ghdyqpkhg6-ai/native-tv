@@ -275,12 +275,12 @@ struct SettingsRow {
     float on = 0; // toggle position 0..1
     float focus = 0;
     Enter enter;
+    float mark = -1; // 0..1: a tick on the chosen one of several; a plain list leaves its place free
     // Only in a grouped list:
     bool heading = false; // a group's name over the rows it heads
     bool go = false;      // OK opens something: an arrow at the end
     bool waiting = false; // the value is still being read
     float level = -1;     // 0..1: the whole row is a bar filled this far
-    float mark = -1;      // 0..1: a tick on the chosen one of several
 };
 // A list in a theme with look::grouped: runs of rows on rounded cards with hairlines between them, and one
 // light pill that glides to the focused row. Words take the pill's ink exactly where it lies under them.

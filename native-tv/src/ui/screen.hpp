@@ -36,6 +36,10 @@ class ScreenHost {
     // True while the focus is on the top bar, so the page draws no focus of its own.
     virtual bool barFocused() const = 0;
     virtual void invalidate() = 0; // draw the next frame
+    // Fork: whether a full-screen picture ("wallpaper:<name>") is there to draw; asking also asks for it.
+    virtual bool pictureReady(const std::string &) {
+        return true;
+    }
     // The route the screen was opened from: "home" when Home was showing, a registered screen's
     // route, or empty. Closing goes back there ("home:resume" keeps Home as it was).
     virtual std::string cameFrom() const {
