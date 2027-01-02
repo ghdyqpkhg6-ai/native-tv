@@ -1058,7 +1058,7 @@ long environmentNumber(const char *name, long fallback) {
 }
 
 bool waitForLuna(LunaClient &luna, const std::string &uri, const Json &payload,
-                 LunaReply &reply) {
+                 LunaReply &reply, bool urgent = false) {
     struct Result {
         std::mutex mutex;
         std::condition_variable condition;
@@ -1072,7 +1072,7 @@ bool waitForLuna(LunaClient &luna, const std::string &uri, const Json &payload,
                        result->reply = value;
                        result->complete = true;
                        result->condition.notify_one();
-                   }))
+                   }, "", urgent))
         return false;
     std::unique_lock<std::mutex> lock(result->mutex);
     if (!result->condition.wait_for(lock, std::chrono::seconds(5),
@@ -1712,6 +1712,7 @@ HttpFrontDoor::HttpFrontDoor(ServerConfig config, std::string version, std::stri
       appPackageFetcher_(std::move(appPackageFetcher)), dataRoot_(std::move(dataRoot)),
       adminPin_(dataFilePath(dataRoot_, "admin-pin.json")),
       dashboardPassword_(dataFilePath(dataRoot_, "dashboard-password.json")),
+      homeLastAnswer_(dataFilePath(dataRoot_, "home-last.json")),
       homeContent_(dataRoot_),
       homeDiscover_(dataRoot_),
       youtubeAccount_(dataRoot_),
@@ -2355,7 +2356,7 @@ bool HttpFrontDoor::suggestTvTheme(const Json &document) const {
         return service::oledModel(service::javascriptString(forced));
     if (service::hasOledPanelTypeMarker(systemRoot_))
         return true;
-    const std::string model = statsCollector() ? statsCollector()->deviceModel() : std::string();
+    const std::string model = homeDeviceModel();
     return service::oledModel(model) || service::hasOledPanelRecords(systemRoot_);
 }
 
@@ -3007,8 +3008,7 @@ std::string HttpFrontDoor::localHostname(const std::string &address) const {
 }
 
 std::string HttpFrontDoor::mainProfileName() const {
-    StatsCollector *collector = statsCollector();
-    return names::tvDefaultName(collector ? collector->deviceModel() : std::string());
+    return names::tvDefaultName(homeDeviceModel());
 }
 
 // Fork: Home's active profile, whose YouTube account the subscriptions row shows.
@@ -16468,9 +16468,9 @@ void HttpFrontDoor::sendHomeCatalogue(HttpExchange &exchange, bool view) const {
                            response.dump());
 }
 
-Json HttpFrontDoor::homeCatalogueAppsSnapshot() const {
+Json HttpFrontDoor::homeCatalogueAppsSnapshot(bool lastKnown) const {
     Json apps;
-    bool refresh = false;
+    bool refresh = false, answeredBefore = false;
     const std::chrono::steady_clock::time_point now =
         std::chrono::steady_clock::now();
     {
@@ -16480,8 +16480,16 @@ Json HttpFrontDoor::homeCatalogueAppsSnapshot() const {
             apps = homeCatalogueAppsCache_;
         else
             refresh = true;
+        answeredBefore = homeCatalogueAppsCacheValid_;
     }
     if (!refresh) return apps;
+    if (lastKnown && !answeredBefore) {
+        const Json kept = homeLastAnswer_.apps();
+        if (kept.isArray()) {
+            refreshHomeSources();
+            return kept;
+        }
+    }
 
     std::vector<std::pair<std::string, Json>> launchCalls;
     launchCalls.emplace_back("com.webos.applicationManager/listLaunchPoints",
@@ -16490,7 +16498,7 @@ Json HttpFrontDoor::homeCatalogueAppsSnapshot() const {
     (void)waitForLunaBatch(luna_, launchCalls, launchReplies);
     if (launchReplies.empty() ||
         !launchReplies[0].response["launchPoints"].isArray())
-        return apps;
+        return homeLastAnswer_.apps(); // an answer that did not come does not empty Home
 
     std::vector<std::pair<std::string, Json>> sidebarCalls;
     static const char *sidebarIds[] = {
@@ -16512,12 +16520,13 @@ Json HttpFrontDoor::homeCatalogueAppsSnapshot() const {
         homeCatalogueAppsCacheValid_ = true;
         homeCatalogueAppsCachedAt_ = std::chrono::steady_clock::now();
     }
+    homeLastAnswer_.keepApps(apps);
     return apps;
 }
 
-Json HttpFrontDoor::homeCatalogueDevicesSnapshot() const {
+Json HttpFrontDoor::homeCatalogueDevicesSnapshot(bool lastKnown) const {
     Json devices;
-    bool refresh = false;
+    bool refresh = false, answeredBefore = false;
     const std::chrono::steady_clock::time_point now =
         std::chrono::steady_clock::now();
     {
@@ -16527,8 +16536,16 @@ Json HttpFrontDoor::homeCatalogueDevicesSnapshot() const {
             devices = homeCatalogueDevicesCache_;
         else
             refresh = true;
+        answeredBefore = homeCatalogueDevicesCacheValid_;
     }
     if (!refresh) return devices;
+    if (lastKnown && !answeredBefore) {
+        const Json kept = homeLastAnswer_.devices();
+        if (kept.isArray()) {
+            refreshHomeSources();
+            return kept;
+        }
+    }
 
     std::vector<std::pair<std::string, Json>> sourceCalls;
     sourceCalls.emplace_back("com.webos.service.eim/getAllInputStatus",
@@ -16537,7 +16554,7 @@ Json HttpFrontDoor::homeCatalogueDevicesSnapshot() const {
     (void)waitForLunaBatch(luna_, sourceCalls, sourceReplies);
     if (sourceReplies.empty() ||
         !sourceReplies[0].response["devices"].isArray())
-        return devices;
+        return homeLastAnswer_.devices();
     devices = service::homeCatalogueDevices(sourceReplies[0].response);
     if (devices.isArray()) {
         std::lock_guard<std::mutex> lock(homeCatalogueMutex_);
@@ -16545,7 +16562,31 @@ Json HttpFrontDoor::homeCatalogueDevicesSnapshot() const {
         homeCatalogueDevicesCacheValid_ = true;
         homeCatalogueDevicesCachedAt_ = std::chrono::steady_clock::now();
     }
+    homeLastAnswer_.keepDevices(devices);
     return devices;
+}
+
+void HttpFrontDoor::refreshHomeSources() const {
+    if (!eventLoop_ || homeSourcesRefreshing_.exchange(true)) return;
+    if (!eventLoop_->submitBlocking([this]() {
+            (void)homeCatalogueAppsSnapshot();
+            (void)homeCatalogueDevicesSnapshot();
+            if (StatsCollector *collector = statsCollector())
+                homeLastAnswer_.keepModel(collector->deviceModel());
+            homeSourcesRefreshing_ = false;
+        }))
+        homeSourcesRefreshing_ = false;
+}
+
+// The TV's model, which four questions to the TV find out at each start, as it was at the last one.
+std::string HttpFrontDoor::homeDeviceModel() const {
+    std::string model = homeLastAnswer_.model();
+    if (model.empty()) {
+        StatsCollector *collector = statsCollector();
+        model = collector ? collector->deviceModel() : std::string();
+        homeLastAnswer_.keepModel(model);
+    }
+    return model;
 }
 
 Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
@@ -16572,8 +16613,8 @@ Json HttpFrontDoor::homeCatalogueResponse(bool view) const {
     const Json document = service::normalizeHomeDocument(rawHome);
     const bool channelsRequested = !view || document["showLive"].boolean();
 
-    const Json apps = homeCatalogueAppsSnapshot();
-    const Json devices = homeCatalogueDevicesSnapshot();
+    const Json apps = homeCatalogueAppsSnapshot(true);
+    const Json devices = homeCatalogueDevicesSnapshot(true);
 
     Json historyTotals = Json::object();
     bool historyEnabled = false;
@@ -17928,9 +17969,9 @@ void HttpFrontDoor::handleHomeOpenPost(HttpExchange &exchange) const {
     Json devices;
     Json channels;
     if (kind == "app" || kind == "youtube" || kind == "netflix") {
-        apps = homeCatalogueAppsSnapshot();
+        apps = homeCatalogueAppsSnapshot(true);
     } else if (kind == "dev") {
-        devices = homeCatalogueDevicesSnapshot();
+        devices = homeCatalogueDevicesSnapshot(true);
         if (id == "livetv") {
             bool tunerAvailable = false;
             devices = service::homeDevicesWithLiveTv(devices, homeChannelSnapshot(tunerAvailable));
@@ -17940,8 +17981,16 @@ void HttpFrontDoor::handleHomeOpenPost(HttpExchange &exchange) const {
         channels = homeChannelSnapshot(tunerAvailable);
     }
 
-    const service::HomeOpenPlan plan =
+    service::HomeOpenPlan plan =
         service::planHomeOpen(kind, id, apps, devices, channels);
+    if (!plan.ok && apps.isArray()) {
+        // An app, or below a device, newer than the lists kept from before the start.
+        apps = homeCatalogueAppsSnapshot();
+        plan = service::planHomeOpen(kind, id, apps, devices, channels);
+    } else if (!plan.ok && kind == "dev" && id != "livetv") {
+        devices = homeCatalogueDevicesSnapshot();
+        plan = service::planHomeOpen(kind, id, apps, devices, channels);
+    }
     if (!plan.handled) {
         (void)proxy_.forwardBufferedBody(exchange, body);
         return;
@@ -17965,8 +18014,9 @@ void HttpFrontDoor::handleHomeOpenPost(HttpExchange &exchange) const {
         if (resolved.launchParams.isObject())
             launchPayload.set("params", resolved.launchParams);
         LunaReply launchReply;
+        // Ahead of what the server asks the TV by itself: someone pressed OK and is waiting.
         if (!waitForLuna(luna_, "com.webos.applicationManager/launch",
-                         launchPayload, launchReply) ||
+                         launchPayload, launchReply, true) ||
             !service::javascriptTruthy(launchReply.response["returnValue"])) {
             fail(say::msg("srv.home.launchRefused", "the TV would not open it"));
             return;
@@ -17976,7 +18026,7 @@ void HttpFrontDoor::handleHomeOpenPost(HttpExchange &exchange) const {
         tunePayload.set("channelId", Json::text(resolved.channelId));
         LunaReply tuneReply;
         if (!waitForLuna(luna_, "com.webos.service.apiadapter/tv/openChannel",
-                         tunePayload, tuneReply) ||
+                         tunePayload, tuneReply, true) ||
             !service::javascriptTruthy(tuneReply.response["returnValue"])) {
             fail(say::msg("srv.home.launchRefused", "the TV would not open it"));
             return;

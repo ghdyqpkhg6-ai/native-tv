@@ -17,6 +17,7 @@
 #include "service/home_discover.hpp"
 #include "service/youtube_account.hpp"
 #include "daemon/app_closer.hpp"
+#include "daemon/home_last_answer.hpp"
 #include "daemon/home_video_player.hpp"
 #include "service/home_image_proxy.hpp"
 #include "service/home_picture.hpp"
@@ -357,8 +358,11 @@ class HttpFrontDoor {
     void sendHomeStatus(HttpExchange &exchange) const;
     void sendHomeCatalogue(HttpExchange &exchange, bool view) const;
     Json homeCatalogueResponse(bool view) const;
-    Json homeCatalogueAppsSnapshot() const;
-    Json homeCatalogueDevicesSnapshot() const;
+    // `lastKnown`: before the TV has answered once since the start, what it gave before it, at once.
+    Json homeCatalogueAppsSnapshot(bool lastKnown = false) const;
+    Json homeCatalogueDevicesSnapshot(bool lastKnown = false) const;
+    void refreshHomeSources() const;
+    std::string homeDeviceModel() const;
     void sendHomeGuide(HttpExchange &exchange) const;
     void sendHomeNow(HttpExchange &exchange) const;
     void sendHomePicture(HttpExchange &exchange) const;
@@ -449,6 +453,7 @@ class HttpFrontDoor {
     mutable Json homeChannelsCache_;
     mutable bool homeChannelsCacheValid_ = false;
     mutable std::chrono::steady_clock::time_point homeChannelsCachedAt_{};
+    mutable std::atomic<bool> homeSourcesRefreshing_{false};
     mutable std::mutex homeCatalogueMutex_;
     mutable Json homeCatalogueAppsCache_;
     mutable Json homeCatalogueDevicesCache_;
@@ -480,6 +485,7 @@ class HttpFrontDoor {
     std::string dataRoot_;
     mutable service::AdminPin adminPin_;
     mutable service::DashboardPassword dashboardPassword_;
+    mutable HomeLastAnswer homeLastAnswer_;
     mutable service::HomeContent homeContent_;
     mutable service::HomeDiscover homeDiscover_;
     mutable service::YouTubeAccount youtubeAccount_; // fork: subscriptions row

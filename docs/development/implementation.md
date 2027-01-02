@@ -1974,6 +1974,13 @@ order, which `/api/home/layout` saves after dropping unknown keys and appending
 missing ones; the TV client builds one row per non-empty kind from them, and a
 long press on a row of the Apps screen moves it, posting the new `kinds`.
 
+**The first catalogue after a start** comes from `home-last.json` (`daemon/home_last_answer`), the apps, the inputs and
+the TV's model as the TV last gave them, and the TV is asked in the background. At most two `luna-send` calls run at
+once and they start 150 ms apart for the first 30 s, so the app list waited behind what the modules ask at start: on a
+NANO81 (webOS 10.3.2) those calls fill the first 30 s, and the first catalogue took about 12 s. The client's 10 s refresh
+brings the TV's own answer. An answer that does not come leaves the last one in place. `/api/home/open` plans with
+the same lists, asks the TV only for an id they do not have, and sends `launch` and `openChannel` as urgent calls.
+
 A long press on an app of Home's apps row, or of the Apps page when it has one kind, opens the app's menu. Each change from it is
 one `/api/home/layout` request: Move sends `order.app` when the app is put down (`orderAfterMove` in `domain/home.cpp`, which
 leaves the hidden apps where they were), and Hide sends the whole `hidden.app` (Home's row) or `hidden.appsTab` (the Apps page)
